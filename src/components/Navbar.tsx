@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { GraduationCap, Menu, ShieldCheck, X } from "lucide-react";
+import { GraduationCap, Menu, X } from "lucide-react";
 
 interface NavbarProps {
   siteName?: string;
@@ -68,17 +68,6 @@ export function Navbar({ siteName = "Apex Scholar Arena", transparent = false }:
           <Link href="/status" className={linkClass}>
             Track / Re-upload
           </Link>
-          <Link
-            href="/admin"
-            className={`inline-flex items-center gap-1.5 text-sm font-medium transition ${
-              transparent
-                ? "text-slate-300 hover:text-amber-300"
-                : "text-slate-600 hover:text-[#2B4EFF]"
-            }`}
-          >
-            <ShieldCheck className="h-4 w-4" />
-            Admin
-          </Link>
         </nav>
 
         <div className="hidden items-center gap-2.5 md:flex">
@@ -143,9 +132,6 @@ export function Navbar({ siteName = "Apex Scholar Arena", transparent = false }:
             </Link>
             <Link href="/status" onClick={() => setMobileOpen(false)} className="text-sm font-medium">
               Track / Re-upload Screenshot
-            </Link>
-            <Link href="/admin" onClick={() => setMobileOpen(false)} className="text-sm font-medium">
-              Admin Portal
             </Link>
             <div className="mt-2 flex gap-2 border-t border-slate-500/20 pt-3">
               {user ? (
