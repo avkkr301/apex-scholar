@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { addQuestions, getExamById, listQuestions } from "@/lib/repo";
+import { addQuestions, deleteAllQuestions, getExamById, listQuestions } from "@/lib/repo";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 
 const singleQuestionSchema = z.object({
@@ -75,6 +75,28 @@ export async function POST(
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to save question." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(
+  _req: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const { error } = await requireAdmin();
+  if (error) return error;
+
+  const { id } = await context.params;
+  const exam = await getExamById(id);
+  if (!exam) return NextResponse.json({ error: "Exam not found" }, { status: 404 });
+
+  try {
+    const deletedCount = await deleteAllQuestions(id);
+    return jsonNoStore({ ok: true, deletedCount });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to delete questions." },
       { status: 500 }
     );
   }

@@ -27,6 +27,8 @@ export function AdminQuestionsTab({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkJson, setBulkJson] = useState("");
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -169,7 +171,36 @@ export function AdminQuestionsTab({
     }
   };
 
+  const handleDeleteAll = async () => {
+    if (!selectedExamId) return;
+    setResetting(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await fetch(`/api/admin/exams/${selectedExamId}/questions`, {
+        method: "DELETE",
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error ?? "Failed to reset question bank.");
+        return;
+      }
+      setResetOpen(false);
+      resetForm();
+      setMessage(
+        `Deleted all ${json.deletedCount ?? questions.length} question(s). Question bank reset cleanly — you can upload a fresh set now.`
+      );
+      await loadQuestions(selectedExamId);
+      onChanged();
+    } catch {
+      setError("Network error while resetting question bank.");
+    } finally {
+      setResetting(false);
+    }
+  };
+
   const totalMarks = questions.reduce((sum, q) => sum + q.marks, 0);
+  const selectedExam = exams.find((e) => e.id === selectedExamId);
 
   return (
     <div className="space-y-6">
@@ -194,13 +225,23 @@ export function AdminQuestionsTab({
           </select>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setBulkOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-[#0B1221] hover:bg-slate-50"
-        >
-          <Upload className="h-4 w-4" /> Bulk Import JSON
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setBulkOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-[#0B1221] hover:bg-slate-50"
+          >
+            <Upload className="h-4 w-4" /> Bulk Import JSON
+          </button>
+          <button
+            type="button"
+            disabled={questions.length === 0 || !selectedExamId}
+            onClick={() => setResetOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Trash2 className="h-4 w-4" /> Delete All / Reset
+          </button>
+        </div>
       </div>
 
       {message && (
@@ -449,6 +490,48 @@ export function AdminQuestionsTab({
                 className="rounded-xl bg-[#2B4EFF] px-5 py-2 text-xs font-bold text-white hover:bg-[#1E38CC]"
               >
                 Import Questions
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Confirm Delete All / Reset Question Bank Modal */}
+      {resetOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 text-center shadow-2xl">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
+              <Trash2 className="h-6 w-6" />
+            </div>
+            <h3 className="mt-4 text-lg font-extrabold text-[#0B1221]">
+              Delete All Questions?
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-slate-600">
+              This will permanently delete all <strong>{questions.length} question(s)</strong> from{" "}
+              <strong>{selectedExam ? `${selectedExam.code} — ${selectedExam.title}` : "this exam"}</strong>{" "}
+              so you can upload a fresh question bank. This action cannot be undone.
+            </p>
+            <div className="mt-6 flex gap-2.5">
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={() => setResetOpen(false)}
+                className="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={handleDeleteAll}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 py-2.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {resetting ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Deleting...
+                  </>
+                ) : (
+                  "Yes, Delete All"
+                )}
               </button>
             </div>
           </div>

@@ -372,6 +372,16 @@ export async function deleteQuestionAndRenumber(
   return true;
 }
 
+export async function deleteAllQuestions(examId: string): Promise<number> {
+  const sb = getSupabaseAdmin();
+  const { error, count } = await sb
+    .from("questions")
+    .delete({ count: "exact" })
+    .eq("exam_id", examId);
+  if (error) throw new Error(error.message);
+  return count ?? 0;
+}
+
 export async function listRegistrations(filters?: {
   userId?: string;
   examId?: string;
