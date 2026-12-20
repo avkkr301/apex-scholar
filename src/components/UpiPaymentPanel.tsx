@@ -319,9 +319,9 @@ export function UpiPaymentPanel({
               <button
                 type="button"
                 onClick={onUploadLater}
-                className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50"
+                className="w-full rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-xs font-bold text-[#2B4EFF] transition hover:bg-indigo-100"
               >
-                I haven&apos;t paid yet — Save Registration No. & Upload Later
+                I haven&apos;t paid yet — Save Application &amp; Upload Screenshot Later
               </button>
             )}
           </div>

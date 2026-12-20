@@ -161,12 +161,15 @@ function StudentDashboardContent() {
       router.push("/login");
       return null;
     }
-    const json: DashboardData = await res.json();
+    const json = await res.json();
+    if (!res.ok) {
+      throw new Error(json?.error ?? "Failed to load dashboard data.");
+    }
     if (json.user?.role === "admin") {
       router.push("/admin");
       return null;
     }
-    return json;
+    return json as DashboardData;
   }, [router]);
 
   const loadDashboard = useCallback(
@@ -1605,8 +1608,17 @@ function StudentDashboardContent() {
                 setActiveTab("applied");
               }}
               onUploadLater={() => {
+                const savedRegNo = uploadTarget.regNo;
+                const savedExamTitle = uploadTarget.exam?.title ?? "the exam";
                 setUploadTarget(null);
-                setActiveTab("applied");
+                setAppliedFilter("ALL");
+                navigateTab("applied");
+                setToast({
+                  type: "success",
+                  text: `Successfully applied for ${savedExamTitle}! Your Registration No. is ${savedRegNo}. Upload your UPI payment screenshot anytime from Applied Exams.`,
+                });
+                loadDashboard(true);
+                window.scrollTo({ top: 0, behavior: "smooth" });
               }}
             />
           </div>
