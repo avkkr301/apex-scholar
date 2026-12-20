@@ -1,0 +1,703 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  Award,
+  BookOpenCheck,
+  CheckCircle2,
+  CreditCard,
+  Eye,
+  FileQuestion,
+  LayoutDashboard,
+  Loader2,
+  LogOut,
+  QrCode,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Trophy,
+  X,
+  XCircle,
+} from "lucide-react";
+import { AdminExamsTab, type AdminExamRow } from "@/components/admin/AdminExamsTab";
+import { AdminQuestionsTab } from "@/components/admin/AdminQuestionsTab";
+import { AdminResultsTab } from "@/components/admin/AdminResultsTab";
+import { AdminSettingsTab } from "@/components/admin/AdminSettingsTab";
+import { formatDateTime, formatINR, getRegistrationStatusMeta } from "@/lib/format";
+import type { Registration, SafeUser, SiteSettings } from "@/lib/types";
+
+interface AdminRegRow extends Registration {
+  student: SafeUser | null;
+  examTitle: string;
+  examCode: string;
+  attemptStatus: string | null;
+  tabSwitchCount: number;
+  violationCount: number;
+}
+
+interface AdminOverviewData {
+  settings: SiteSettings;
+  upiPreview: { uri: string; qrDataUrl: string };
+  stats: {
+    totalStudents: number;
+    totalRegistrations: number;
+    awaitingScreenshot: number;
+    pendingApproval: number;
+    approved: number;
+    rejected: number;
+    totalExams: number;
+    liveExams: number;
+    publishedExams: number;
+    revenueApproved: number;
+  };
+  exams: AdminExamRow[];
+  registrations: AdminRegRow[];
+}
+
+type AdminTab = "overview" | "payments" | "exams" | "questions" | "results" | "settings";
+
+export default function AdminPortalPage() {
+  const router = useRouter();
+  const [data, setData] = useState<AdminOverviewData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<AdminTab>("overview");
+  const [focusExamId, setFocusExamId] = useState<string | undefined>(undefined);
+
+  // Payment filtering & moderation state
+  const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [screenshotModal, setScreenshotModal] = useState<AdminRegRow | null>(null);
+  const [rejectModal, setRejectModal] = useState<AdminRegRow | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [actionBusy, setActionBusy] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/admin/overview", { cache: "no-store" });
+      if (res.status === 401 || res.status === 403) {
+        router.push("/admin/login");
+        return;
+      }
+      const json: AdminOverviewData = await res.json();
+      setData(json);
+    } finally {
+      setLoading(false);
+    }
+  }, [router]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const handleLogout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    router.push("/");
+  };
+
+  const moderateRegistration = async (
+    regId: string,
+    status: "APPROVED" | "REJECTED",
+    reason?: string
+  ) => {
+    setActionBusy(regId);
+    try {
+      const res = await fetch(`/api/admin/registrations/${regId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status, rejectionReason: reason }),
+      });
+      if (res.ok) {
+        setRejectModal(null);
+        setRejectReason("");
+        setScreenshotModal(null);
+        await loadData();
+      }
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  if (loading && !data) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F7F8FC] text-sm font-semibold text-slate-600">
+        <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#2B4EFF]" />
+        Loading Admin Control Portal...
+      </div>
+    );
+  }
+
+  if (!data) return null;
+
+  const filteredRegs = data.registrations.filter((reg) => {
+    if (statusFilter !== "ALL" && reg.status !== statusFilter) return false;
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      return (
+        reg.regNo.toLowerCase().includes(q) ||
+        reg.student?.name?.toLowerCase().includes(q) ||
+        reg.student?.email?.toLowerCase().includes(q) ||
+        reg.student?.mobile?.includes(q) ||
+        reg.student?.college?.toLowerCase().includes(q) ||
+        reg.examTitle.toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  const pendingQueue = data.registrations.filter((r) => r.status === "PENDING_APPROVAL");
+
+  const navItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
+    { id: "overview", label: "Overview", icon: LayoutDashboard },
+    {
+      id: "payments",
+      label: "Payments & Students",
+      icon: CreditCard,
+      badge: data.stats.pendingApproval || undefined,
+    },
+    { id: "exams", label: "Exams Manager", icon: BookOpenCheck },
+    { id: "questions", label: "Questions Bank", icon: FileQuestion },
+    { id: "results", label: "Results & Publish", icon: Award },
+    { id: "settings", label: "UPI QR & Settings", icon: QrCode },
+  ];
+
+  return (
+    <div className="min-h-screen bg-[#F7F8FC] flex flex-col">
+      {/* Top Dark Admin Header */}
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B1221] text-white">
+        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between px-4 sm:px-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-yellow-600 text-[#0B1221]">
+              <ShieldCheck className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-sm font-extrabold leading-tight">
+                {data.settings.siteName} — Admin Portal
+              </p>
+              <p className="text-[11px] text-amber-400 font-semibold">
+                Full Control Center • QR Payee: {data.settings.upiPayeeName}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Link
+              href="/"
+              target="_blank"
+              className="hidden rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10 sm:inline-block"
+            >
+              View Live Site ↗
+            </Link>
+            <button
+              type="button"
+              onClick={loadData}
+              className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
+            >
+              <RefreshCw className="h-3.5 w-3.5" /> Refresh
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1 rounded-xl bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/30"
+            >
+              <LogOut className="h-3.5 w-3.5" /> Logout
+            </button>
+          </div>
+        </div>
+
+        {/* Navigation Tab Bar */}
+        <div className="mx-auto flex max-w-[1440px] gap-1 overflow-x-auto px-4 pb-2 sm:px-6">
+          {navItems.map((item) => {
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                  active
+                    ? "bg-white text-[#0B1221] shadow-sm"
+                    : "text-slate-300 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                <item.icon className="h-3.5 w-3.5" />
+                {item.label}
+                {item.badge && (
+                  <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-extrabold text-[#0B1221]">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6">
+        {/* TAB: OVERVIEW */}
+        {tab === "overview" && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+              <KpiCard label="Students" value={data.stats.totalStudents} />
+              <KpiCard
+                label="Pending Proof"
+                value={data.stats.pendingApproval}
+                tone="amber"
+              />
+              <KpiCard label="Approved" value={data.stats.approved} tone="emerald" />
+              <KpiCard label="Rejected" value={data.stats.rejected} tone="rose" />
+              <KpiCard
+                label="Live Exams"
+                value={`${data.stats.liveExams}/${data.stats.totalExams}`}
+                tone="indigo"
+              />
+              <KpiCard
+                label="Verified Fees"
+                value={formatINR(data.stats.revenueApproved)}
+                tone="emerald"
+              />
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-12">
+              {/* Pending Approval Queue */}
+              <div className="lg:col-span-8 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="mb-4 flex items-center justify-between">
+                  <h2 className="text-base font-extrabold text-[#0B1221]">
+                    Pending Payment Verifications ({pendingQueue.length})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter("PENDING_APPROVAL");
+                      setTab("payments");
+                    }}
+                    className="text-xs font-bold text-[#2B4EFF] hover:underline"
+                  >
+                    Open Full Queue →
+                  </button>
+                </div>
+
+                {pendingQueue.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-slate-500">
+                    All caught up! No pending payment screenshots right now.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {pendingQueue.map((reg) => (
+                      <div
+                        key={reg.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/40 p-4"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-extrabold text-[#2B4EFF]">
+                              {reg.regNo}
+                            </span>
+                            <span className="text-xs font-bold text-[#0B1221]">
+                              {reg.student?.name}
+                            </span>
+                            <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                              {formatINR(reg.feeAmount)}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-600">
+                            {reg.examTitle} • {reg.student?.college}
+                            {reg.utrNumber && ` • UTR: ${reg.utrNumber}`}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setScreenshotModal(reg)}
+                            className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Eye className="h-3.5 w-3.5" /> View Receipt
+                          </button>
+                          <button
+                            type="button"
+                            disabled={actionBusy === reg.id}
+                            onClick={() => moderateRegistration(reg.id, "APPROVED")}
+                            className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRejectModal(reg);
+                              setRejectReason("");
+                            }}
+                            className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700"
+                          >
+                            <XCircle className="h-3.5 w-3.5" /> Reject
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Active UPI QR Snapshot */}
+              <div className="lg:col-span-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm text-center">
+                <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-amber-700">
+                  <Trophy className="h-4 w-4" /> Topper Prize:{" "}
+                  {formatINR(data.settings.topperPrizeAmount)}
+                </div>
+                <p className="mt-3 text-sm font-extrabold text-[#0B1221]">
+                  {data.settings.upiPayeeName}
+                </p>
+                <p className="text-[11px] font-medium text-slate-500">
+                  Raw UPI ID hidden from students
+                </p>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={data.upiPreview.qrDataUrl}
+                  alt="Admin UPI QR"
+                  className="mx-auto my-3 h-40 w-40 rounded-xl border border-slate-200 p-1.5"
+                />
+                <button
+                  type="button"
+                  onClick={() => setTab("settings")}
+                  className="w-full rounded-xl bg-slate-100 py-2 text-xs font-bold text-[#0B1221] hover:bg-slate-200"
+                >
+                  Change QR Name / UPI ID
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB: PAYMENTS & STUDENTS */}
+        {tab === "payments" && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="relative min-w-[240px] flex-1 max-w-md">
+                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search Reg No, student, email, college..."
+                  className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs outline-none focus:border-[#2B4EFF]"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  ["ALL", "All"],
+                  ["PENDING_APPROVAL", "Pending"],
+                  ["APPROVED", "Approved"],
+                  ["REJECTED", "Rejected"],
+                  ["AWAITING_SCREENSHOT", "No Screenshot"],
+                ].map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setStatusFilter(val)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                      statusFilter === val
+                        ? "bg-[#2B4EFF] text-white"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3">Reg. No.</th>
+                      <th className="px-4 py-3">Student & College</th>
+                      <th className="px-4 py-3">Exam & Fee</th>
+                      <th className="px-4 py-3">UTR / Receipt</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredRegs.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
+                          No matching registrations found.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredRegs.map((reg) => {
+                        const meta = getRegistrationStatusMeta(reg.status);
+                        return (
+                          <tr key={reg.id} className="hover:bg-slate-50/70">
+                            <td className="px-4 py-3 align-top">
+                              <p className="font-mono font-extrabold text-[#2B4EFF]">{reg.regNo}</p>
+                              <p className="text-[10px] text-slate-400">
+                                {formatDateTime(reg.createdAt)}
+                              </p>
+                            </td>
+                            <td className="px-4 py-3 align-top">
+                              <p className="font-bold text-[#0B1221]">{reg.student?.name}</p>
+                              <p className="text-[11px] text-slate-500">
+                                {reg.student?.email} • {reg.student?.mobile}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                {reg.student?.college} ({reg.student?.course},{" "}
+                                {reg.student?.branch} • {reg.student?.yearSemester})
+                              </p>
+                            </td>
+                            <td className="px-4 py-3 align-top">
+                              <p className="font-bold text-[#0B1221]">{reg.examCode}</p>
+                              <p className="text-[11px] text-slate-600">{reg.examTitle}</p>
+                              <p className="mt-0.5 font-bold text-slate-800">
+                                {formatINR(reg.feeAmount)}
+                              </p>
+                            </td>
+                            <td className="px-4 py-3 align-top">
+                              {reg.utrNumber ? (
+                                <p className="font-mono text-[11px] font-bold text-slate-700">
+                                  UTR: {reg.utrNumber}
+                                </p>
+                              ) : (
+                                <p className="text-[11px] text-slate-400">No UTR</p>
+                              )}
+                              {reg.screenshotFilename ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setScreenshotModal(reg)}
+                                  className="mt-1 inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2 py-1 text-[11px] font-bold text-[#2B4EFF] hover:bg-indigo-100"
+                                >
+                                  <Eye className="h-3 w-3" /> View Screenshot
+                                </button>
+                              ) : (
+                                <span className="mt-1 inline-block text-[11px] text-rose-500">
+                                  Not uploaded
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 align-top">
+                              <span
+                                className={`inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${meta.bg} ${meta.text} ${meta.border}`}
+                              >
+                                {meta.label}
+                              </span>
+                              {reg.rejectionReason && (
+                                <p className="mt-1 max-w-[180px] text-[10px] text-rose-600">
+                                  {reg.rejectionReason}
+                                </p>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 align-top text-right">
+                              <div className="flex justify-end gap-1.5">
+                                {reg.status !== "APPROVED" && (
+                                  <button
+                                    type="button"
+                                    disabled={actionBusy === reg.id}
+                                    onClick={() => moderateRegistration(reg.id, "APPROVED")}
+                                    className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                  >
+                                    Approve
+                                  </button>
+                                )}
+                                {reg.status !== "REJECTED" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRejectModal(reg);
+                                      setRejectReason("");
+                                    }}
+                                    className="rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                                  >
+                                    Reject
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB: EXAMS */}
+        {tab === "exams" && (
+          <AdminExamsTab
+            exams={data.exams}
+            onChanged={loadData}
+            onOpenQuestions={(examId) => {
+              setFocusExamId(examId);
+              setTab("questions");
+            }}
+            onOpenResults={(examId) => {
+              setFocusExamId(examId);
+              setTab("results");
+            }}
+          />
+        )}
+
+        {/* TAB: QUESTIONS */}
+        {tab === "questions" && (
+          <AdminQuestionsTab
+            exams={data.exams}
+            initialExamId={focusExamId}
+            onChanged={loadData}
+          />
+        )}
+
+        {/* TAB: RESULTS & PUBLISH */}
+        {tab === "results" && (
+          <AdminResultsTab
+            exams={data.exams}
+            initialExamId={focusExamId}
+            onChanged={loadData}
+          />
+        )}
+
+        {/* TAB: UPI QR & SETTINGS */}
+        {tab === "settings" && (
+          <AdminSettingsTab
+            settings={data.settings}
+            exams={data.exams}
+            upiPreview={data.upiPreview}
+            onSaved={loadData}
+          />
+        )}
+      </main>
+
+      {/* SCREENSHOT PREVIEW LIGHTBOX */}
+      {screenshotModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/80 p-4 backdrop-blur-sm">
+          <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-extrabold text-[#0B1221]">
+                  Payment Screenshot — {screenshotModal.regNo}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {screenshotModal.student?.name} • {screenshotModal.examTitle} •{" "}
+                  {formatINR(screenshotModal.feeAmount)}
+                  {screenshotModal.utrNumber && ` • UTR: ${screenshotModal.utrNumber}`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setScreenshotModal(null)}
+                className="rounded-xl bg-slate-100 p-2"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {screenshotModal.screenshotFilename ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={`/api/uploads/${encodeURIComponent(screenshotModal.screenshotFilename)}`}
+                alt="Payment receipt"
+                className="mx-auto max-h-[60vh] rounded-2xl border border-slate-200 object-contain"
+              />
+            ) : (
+              <p className="py-12 text-center text-sm text-slate-500">No screenshot uploaded.</p>
+            )}
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = screenshotModal;
+                  setScreenshotModal(null);
+                  setRejectModal(target);
+                  setRejectReason("");
+                }}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700"
+              >
+                Reject & Request Re-upload
+              </button>
+              <button
+                type="button"
+                disabled={actionBusy === screenshotModal.id}
+                onClick={() => moderateRegistration(screenshotModal.id, "APPROVED")}
+                className="rounded-xl bg-emerald-600 px-5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                Approve Payment
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* REJECT WITH REASON MODAL */}
+      {rejectModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+            <h3 className="text-lg font-extrabold text-[#0B1221]">Reject Payment Proof</h3>
+            <p className="mt-1 text-xs text-slate-500">
+              {rejectModal.regNo} ({rejectModal.student?.name}). The student will see your note and
+              immediately get a <strong>Re-upload Screenshot</strong> button.
+            </p>
+            <textarea
+              rows={3}
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder="e.g. UTR number is cropped or amount does not match ₹199. Please re-upload a clear full screenshot."
+              className="mt-4 w-full rounded-xl border border-slate-300 p-3 text-xs outline-none focus:border-rose-500"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRejectModal(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={actionBusy === rejectModal.id}
+                onClick={() => moderateRegistration(rejectModal.id, "REJECTED", rejectReason.trim())}
+                className="rounded-xl bg-rose-600 px-5 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                Confirm Reject
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function KpiCard({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: string | number;
+  tone?: "amber" | "emerald" | "rose" | "indigo";
+}) {
+  const color =
+    tone === "amber"
+      ? "text-amber-600"
+      : tone === "emerald"
+        ? "text-emerald-600"
+        : tone === "rose"
+          ? "text-rose-600"
+          : tone === "indigo"
+            ? "text-[#2B4EFF]"
+            : "text-[#0B1221]";
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{label}</p>
+      <p className={`mt-1 text-2xl font-extrabold tracking-tight ${color}`}>{value}</p>
+    </div>
+  );
+}

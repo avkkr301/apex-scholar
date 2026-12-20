@@ -1,0 +1,215 @@
+export type UserRole = "admin" | "student";
+
+export type RegistrationStatus =
+  | "AWAITING_SCREENSHOT"
+  | "PENDING_APPROVAL"
+  | "APPROVED"
+  | "REJECTED";
+
+export type ExamStatus = "UPCOMING" | "LIVE" | "COMPLETED" | "ARCHIVED";
+
+export type OptionKey = "A" | "B" | "C" | "D";
+
+export type ViolationType =
+  | "TAB_SWITCH"
+  | "WINDOW_BLUR"
+  | "FULLSCREEN_EXIT"
+  | "SHORTCUT_BLOCKED"
+  | "CONTEXT_MENU"
+  | "COPY_PASTE"
+  | "SPLIT_SCREEN"
+  | "DEVTOOLS_DETECTED";
+
+export interface SiteSettings {
+  siteName: string;
+  tagline: string;
+  announcement: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  topperPrizeAmount: number;
+  prizeDescription: string;
+  upiId: string;
+  upiPayeeName: string;
+  upiNotePrefix: string;
+  upiAmountMode?: "EXAM_AUTO" | "CUSTOM";
+  upiCustomAmount?: number;
+  contactEmail: string;
+  contactPhone: string;
+  defaultMaxTabSwitches: number;
+  rules: string[];
+  updatedAt: string;
+}
+
+export interface User {
+  id: string;
+  role: UserRole;
+  name: string;
+  email: string;
+  mobile: string;
+  passwordHash: string;
+  // College student profile fields
+  dob?: string;
+  gender?: string;
+  college?: string;
+  course?: string;
+  branch?: string;
+  yearSemester?: string;
+  rollNo?: string;
+  city?: string;
+  state?: string;
+  createdAt: string;
+}
+
+export type SafeUser = Omit<User, "passwordHash">;
+
+export interface Exam {
+  id: string;
+  code: string;
+  title: string;
+  category: string;
+  description: string;
+  examDate: string; // ISO date or datetime string
+  durationMinutes: number;
+  fee: number;
+  prizeAmount: number;
+  prizeDetails: string;
+  negativeMarks: number; // e.g., 0 or 0.25 or 1
+  passingPercentage: number;
+  maxTabSwitches: number;
+  shuffleQuestions: boolean;
+  instructions: string[];
+  status: ExamStatus;
+  featured: boolean;
+  visibleOnLanding: boolean;
+  resultsPublished: boolean;
+  resultsGeneratedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicExam extends Exam {
+  questionCount: number;
+  totalMarks: number;
+  registeredCount: number;
+}
+
+export interface Question {
+  id: string;
+  examId: string;
+  text: string;
+  options: Record<OptionKey, string>;
+  correctOption: OptionKey;
+  marks: number;
+  explanation?: string;
+  order: number;
+  createdAt: string;
+}
+
+export type SafeQuestion = Omit<Question, "correctOption" | "explanation">;
+
+export interface Registration {
+  id: string;
+  regNo: string; // e.g. EXM-2026-0001
+  userId: string;
+  examId: string;
+  feeAmount: number;
+  status: RegistrationStatus;
+  paymentConfirmed: boolean;
+  utrNumber?: string;
+  screenshotFilename?: string;
+  screenshotOriginalName?: string;
+  screenshotUploadedAt?: string;
+  rejectionReason?: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ViolationEvent {
+  type: ViolationType;
+  detail: string;
+  timestamp: string;
+}
+
+export type AttemptStatus =
+  | "IN_PROGRESS"
+  | "SUBMITTED"
+  | "AUTO_SUBMITTED_TIME"
+  | "AUTO_SUBMITTED_CHEAT";
+
+export interface ExamAttempt {
+  id: string;
+  examId: string;
+  userId: string;
+  registrationId: string;
+  regNo: string;
+  questionOrder: string[];
+  answers: Record<string, OptionKey | null>;
+  markedForReview: string[];
+  startedAt: string;
+  expiresAt: string;
+  submittedAt?: string;
+  status: AttemptStatus;
+  tabSwitchCount: number;
+  violations: ViolationEvent[];
+}
+
+export interface QuestionReviewItem {
+  questionId: string;
+  order: number;
+  text: string;
+  options: Record<OptionKey, string>;
+  selectedOption: OptionKey | null;
+  correctOption: OptionKey;
+  isCorrect: boolean;
+  isUnanswered: boolean;
+  marksAwarded: number;
+  maxMarks: number;
+  explanation?: string;
+}
+
+export interface ExamResult {
+  id: string;
+  examId: string;
+  attemptId: string;
+  userId: string;
+  registrationId: string;
+  regNo: string;
+  studentName: string;
+  college: string;
+  course: string;
+  email: string;
+  mobile: string;
+  totalQuestions: number;
+  correctCount: number;
+  wrongCount: number;
+  unansweredCount: number;
+  score: number;
+  totalMarks: number;
+  percentage: number;
+  accuracy: number;
+  passed: boolean;
+  rank: number;
+  totalParticipants: number;
+  timeTakenSeconds: number;
+  attemptStatus: AttemptStatus;
+  tabSwitchCount: number;
+  violationCount: number;
+  breakdown: QuestionReviewItem[];
+  generatedAt: string;
+}
+
+export interface Database {
+  meta: {
+    regSeq: number;
+    seededAt: string;
+  };
+  settings: SiteSettings;
+  users: User[];
+  exams: Exam[];
+  questions: Question[];
+  registrations: Registration[];
+  attempts: ExamAttempt[];
+  results: ExamResult[];
+}

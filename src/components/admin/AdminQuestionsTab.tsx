@@ -1,0 +1,459 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { CheckCircle2, Edit3, Loader2, Plus, Trash2, Upload, X } from "lucide-react";
+import type { OptionKey, Question } from "@/lib/types";
+import type { AdminExamRow } from "./AdminExamsTab";
+
+interface AdminQuestionsTabProps {
+  exams: AdminExamRow[];
+  initialExamId?: string;
+  onChanged: () => void;
+}
+
+const OPTION_KEYS: OptionKey[] = ["A", "B", "C", "D"];
+
+export function AdminQuestionsTab({
+  exams,
+  initialExamId,
+  onChanged,
+}: AdminQuestionsTabProps) {
+  const [selectedExamId, setSelectedExamId] = useState(
+    initialExamId || exams[0]?.id || ""
+  );
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkJson, setBulkJson] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const [form, setForm] = useState({
+    text: "",
+    A: "",
+    B: "",
+    C: "",
+    D: "",
+    correctOption: "A" as OptionKey,
+    marks: 4,
+    explanation: "",
+  });
+
+  useEffect(() => {
+    if (initialExamId) setSelectedExamId(initialExamId);
+  }, [initialExamId]);
+
+  const loadQuestions = useCallback(async (examId: string) => {
+    if (!examId) return;
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/admin/exams/${examId}/questions`, { cache: "no-store" });
+      const json = await res.json();
+      setQuestions(json.questions ?? []);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadQuestions(selectedExamId);
+  }, [selectedExamId, loadQuestions]);
+
+  const resetForm = () => {
+    setEditingId(null);
+    setForm({
+      text: "",
+      A: "",
+      B: "",
+      C: "",
+      D: "",
+      correctOption: "A",
+      marks: 4,
+      explanation: "",
+    });
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedExamId) return;
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const payload = {
+        text: form.text.trim(),
+        options: {
+          A: form.A.trim(),
+          B: form.B.trim(),
+          C: form.C.trim(),
+          D: form.D.trim(),
+        },
+        correctOption: form.correctOption,
+        marks: Number(form.marks) || 4,
+        explanation: form.explanation.trim() || undefined,
+      };
+      const url = editingId
+        ? `/api/admin/exams/${selectedExamId}/questions/${editingId}`
+        : `/api/admin/exams/${selectedExamId}/questions`;
+      const res = await fetch(url, {
+        method: editingId ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error ?? "Failed to save question.");
+        return;
+      }
+      setMessage(editingId ? "Question updated!" : "Question added to answer bank!");
+      resetForm();
+      loadQuestions(selectedExamId);
+      onChanged();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleEdit = (q: Question) => {
+    setEditingId(q.id);
+    setForm({
+      text: q.text,
+      A: q.options.A,
+      B: q.options.B,
+      C: q.options.C,
+      D: q.options.D,
+      correctOption: q.correctOption,
+      marks: q.marks,
+      explanation: q.explanation ?? "",
+    });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleDelete = async (qId: string) => {
+    if (!confirm("Delete this question?")) return;
+    await fetch(`/api/admin/exams/${selectedExamId}/questions/${qId}`, {
+      method: "DELETE",
+    });
+    loadQuestions(selectedExamId);
+    onChanged();
+  };
+
+  const handleBulkImport = async () => {
+    setError(null);
+    setMessage(null);
+    try {
+      const parsed = JSON.parse(bulkJson);
+      if (!Array.isArray(parsed)) {
+        setError("Bulk JSON must be an array of question objects.");
+        return;
+      }
+      const res = await fetch(`/api/admin/exams/${selectedExamId}/questions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bulk: parsed }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error ?? "Bulk import failed.");
+        return;
+      }
+      setBulkOpen(false);
+      setBulkJson("");
+      setMessage(`Imported ${json.addedCount} questions successfully!`);
+      loadQuestions(selectedExamId);
+      onChanged();
+    } catch {
+      setError("Invalid JSON format. Please check brackets and quotes.");
+    }
+  };
+
+  const totalMarks = questions.reduce((sum, q) => sum + q.marks, 0);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-[260px] flex-1">
+          <label className="mb-1.5 block text-xs font-extrabold uppercase tracking-wider text-slate-500">
+            Select Exam for Question Bank
+          </label>
+          <select
+            value={selectedExamId}
+            onChange={(e) => {
+              setSelectedExamId(e.target.value);
+              resetForm();
+            }}
+            className="w-full max-w-md rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold text-[#0B1221]"
+          >
+            {exams.map((exam) => (
+              <option key={exam.id} value={exam.id}>
+                {exam.code} — {exam.title} ({exam.questionCount} Qs)
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setBulkOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-[#0B1221] hover:bg-slate-50"
+        >
+          <Upload className="h-4 w-4" /> Bulk Import JSON
+        </button>
+      </div>
+
+      {message && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800">
+          <CheckCircle2 className="h-4 w-4" /> {message}
+        </div>
+      )}
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700">
+          {error}
+        </div>
+      )}
+
+      {/* Add / Edit Question Form */}
+      <form
+        onSubmit={handleSave}
+        className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+      >
+        <div className="mb-4 flex items-center justify-between">
+          <h3 className="text-base font-extrabold text-[#0B1221]">
+            {editingId ? "Edit Question & Answer Key" : "Add Question with Options & Answer"}
+          </h3>
+          {editingId && (
+            <button
+              type="button"
+              onClick={resetForm}
+              className="text-xs font-semibold text-slate-500 hover:text-[#0B1221]"
+            >
+              Cancel Edit
+            </button>
+          )}
+        </div>
+
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-700">Question Text *</label>
+            <textarea
+              rows={2}
+              required
+              value={form.text}
+              onChange={(e) => setForm((f) => ({ ...f, text: e.target.value }))}
+              placeholder="Enter the MCQ question..."
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#2B4EFF]"
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            {OPTION_KEYS.map((key) => (
+              <div key={key}>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  Option {key} *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={form[key]}
+                  onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
+                  placeholder={`Option ${key}`}
+                  className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none focus:border-[#2B4EFF] ${
+                    form.correctOption === key
+                      ? "border-emerald-400 bg-emerald-50/40"
+                      : "border-slate-300"
+                  }`}
+                />
+              </div>
+            ))}
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-4">
+            <div>
+              <label className="mb-1 block text-xs font-bold text-emerald-700">
+                Correct Answer *
+              </label>
+              <select
+                value={form.correctOption}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, correctOption: e.target.value as OptionKey }))
+                }
+                className="w-full rounded-xl border border-emerald-400 bg-emerald-50 px-3 py-2 text-sm font-extrabold text-emerald-800"
+              >
+                {OPTION_KEYS.map((k) => (
+                  <option key={k} value={k}>
+                    Option {k}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Marks *</label>
+              <input
+                type="number"
+                min={1}
+                step="0.5"
+                required
+                value={form.marks}
+                onChange={(e) => setForm((f) => ({ ...f, marks: Number(e.target.value) }))}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-bold text-slate-700">
+                Explanation <span className="font-normal text-slate-400">(Shown after result publish)</span>
+              </label>
+              <input
+                type="text"
+                value={form.explanation}
+                onChange={(e) => setForm((f) => ({ ...f, explanation: e.target.value }))}
+                placeholder="Optional step-by-step solution"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={saving || !selectedExamId}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#1E38CC] disabled:opacity-50"
+          >
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+            {editingId ? "Update Question" : "Add Question"}
+          </button>
+        </div>
+      </form>
+
+      {/* Questions List */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-extrabold text-[#0B1221]">
+            Saved Questions ({questions.length}) • Total Marks: {totalMarks}
+          </h3>
+        </div>
+
+        {loading ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+            <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin text-[#2B4EFF]" /> Loading questions...
+          </div>
+        ) : questions.length === 0 ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+            No questions added for this exam yet. Use the form above to add MCQs with answers!
+          </div>
+        ) : (
+          questions.map((q) => (
+            <div
+              key={q.id}
+              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <p className="text-sm font-bold text-[#0B1221]">
+                  <span className="mr-2 font-mono text-xs text-[#2B4EFF]">Q{q.order}.</span>
+                  {q.text}
+                </p>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-[#2B4EFF]">
+                    {q.marks}m
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleEdit(q)}
+                    className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#2B4EFF]"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(q.id)}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                {OPTION_KEYS.map((k) => {
+                  const isCorrect = q.correctOption === k;
+                  return (
+                    <div
+                      key={k}
+                      className={`rounded-xl border px-3 py-1.5 text-xs ${
+                        isCorrect
+                          ? "border-emerald-400 bg-emerald-50 font-bold text-emerald-900"
+                          : "border-slate-200 bg-slate-50 text-slate-700"
+                      }`}
+                    >
+                      <span className="mr-1.5 font-mono font-bold">{k}.</span>
+                      {q.options[k]} {isCorrect && "✓ (Correct Answer)"}
+                    </div>
+                  );
+                })}
+              </div>
+              {q.explanation && (
+                <p className="mt-2 text-xs text-slate-500">
+                  <strong>Explanation:</strong> {q.explanation}
+                </p>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Bulk JSON Import Modal */}
+      {bulkOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-2xl rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-lg font-extrabold text-[#0B1221]">Bulk Import Questions (JSON)</h3>
+              <button
+                type="button"
+                onClick={() => setBulkOpen(false)}
+                className="rounded-xl bg-slate-100 p-2"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">
+              Paste a JSON array of questions. Example format:
+            </p>
+            <pre className="mt-2 overflow-x-auto rounded-xl bg-slate-900 p-3 font-mono text-[11px] text-emerald-300">
+{`[
+  {
+    "text": "What is 2 + 2 * 3?",
+    "options": { "A": "8", "B": "12", "C": "10", "D": "6" },
+    "correctOption": "A",
+    "marks": 4,
+    "explanation": "Multiplication comes before addition."
+  }
+]`}
+            </pre>
+            <textarea
+              rows={8}
+              value={bulkJson}
+              onChange={(e) => setBulkJson(e.target.value)}
+              placeholder="Paste JSON array here..."
+              className="mt-3 w-full rounded-xl border border-slate-300 p-3 font-mono text-xs outline-none focus:border-[#2B4EFF]"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBulkOpen(false)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleBulkImport}
+                className="rounded-xl bg-[#2B4EFF] px-5 py-2 text-xs font-bold text-white hover:bg-[#1E38CC]"
+              >
+                Import Questions
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
