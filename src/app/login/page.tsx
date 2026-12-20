@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { GraduationCap, Loader2, LogIn } from "lucide-react";
-import { Navbar } from "@/components/Navbar";
+import { Navbar, clearAuthCache, fetchCurrentUser } from "@/components/Navbar";
 
 export default function UnifiedLoginPage() {
   const router = useRouter();
@@ -15,13 +15,15 @@ export default function UnifiedLoginPage() {
 
   // If already logged in, auto-redirect based on role
   useEffect(() => {
-    fetch("/api/auth/me", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.user?.role === "admin") router.replace("/admin");
-        else if (d.user?.role === "student") router.replace("/dashboard");
-      })
-      .catch(() => {});
+    let active = true;
+    fetchCurrentUser().then((u) => {
+      if (!active || !u) return;
+      if (u.role === "admin") router.replace("/admin");
+      else if (u.role === "student") router.replace("/dashboard");
+    });
+    return () => {
+      active = false;
+    };
   }, [router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -39,6 +41,7 @@ export default function UnifiedLoginPage() {
         setError(data.error ?? "Invalid email or password.");
         return;
       }
+      clearAuthCache();
       if (data.user.role === "admin") {
         router.push("/admin");
       } else {
@@ -63,9 +66,6 @@ export default function UnifiedLoginPage() {
           <h1 className="mt-4 text-center text-2xl font-extrabold text-[#0B1221]">
             Sign In
           </h1>
-          <p className="mt-1 text-center text-xs text-slate-500">
-            Use your email and password — you&apos;ll be redirected to your dashboard automatically.
-          </p>
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
             <div>
@@ -111,8 +111,8 @@ export default function UnifiedLoginPage() {
           <div className="mt-6 space-y-2 border-t border-slate-100 pt-5 text-center text-xs text-slate-500">
             <p>
               New student?{" "}
-              <Link href="/register" className="font-bold text-[#2B4EFF] hover:underline">
-                Create Student Account
+              <Link href="/signup" className="font-bold text-[#2B4EFF] hover:underline">
+                Sign Up
               </Link>
             </p>
             <p>

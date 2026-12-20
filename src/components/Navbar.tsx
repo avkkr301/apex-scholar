@@ -4,21 +4,71 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { GraduationCap, Menu, X } from "lucide-react";
 
+interface NavbarUser {
+  name: string;
+  role: string;
+}
+
 interface NavbarProps {
   siteName?: string;
   transparent?: boolean;
+  initialUser?: NavbarUser | null;
 }
 
-export function Navbar({ siteName = "Apex Scholar Arena", transparent = false }: NavbarProps) {
-  const [user, setUser] = useState<{ name: string; role: string } | null>(null);
+let cachedNavUser: { value: NavbarUser | null; expiresAt: number } | null = null;
+let inflightNavUser: Promise<NavbarUser | null> | null = null;
+const NAV_USER_TTL_MS = 15_000;
+
+export function clearAuthCache() {
+  cachedNavUser = null;
+  inflightNavUser = null;
+}
+
+export function fetchCurrentUser(): Promise<NavbarUser | null> {
+  const now = Date.now();
+  if (cachedNavUser && cachedNavUser.expiresAt > now) {
+    return Promise.resolve(cachedNavUser.value);
+  }
+  if (inflightNavUser) return inflightNavUser;
+
+  inflightNavUser = fetch("/api/auth/me", { cache: "no-store" })
+    .then((r) => r.json())
+    .then((d) => {
+      const value: NavbarUser | null = d.user
+        ? { name: String(d.user.name), role: String(d.user.role) }
+        : null;
+      cachedNavUser = { value, expiresAt: Date.now() + NAV_USER_TTL_MS };
+      return value;
+    })
+    .catch(() => null)
+    .finally(() => {
+      inflightNavUser = null;
+    });
+
+  return inflightNavUser;
+}
+
+export function Navbar({
+  siteName = "Apex Scholar Arena",
+  transparent = false,
+  initialUser,
+}: NavbarProps) {
+  const [user, setUser] = useState<NavbarUser | null>(initialUser ?? null);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
-    fetch("/api/auth/me", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => setUser(d.user ?? null))
-      .catch(() => {});
-  }, []);
+    if (initialUser !== undefined) {
+      cachedNavUser = { value: initialUser, expiresAt: Date.now() + NAV_USER_TTL_MS };
+      return;
+    }
+    let active = true;
+    fetchCurrentUser().then((u) => {
+      if (active) setUser(u);
+    });
+    return () => {
+      active = false;
+    };
+  }, [initialUser]);
 
   const linkClass = transparent
     ? "text-sm font-medium text-slate-200 hover:text-white transition"
@@ -91,7 +141,7 @@ export function Navbar({ siteName = "Apex Scholar Arena", transparent = false }:
                 Login
               </Link>
               <Link
-                href="/register"
+                href="/signup"
                 className="rounded-xl bg-[#2B4EFF] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1E38CC]"
               >
                 Register Now
@@ -152,7 +202,7 @@ export function Navbar({ siteName = "Apex Scholar Arena", transparent = false }:
                     Login
                   </Link>
                   <Link
-                    href="/register"
+                    href="/signup"
                     onClick={() => setMobileOpen(false)}
                     className="flex-1 rounded-xl bg-[#2B4EFF] py-2.5 text-center text-sm font-semibold text-white"
                   >

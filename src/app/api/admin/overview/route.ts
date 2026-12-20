@@ -1,4 +1,5 @@
 import {
+  getAuthUsersStatusMap,
   getSettings,
   listAttempts,
   listExams,
@@ -15,16 +16,25 @@ export async function GET() {
   if (error) return error;
 
   try {
-    const [settings, allExams, allQuestions, allRegs, allAttempts, allResults, allUsers] =
-      await Promise.all([
-        getSettings(),
-        listExams(),
-        listQuestions(),
-        listRegistrations(),
-        listAttempts(),
-        listResults(),
-        listUsers(),
-      ]);
+    const [
+      settings,
+      allExams,
+      allQuestions,
+      allRegs,
+      allAttempts,
+      allResults,
+      allUsers,
+      authStatusMap,
+    ] = await Promise.all([
+      getSettings(),
+      listExams(),
+      listQuestions(),
+      listRegistrations(),
+      listAttempts(),
+      listResults(),
+      listUsers(),
+      getAuthUsersStatusMap(),
+    ]);
 
     const exams = allExams
       .map((exam) => {
@@ -48,12 +58,13 @@ export async function GET() {
 
     const userMap = new Map(allUsers.map((u) => [u.id, u]));
     const examMap = new Map(allExams.map((e) => [e.id, e]));
+    const attemptByRegId = new Map(allAttempts.map((a) => [a.registrationId, a]));
 
     const registrations = allRegs
       .map((reg) => {
         const student = userMap.get(reg.userId) ?? null;
         const exam = examMap.get(reg.examId);
-        const attempt = allAttempts.find((a) => a.registrationId === reg.id);
+        const attempt = attemptByRegId.get(reg.id);
         return {
           ...reg,
           student,
@@ -65,6 +76,71 @@ export async function GET() {
         };
       })
       .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+
+    const studentUsers = allUsers.filter((u) => u.role === "student");
+    const students = studentUsers.map((student) => {
+      const authStatus = authStatusMap.get(student.id);
+      const myRegs = allRegs.filter((r) => r.userId === student.id);
+      const myAttempts = allAttempts.filter((a) => a.userId === student.id);
+      const myResults = allResults.filter((r) => r.userId === student.id);
+
+      const bestRank =
+        myResults.length > 0 ? Math.min(...myResults.map((r) => r.rank)) : null;
+      const avgAccuracy =
+        myResults.length > 0
+          ? Math.round(
+              myResults.reduce((s, r) => s + r.accuracy, 0) / myResults.length
+            )
+          : null;
+      const totalFeePaid = myRegs
+        .filter((r) => r.status === "APPROVED")
+        .reduce((sum, r) => sum + r.feeAmount, 0);
+
+      const regDetails = myRegs
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .map((r) => {
+          const exam = examMap.get(r.examId);
+          const attempt = attemptByRegId.get(r.id);
+          const res = myResults.find((x) => x.examId === r.examId);
+          return {
+            id: r.id,
+            regNo: r.regNo,
+            examCode: exam?.code ?? "",
+            examTitle: exam?.title ?? "Deleted Exam",
+            status: r.status,
+            feeAmount: r.feeAmount,
+            utrNumber: r.utrNumber ?? null,
+            createdAt: r.createdAt,
+            attemptStatus: attempt?.status ?? null,
+            tabSwitchCount: attempt?.tabSwitchCount ?? 0,
+            score: res?.score ?? null,
+            totalMarks: res?.totalMarks ?? null,
+            accuracy: res?.accuracy ?? null,
+            rank: res?.rank ?? null,
+            passed: res?.passed ?? null,
+          };
+        });
+
+      return {
+        ...student,
+        isActive: authStatus?.isActive ?? true,
+        bannedUntil: authStatus?.bannedUntil ?? null,
+        lastSignInAt: authStatus?.lastSignInAt ?? null,
+        appliedCount: myRegs.length,
+        approvedCount: myRegs.filter((r) => r.status === "APPROVED").length,
+        pendingCount: myRegs.filter((r) => r.status === "PENDING_APPROVAL").length,
+        rejectedCount: myRegs.filter((r) => r.status === "REJECTED").length,
+        attemptedCount: myAttempts.filter((a) => a.status !== "IN_PROGRESS").length,
+        publishedResultCount: myResults.length,
+        totalFeePaid,
+        bestRank,
+        avgAccuracy,
+        registrations: regDetails,
+      };
+    });
+
+    const activeStudents = students.filter((s) => s.isActive).length;
+    const disabledStudents = students.length - activeStudents;
 
     const previewAmount =
       settings.upiAmountMode === "CUSTOM" && (settings.upiCustomAmount ?? 0) > 0
@@ -85,7 +161,9 @@ export async function GET() {
     });
 
     const stats = {
-      totalStudents: allUsers.filter((u) => u.role === "student").length,
+      totalStudents: students.length,
+      activeStudents,
+      disabledStudents,
       totalRegistrations: allRegs.length,
       awaitingScreenshot: allRegs.filter((r) => r.status === "AWAITING_SCREENSHOT").length,
       pendingApproval: allRegs.filter((r) => r.status === "PENDING_APPROVAL").length,
@@ -105,6 +183,7 @@ export async function GET() {
       stats,
       exams,
       registrations,
+      students,
     });
   } catch (err) {
     return jsonNoStore(

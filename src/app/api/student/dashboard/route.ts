@@ -4,9 +4,10 @@ import {
   getUserById,
   listAttempts,
   listExams,
-  listQuestions,
+  listQuestionStatsByExam,
   listRegistrations,
   listResults,
+  listToppersByExam,
 } from "@/lib/repo";
 import { requireAuth, jsonNoStore } from "@/lib/auth-guards";
 import { generateUpiQrDataUrl, resolveUpiAmount } from "@/lib/upi";
@@ -16,15 +17,14 @@ export async function GET() {
   if (error) return error;
 
   try {
-    const [user, settings, myRegs, allExams, allQuestions, myAttempts, allResults] =
+    const [user, settings, myRegs, allExams, myAttempts, myResults] =
       await Promise.all([
         getUserById(session.userId),
         getSettings(),
         listRegistrations({ userId: session.userId }),
         listExams(),
-        listQuestions(),
-        listAttempts({ userId: session.userId }),
-        listResults(),
+        listAttempts({ userId: session.userId, includeViolations: false }),
+        listResults({ userId: session.userId }),
       ]);
 
     if (!user) {
@@ -32,16 +32,33 @@ export async function GET() {
     }
 
     const examMap = new Map(allExams.map((e) => [e.id, e]));
+    const myExamIds = [...new Set(myRegs.map((r) => r.examId))];
+    const publishedExamIds = [
+      ...new Set(
+        myResults
+          .map((res) => res.examId)
+          .filter((id) => Boolean(examMap.get(id)?.resultsPublished))
+      ),
+    ];
+
+    // Fetch only tiny aggregated stats for this student's exams & toppers for their published results
+    const [questionStats, toppersMap] = await Promise.all([
+      listQuestionStatsByExam(myExamIds),
+      listToppersByExam(publishedExamIds),
+    ]);
+
+    const myResultExamIds = new Set(
+      myResults
+        .filter((res) => Boolean(examMap.get(res.examId)?.resultsPublished))
+        .map((res) => res.examId)
+    );
+    const attemptByRegId = new Map(myAttempts.map((a) => [a.registrationId, a]));
 
     const registrationsWithDetails = await Promise.all(
       myRegs.map(async (reg) => {
         const exam = examMap.get(reg.examId);
-        const attempt = myAttempts.find((a) => a.registrationId === reg.id);
-        const publishedResult = exam?.resultsPublished
-          ? allResults.find((res) => res.examId === reg.examId && res.userId === user.id)
-          : undefined;
-        const qs = allQuestions.filter((q) => q.examId === reg.examId);
-        const totalMarks = qs.reduce((s, q) => s + q.marks, 0);
+        const attempt = attemptByRegId.get(reg.id);
+        const qStat = questionStats.get(reg.examId) ?? { count: 0, totalMarks: 0 };
 
         let payment = null;
         if (reg.status === "AWAITING_SCREENSHOT" || reg.status === "REJECTED") {
@@ -65,8 +82,8 @@ export async function GET() {
           exam: exam
             ? {
                 ...exam,
-                questionCount: qs.length,
-                totalMarks,
+                questionCount: qStat.count,
+                totalMarks: qStat.totalMarks,
               }
             : null,
           attempt: attempt
@@ -77,25 +94,21 @@ export async function GET() {
                 expiresAt: attempt.expiresAt,
                 submittedAt: attempt.submittedAt,
                 tabSwitchCount: attempt.tabSwitchCount,
-                violationCount: attempt.violations.length,
+                violationCount: attempt.tabSwitchCount,
               }
             : null,
-          resultAvailable: Boolean(publishedResult),
+          resultAvailable: myResultExamIds.has(reg.examId),
           payment,
         };
       })
     );
 
-    const myPublishedResults = allResults
-      .filter((res) => {
-        if (res.userId !== user.id) return false;
-        const exam = examMap.get(res.examId);
-        return Boolean(exam?.resultsPublished);
-      })
+    const myPublishedResults = myResults
+      .filter((res) => Boolean(examMap.get(res.examId)?.resultsPublished))
       .sort((a, b) => new Date(b.generatedAt).getTime() - new Date(a.generatedAt).getTime())
       .map((res) => {
         const exam = examMap.get(res.examId);
-        const topper = allResults.find((r) => r.examId === res.examId && r.rank === 1);
+        const topper = toppersMap.get(res.examId);
         return {
           ...res,
           examTitle: exam?.title ?? "Exam",
@@ -107,7 +120,7 @@ export async function GET() {
         };
       });
 
-    const registeredExamIds = new Set(myRegs.map((r) => r.examId));
+    const registeredExamIds = new Set(myExamIds);
     const availableExams = allExams
       .filter((e) => e.status !== "ARCHIVED" && !registeredExamIds.has(e.id))
       .map((e) => ({

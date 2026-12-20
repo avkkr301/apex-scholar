@@ -29,6 +29,16 @@ export async function POST(req: Request) {
     });
 
     if (error || !data.user) {
+      const msg = (error?.message ?? "").toLowerCase();
+      if (msg.includes("banned") || msg.includes("disabled")) {
+        return NextResponse.json(
+          {
+            error:
+              "Your account has been disabled by the administrator. Please contact support.",
+          },
+          { status: 403 }
+        );
+      }
       return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
     }
 

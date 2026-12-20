@@ -28,7 +28,7 @@ import {
   UserCircle2,
   X,
 } from "lucide-react";
-import { Navbar } from "@/components/Navbar";
+import { Navbar, clearAuthCache } from "@/components/Navbar";
 import { UpiPaymentPanel, type PaymentQrData } from "@/components/UpiPaymentPanel";
 import { ResultReviewCard } from "@/components/ResultReviewCard";
 import { ProfileTab, getProfileCompletion } from "@/components/student/ProfileTab";
@@ -261,6 +261,7 @@ function StudentDashboardContent() {
 
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
+    clearAuthCache();
     router.push("/");
   };
 
@@ -439,7 +440,10 @@ function StudentDashboardContent() {
 
   return (
     <div className="min-h-screen bg-[#F4F6FB]">
-      <Navbar siteName={data.settings.siteName} />
+      <Navbar
+        siteName={data.settings.siteName}
+        initialUser={{ name: data.user.name, role: data.user.role }}
+      />
 
       <div className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8">
         {/* Mobile Header Bar */}

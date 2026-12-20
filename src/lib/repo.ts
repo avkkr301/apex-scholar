@@ -51,7 +51,14 @@ const DEFAULT_SETTINGS: SiteSettings = {
   updatedAt: new Date().toISOString(),
 };
 
+let cachedSettings: { value: SiteSettings; expiresAt: number } | null = null;
+const SETTINGS_TTL_MS = 30_000;
+
 export async function getSettings(): Promise<SiteSettings> {
+  const now = Date.now();
+  if (cachedSettings && cachedSettings.expiresAt > now) {
+    return cachedSettings.value;
+  }
   const sb = getSupabaseAdmin();
   const { data, error } = await sb
     .from("site_settings")
@@ -59,7 +66,9 @@ export async function getSettings(): Promise<SiteSettings> {
     .eq("id", 1)
     .maybeSingle();
   if (error) throw new Error(error.message);
-  return data ? mapSettings(data) : DEFAULT_SETTINGS;
+  const value = data ? mapSettings(data) : DEFAULT_SETTINGS;
+  cachedSettings = { value, expiresAt: now + SETTINGS_TTL_MS };
+  return value;
 }
 
 export async function updateSettings(patch: Partial<SiteSettings>): Promise<SiteSettings> {
@@ -100,15 +109,19 @@ export async function updateSettings(patch: Partial<SiteSettings>): Promise<Site
         .select("*")
         .single();
       if (retry.error) throw new Error(retry.error.message);
-      return {
+      const fallbackSettings: SiteSettings = {
         ...mapSettings(retry.data),
         upiAmountMode: patch.upiAmountMode ?? "EXAM_AUTO",
         upiCustomAmount: patch.upiCustomAmount ?? 0,
       };
+      cachedSettings = { value: fallbackSettings, expiresAt: Date.now() + SETTINGS_TTL_MS };
+      return fallbackSettings;
     }
     throw new Error(error.message);
   }
-  return mapSettings(data);
+  const updated = mapSettings(data);
+  cachedSettings = { value: updated, expiresAt: Date.now() + SETTINGS_TTL_MS };
+  return updated;
 }
 
 export async function getUserById(id: string): Promise<SafeUser | null> {
@@ -169,6 +182,95 @@ export async function updateUserProfile(
     .single();
   if (error) throw new Error(error.message);
   return mapProfile(data);
+}
+
+export interface AuthUserStatus {
+  isActive: boolean;
+  bannedUntil: string | null;
+  lastSignInAt: string | null;
+}
+
+const authStatusCache = new Map<string, { isActive: boolean; expiresAt: number }>();
+const AUTH_STATUS_TTL_MS = 15_000;
+
+function isBannedUntilActive(bannedUntil?: string | null): boolean {
+  if (!bannedUntil) return true;
+  const ts = new Date(bannedUntil).getTime();
+  return Number.isNaN(ts) || ts <= Date.now();
+}
+
+export async function getAuthUsersStatusMap(): Promise<Map<string, AuthUserStatus>> {
+  const sb = getSupabaseAdmin();
+  const map = new Map<string, AuthUserStatus>();
+  let page = 1;
+  const perPage = 1000;
+
+  while (true) {
+    const { data, error } = await sb.auth.admin.listUsers({ page, perPage });
+    if (error) throw new Error(error.message);
+    const users = data?.users ?? [];
+    for (const u of users) {
+      const bannedUntil =
+        (u as { banned_until?: string | null }).banned_until ?? null;
+      const status: AuthUserStatus = {
+        isActive: isBannedUntilActive(bannedUntil),
+        bannedUntil,
+        lastSignInAt: u.last_sign_in_at ?? null,
+      };
+      map.set(u.id, status);
+      authStatusCache.set(u.id, {
+        isActive: status.isActive,
+        expiresAt: Date.now() + AUTH_STATUS_TTL_MS,
+      });
+    }
+    if (users.length < perPage) break;
+    page += 1;
+  }
+
+  return map;
+}
+
+export async function isAuthUserActive(userId: string): Promise<boolean> {
+  const now = Date.now();
+  const cached = authStatusCache.get(userId);
+  if (cached && cached.expiresAt > now) {
+    return cached.isActive;
+  }
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb.auth.admin.getUserById(userId);
+  if (error || !data?.user) {
+    return false;
+  }
+  const bannedUntil =
+    (data.user as { banned_until?: string | null }).banned_until ?? null;
+  const isActive = isBannedUntilActive(bannedUntil);
+  authStatusCache.set(userId, { isActive, expiresAt: now + AUTH_STATUS_TTL_MS });
+  return isActive;
+}
+
+export async function setAuthUserActive(
+  userId: string,
+  active: boolean
+): Promise<AuthUserStatus> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb.auth.admin.updateUserById(userId, {
+    ban_duration: active ? "none" : "876000h",
+  });
+  if (error || !data?.user) {
+    throw new Error(error?.message ?? "Failed to update account status.");
+  }
+  const bannedUntil =
+    (data.user as { banned_until?: string | null }).banned_until ?? null;
+  const status: AuthUserStatus = {
+    isActive: isBannedUntilActive(bannedUntil),
+    bannedUntil,
+    lastSignInAt: data.user.last_sign_in_at ?? null,
+  };
+  authStatusCache.set(userId, {
+    isActive: status.isActive,
+    expiresAt: Date.now() + AUTH_STATUS_TTL_MS,
+  });
+  return status;
 }
 
 export async function listUsers(): Promise<SafeUser[]> {
@@ -319,6 +421,95 @@ export async function listQuestions(examId?: string): Promise<Question[]> {
   const { data, error } = await query;
   if (error) throw new Error(error.message);
   return (data ?? []).map(mapQuestion);
+}
+
+/**
+ * Lightweight count & total-marks lookup without fetching question text or answer keys.
+ */
+export async function listQuestionStatsByExam(
+  examIds: string[]
+): Promise<Map<string, { count: number; totalMarks: number }>> {
+  const stats = new Map<string, { count: number; totalMarks: number }>();
+  if (examIds.length === 0) return stats;
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("questions")
+    .select("exam_id, marks")
+    .in("exam_id", examIds);
+  if (error) throw new Error(error.message);
+  for (const row of data ?? []) {
+    const id = String(row.exam_id);
+    const current = stats.get(id) ?? { count: 0, totalMarks: 0 };
+    current.count += 1;
+    current.totalMarks += Number(row.marks ?? 0);
+    stats.set(id, current);
+  }
+  return stats;
+}
+
+/**
+ * Fast exact student count using HEAD query (transfers zero profile rows).
+ */
+export async function countStudents(): Promise<number> {
+  const sb = getSupabaseAdmin();
+  const { count, error } = await sb
+    .from("profiles")
+    .select("id", { count: "exact", head: true })
+    .eq("role", "student");
+  if (error) throw new Error(error.message);
+  return count ?? 0;
+}
+
+/**
+ * Lightweight registration stats for public/landing counts without fetching PII or paths.
+ */
+export async function listRegistrationStats(): Promise<
+  { examId: string; status: string }[]
+> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb.from("registrations").select("exam_id, status");
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((row) => ({
+    examId: String(row.exam_id),
+    status: String(row.status),
+  }));
+}
+
+/**
+ * Lightweight Rank #1 topper lookup without transferring large breakdown JSONB columns.
+ */
+export async function listToppersByExam(
+  examIds: string[]
+): Promise<
+  Map<
+    string,
+    { studentName: string; college: string; score: number; totalMarks: number }
+  >
+> {
+  const map = new Map<
+    string,
+    { studentName: string; college: string; score: number; totalMarks: number }
+  >();
+  if (examIds.length === 0) return map;
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("exam_results")
+    .select("exam_id, student_name, college, score, total_marks")
+    .eq("rank", 1)
+    .in("exam_id", examIds);
+  if (error) throw new Error(error.message);
+  for (const row of data ?? []) {
+    const id = String(row.exam_id);
+    if (!map.has(id)) {
+      map.set(id, {
+        studentName: String(row.student_name ?? ""),
+        college: String(row.college ?? ""),
+        score: Number(row.score ?? 0),
+        totalMarks: Number(row.total_marks ?? 0),
+      });
+    }
+  }
+  return map;
 }
 
 export async function addQuestions(
@@ -594,6 +785,7 @@ export async function getViolationsMap(
 export async function listAttempts(filters?: {
   examId?: string;
   userId?: string;
+  includeViolations?: boolean;
 }): Promise<ExamAttempt[]> {
   const sb = getSupabaseAdmin();
   let query = sb.from("exam_attempts").select("*");
@@ -602,6 +794,9 @@ export async function listAttempts(filters?: {
   const { data, error } = await query;
   if (error) throw new Error(error.message);
   const rows = data ?? [];
+  if (filters?.includeViolations === false) {
+    return rows.map((r) => mapAttempt(r, []));
+  }
   const vioMap = await getViolationsMap(rows.map((r) => String(r.id)));
   return rows.map((r) => mapAttempt(r, vioMap.get(String(r.id)) ?? []));
 }

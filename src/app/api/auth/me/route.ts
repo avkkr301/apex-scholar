@@ -1,4 +1,3 @@
-import { getUserById } from "@/lib/repo";
 import { getSession } from "@/lib/session";
 import { jsonNoStore } from "@/lib/auth-guards";
 
@@ -7,10 +6,12 @@ export async function GET() {
   if (!session) {
     return jsonNoStore({ user: null });
   }
-  try {
-    const user = await getUserById(session.userId);
-    return jsonNoStore({ user });
-  } catch {
-    return jsonNoStore({ user: null });
-  }
+  return jsonNoStore({
+    user: {
+      id: session.userId,
+      role: session.role,
+      email: session.email,
+      name: session.name,
+    },
+  });
 }

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession, type SessionPayload } from "./session";
+import { isAuthUserActive } from "./repo";
 
 export function isHttpsRequest(req: Request): boolean {
   const proto = req.headers.get("x-forwarded-proto");
@@ -17,6 +18,17 @@ export async function requireAuth(): Promise<
   const session = await getSession();
   if (!session) {
     return { error: NextResponse.json({ error: "Authentication required" }, { status: 401 }) };
+  }
+  if (session.role === "student") {
+    const active = await isAuthUserActive(session.userId);
+    if (!active) {
+      return {
+        error: NextResponse.json(
+          { error: "Your account has been disabled by the administrator. Please contact support." },
+          { status: 403 }
+        ),
+      };
+    }
   }
   return { session };
 }

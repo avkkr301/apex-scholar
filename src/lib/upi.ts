@@ -22,9 +22,15 @@ export function buildUpiUri({ upiId, payeeName, amount, note }: UpiPaymentParams
   return `upi://pay?${params.toString().replace(/\+/g, "%20")}`;
 }
 
+const qrCache = new Map<string, string>();
+const MAX_QR_CACHE = 100;
+
 export async function generateUpiQrDataUrl(params: UpiPaymentParams): Promise<string> {
   const uri = buildUpiUri(params);
-  return QRCode.toDataURL(uri, {
+  const cached = qrCache.get(uri);
+  if (cached) return cached;
+
+  const dataUrl = await QRCode.toDataURL(uri, {
     errorCorrectionLevel: "M",
     margin: 2,
     width: 360,
@@ -33,6 +39,13 @@ export async function generateUpiQrDataUrl(params: UpiPaymentParams): Promise<st
       light: "#FFFFFF",
     },
   });
+
+  if (qrCache.size >= MAX_QR_CACHE) {
+    const oldestKey = qrCache.keys().next().value;
+    if (oldestKey) qrCache.delete(oldestKey);
+  }
+  qrCache.set(uri, dataUrl);
+  return dataUrl;
 }
 
 export function resolveUpiAmount(

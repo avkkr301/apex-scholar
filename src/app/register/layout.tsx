@@ -1,9 +1,9 @@
 import { buildPageMetadata } from "@/lib/seo";
 
 export const metadata = buildPageMetadata({
-  title: "Create Student Account",
+  title: "Register for Exam",
   description:
-    "Sign up for Apex Scholar Arena in seconds with your basic details. Manage your profile, apply for competitive exams, and access exam-wise scorecards from your dashboard.",
+    "Register for upcoming proctored competitive scholarship exams, pay seamlessly via UPI QR, and upload your payment proof for fast verification.",
   path: "/register",
 });
 

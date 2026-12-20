@@ -25,11 +25,11 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  countStudents,
   getSettings,
   listExams,
-  listRegistrations,
-  listResults,
-  listUsers,
+  listRegistrationStats,
+  listToppersByExam,
 } from "@/lib/repo";
 import { formatDateTime, formatINR, getExamStatusMeta } from "@/lib/format";
 import { getConfiguredSiteUrl, SEO_CONFIG } from "@/lib/seo";
@@ -37,26 +37,31 @@ import { Navbar } from "@/components/Navbar";
 
 async function LandingContent() {
   await connection();
-  const [settings, allExams, allRegs, allResults, allUsers] = await Promise.all([
+  const [settings, allExams, regStats, totalStudents] = await Promise.all([
     getSettings(),
     listExams(),
-    listRegistrations(),
-    listResults(),
-    listUsers(),
+    listRegistrationStats(),
+    countStudents(),
   ]);
 
-  const exams = allExams
-    .filter((e) => e.visibleOnLanding && e.status !== "ARCHIVED")
-    .sort((a, b) => new Date(a.examDate).getTime() - new Date(b.examDate).getTime())
-    .map((exam) => {
-      const regCount = allRegs.filter((r) => r.examId === exam.id).length;
-      const topper = exam.resultsPublished
-        ? allResults.find((r) => r.examId === exam.id && r.rank === 1)
-        : undefined;
-      return { ...exam, regCount, topper };
-    });
+  const regCountByExam = new Map<string, number>();
+  for (const r of regStats) {
+    regCountByExam.set(r.examId, (regCountByExam.get(r.examId) ?? 0) + 1);
+  }
 
-  const totalStudents = allUsers.filter((u) => u.role === "student").length;
+  const visibleExams = allExams
+    .filter((e) => e.visibleOnLanding && e.status !== "ARCHIVED")
+    .sort((a, b) => new Date(a.examDate).getTime() - new Date(b.examDate).getTime());
+
+  const publishedExamIds = visibleExams.filter((e) => e.resultsPublished).map((e) => e.id);
+  const toppersMap = await listToppersByExam(publishedExamIds);
+
+  const exams = visibleExams.map((exam) => ({
+    ...exam,
+    regCount: regCountByExam.get(exam.id) ?? 0,
+    topper: exam.resultsPublished ? toppersMap.get(exam.id) : undefined,
+  }));
+
   const liveCount = exams.filter((e) => e.status === "LIVE").length;
   const publishedToppers = exams
     .filter((e) => e.topper)
@@ -152,7 +157,7 @@ async function LandingContent() {
 
               <div className="mt-8 flex flex-wrap items-center gap-3.5">
                 <Link
-                  href="/register"
+                  href="/signup"
                   className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-[#2B4EFF] to-[#4F46E5] px-7 py-4 text-sm font-extrabold text-white shadow-xl shadow-[#2B4EFF]/35 transition hover:-translate-y-0.5 hover:from-[#1E38CC] hover:to-[#4338CA]"
                 >
                   <Sparkles className="h-4 w-4 text-amber-300" />
@@ -236,7 +241,7 @@ async function LandingContent() {
                 </div>
 
                 <Link
-                  href="/register"
+                  href="/signup"
                   className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 py-3 text-sm font-extrabold text-[#0B1221] shadow-md transition hover:from-amber-300 hover:to-yellow-400"
                 >
                   Compete for {formatINR(settings.topperPrizeAmount)} Now
@@ -266,7 +271,7 @@ async function LandingContent() {
             </p>
           </div>
           <Link
-            href="/register"
+            href="/signup"
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1221] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#2B4EFF]"
           >
             Register Now <ArrowRight className="h-3.5 w-3.5" />
@@ -378,7 +383,7 @@ async function LandingContent() {
                       </p>
                     </div>
                     <Link
-                      href={`/register?examId=${exam.id}`}
+                      href={`/signup?examId=${exam.id}`}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1221] px-5 py-3 text-xs font-extrabold text-white shadow-sm transition group-hover:bg-[#2B4EFF]"
                     >
                       Join Exam
@@ -598,7 +603,7 @@ async function LandingContent() {
             </div>
             <div className="flex flex-wrap gap-3">
               <Link
-                href="/register"
+                href="/signup"
                 className="inline-flex items-center gap-2 rounded-xl bg-amber-400 px-6 py-3.5 text-sm font-extrabold text-[#0B1221] shadow-lg transition hover:bg-amber-300"
               >
                 Register Now <ArrowRight className="h-4 w-4" />

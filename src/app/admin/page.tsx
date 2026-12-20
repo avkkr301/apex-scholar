@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { clearAuthCache } from "@/components/Navbar";
 import {
   Award,
   BookOpenCheck,
@@ -18,6 +19,7 @@ import {
   Search,
   ShieldCheck,
   Trophy,
+  Users,
   X,
   XCircle,
 } from "lucide-react";
@@ -25,6 +27,7 @@ import { AdminExamsTab, type AdminExamRow } from "@/components/admin/AdminExamsT
 import { AdminQuestionsTab } from "@/components/admin/AdminQuestionsTab";
 import { AdminResultsTab } from "@/components/admin/AdminResultsTab";
 import { AdminSettingsTab } from "@/components/admin/AdminSettingsTab";
+import { AdminStudentsTab, type AdminStudentRow } from "@/components/admin/AdminStudentsTab";
 import { formatDateTime, formatINR, getRegistrationStatusMeta } from "@/lib/format";
 import type { Registration, SafeUser, SiteSettings } from "@/lib/types";
 
@@ -42,6 +45,8 @@ interface AdminOverviewData {
   upiPreview: { uri: string; qrDataUrl: string };
   stats: {
     totalStudents: number;
+    activeStudents: number;
+    disabledStudents: number;
     totalRegistrations: number;
     awaitingScreenshot: number;
     pendingApproval: number;
@@ -54,9 +59,17 @@ interface AdminOverviewData {
   };
   exams: AdminExamRow[];
   registrations: AdminRegRow[];
+  students: AdminStudentRow[];
 }
 
-type AdminTab = "overview" | "payments" | "exams" | "questions" | "results" | "settings";
+type AdminTab =
+  | "overview"
+  | "students"
+  | "payments"
+  | "exams"
+  | "questions"
+  | "results"
+  | "settings";
 
 export default function AdminPortalPage() {
   const router = useRouter();
@@ -94,6 +107,7 @@ export default function AdminPortalPage() {
 
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
+    clearAuthCache();
     router.push("/");
   };
 
@@ -152,8 +166,14 @@ export default function AdminPortalPage() {
   const navItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
     {
+      id: "students",
+      label: "Students",
+      icon: Users,
+      badge: data.stats.totalStudents || undefined,
+    },
+    {
       id: "payments",
-      label: "Payments & Students",
+      label: "Payments & Verifications",
       icon: CreditCard,
       badge: data.stats.pendingApproval || undefined,
     },
@@ -239,8 +259,18 @@ export default function AdminPortalPage() {
         {/* TAB: OVERVIEW */}
         {tab === "overview" && (
           <div className="space-y-6">
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-              <KpiCard label="Students" value={data.stats.totalStudents} />
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-4 xl:grid-cols-8">
+              <KpiCard label="Total Registered" value={data.stats.totalStudents} />
+              <KpiCard
+                label="Active Students"
+                value={data.stats.activeStudents}
+                tone="emerald"
+              />
+              <KpiCard
+                label="Disabled"
+                value={data.stats.disabledStudents}
+                tone={data.stats.disabledStudents > 0 ? "rose" : undefined}
+              />
               <KpiCard
                 label="Pending Proof"
                 value={data.stats.pendingApproval}
@@ -368,6 +398,11 @@ export default function AdminPortalPage() {
               </div>
             </div>
           </div>
+        )}
+
+        {/* TAB: STUDENTS MANAGEMENT & FULL REPORT */}
+        {tab === "students" && (
+          <AdminStudentsTab students={data.students} onRefresh={loadData} />
         )}
 
         {/* TAB: PAYMENTS & STUDENTS */}
