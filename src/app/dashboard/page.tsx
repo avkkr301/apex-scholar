@@ -33,6 +33,7 @@ import { UpiPaymentPanel, type PaymentQrData } from "@/components/UpiPaymentPane
 import { ResultReviewCard } from "@/components/ResultReviewCard";
 import { ProfileTab, getProfileCompletion } from "@/components/student/ProfileTab";
 import { ProfileGateModal } from "@/components/student/ProfileGateModal";
+import { CountdownTimer } from "@/components/student/CountdownTimer";
 import { getMissingProfileFields } from "@/lib/profile";
 import {
   formatDateTime,
@@ -400,12 +401,19 @@ function StudentDashboardContent() {
 
   if (!data) return null;
 
-  const actionNeededCount = data.registrations.filter(
-    (r) => r.status === "AWAITING_SCREENSHOT" || r.status === "REJECTED"
-  ).length;
-  const pendingApprovalCount = data.registrations.filter(
+  const rejectedRegs = data.registrations.filter((r) => r.status === "REJECTED");
+  const awaitingPaymentRegs = data.registrations.filter(
+    (r) => r.status === "AWAITING_SCREENSHOT"
+  );
+  const pendingReviewRegs = data.registrations.filter(
     (r) => r.status === "PENDING_APPROVAL"
-  ).length;
+  );
+  const confirmedUpcomingRegs = data.approvedExams.filter(
+    (r) => r.exam && !(r.attempt && r.attempt.status !== "IN_PROGRESS")
+  );
+
+  const actionNeededCount = rejectedRegs.length + awaitingPaymentRegs.length;
+  const pendingApprovalCount = pendingReviewRegs.length;
   const liveReadyExams = data.approvedExams.filter(
     (r) =>
       r.exam?.status === "LIVE" &&
@@ -758,26 +766,271 @@ function StudentDashboardContent() {
                   </div>
                 )}
 
-                {/* Action-needed banners */}
-                {actionNeededCount > 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4 text-sm text-amber-900">
-                    <div className="flex items-center gap-2.5 font-semibold">
-                      <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600" />
-                      <span>
-                        You have <strong>{actionNeededCount}</strong> applied exam
-                        {actionNeededCount > 1 ? "s" : ""} needing UPI payment screenshot upload
-                        or re-upload.
-                      </span>
+                {/* HIGHLIGHT 1: REJECTED PAYMENTS — ENCOURAGE IMMEDIATE RE-UPLOAD */}
+                {rejectedRegs.length > 0 && (
+                  <section className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h2 className="flex items-center gap-2 text-sm font-extrabold uppercase tracking-wider text-rose-700">
+                        <AlertTriangle className="h-4 w-4" />
+                        Payment Rejected — Re-upload to Secure Your Seat ({rejectedRegs.length})
+                      </h2>
+                    </div>
+                    <div className="grid gap-4 lg:grid-cols-2">
+                      {rejectedRegs.map((reg) => (
+                        <div
+                          key={reg.id}
+                          className="rounded-3xl border-2 border-rose-300 bg-gradient-to-br from-rose-50 via-white to-rose-50/60 p-5 shadow-sm"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
+                                Action Required
+                              </span>
+                              <span className="font-mono text-xs font-extrabold text-[#2B4EFF]">
+                                {reg.regNo}
+                              </span>
+                            </div>
+                            {reg.exam && (
+                              <CountdownTimer
+                                targetIso={reg.exam.examDate}
+                                isLive={reg.exam.status === "LIVE"}
+                                variant="compact"
+                                tone="rose"
+                              />
+                            )}
+                          </div>
+
+                          <h3 className="mt-2.5 text-lg font-extrabold text-[#0B1221]">
+                            {reg.exam?.title ?? "Competitive Exam"}
+                          </h3>
+
+                          {reg.rejectionReason && (
+                            <div className="mt-2.5 rounded-xl border border-rose-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-rose-800">
+                              <span className="font-extrabold">Admin Note: </span>
+                              {reg.rejectionReason}
+                            </div>
+                          )}
+
+                          <p className="mt-2.5 text-xs leading-relaxed text-slate-600">
+                            Don&apos;t miss out on the{" "}
+                            <strong className="text-amber-700">
+                              {formatINR(reg.exam?.prizeAmount ?? 10000)} topper prize
+                            </strong>
+                            ! Upload a clear UPI payment screenshot showing the UTR/Transaction ID
+                            and amount ({formatINR(reg.feeAmount)}) for quick re-approval.
+                          </p>
+
+                          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-rose-200/70 pt-3.5">
+                            <span className="text-xs font-bold text-slate-600">
+                              Fee: <strong className="text-[#0B1221]">{formatINR(reg.feeAmount)}</strong>
+                            </span>
+                            {reg.payment && (
+                              <button
+                                type="button"
+                                onClick={() => setUploadTarget(reg)}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-rose-700"
+                              >
+                                <Upload className="h-3.5 w-3.5" />
+                                Re-upload Payment Screenshot
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* HIGHLIGHT 2: CONFIRMED / APPROVED EXAMS WITH LIVE COUNTDOWN */}
+                {confirmedUpcomingRegs.length > 0 && (
+                  <section className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h2 className="flex items-center gap-2 text-sm font-extrabold uppercase tracking-wider text-emerald-700">
+                        <CheckCircle2 className="h-4 w-4" />
+                        Confirmed &amp; Approved Exams ({confirmedUpcomingRegs.length})
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAppliedFilter("APPROVED");
+                          navigateTab("applied");
+                        }}
+                        className="text-xs font-bold text-emerald-700 hover:underline"
+                      >
+                        View All →
+                      </button>
+                    </div>
+                    <div className="grid gap-4 lg:grid-cols-2">
+                      {confirmedUpcomingRegs.map((reg) => {
+                        const exam = reg.exam!;
+                        const isLive = exam.status === "LIVE";
+                        const inProgress = reg.attempt?.status === "IN_PROGRESS";
+                        return (
+                          <div
+                            key={reg.id}
+                            className="flex flex-col justify-between rounded-3xl border-2 border-emerald-300 bg-gradient-to-br from-emerald-50/80 via-white to-white p-5 shadow-sm"
+                          >
+                            <div>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
+                                    <ShieldCheck className="h-3 w-3" /> Confirmed
+                                  </span>
+                                  <span className="font-mono text-xs font-extrabold text-[#2B4EFF]">
+                                    {reg.regNo}
+                                  </span>
+                                </div>
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-800">
+                                  <Trophy className="h-3 w-3" /> {formatINR(exam.prizeAmount)} Prize
+                                </span>
+                              </div>
+
+                              <h3 className="mt-2.5 text-lg font-extrabold text-[#0B1221]">
+                                {exam.title}
+                              </h3>
+                              <p className="mt-1 text-xs text-slate-600">
+                                {formatDateTime(exam.examDate)} • {exam.durationMinutes} min timer •
+                                Fullscreen Proctored
+                              </p>
+
+                              <div className="mt-4">
+                                <p className="mb-1.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
+                                  {isLive ? "Exam Status" : "Countdown to Exam"}
+                                </p>
+                                <CountdownTimer
+                                  targetIso={exam.examDate}
+                                  isLive={isLive}
+                                  variant="blocks"
+                                  tone="emerald"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-emerald-200/70 pt-3.5">
+                              <span className="text-[11px] font-bold text-emerald-800">
+                                Your seat is locked &amp; verified.
+                              </span>
+                              {inProgress ? (
+                                <Link
+                                  href={`/exam/${exam.id}`}
+                                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700"
+                                >
+                                  <Play className="h-3.5 w-3.5" /> Resume Exam
+                                </Link>
+                              ) : isLive ? (
+                                <Link
+                                  href={`/exam/${exam.id}`}
+                                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#1E38CC]"
+                                >
+                                  <Play className="h-3.5 w-3.5" /> Launch Proctored Exam
+                                </Link>
+                              ) : (
+                                <span className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-bold text-emerald-800">
+                                  Starts when exam goes LIVE
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {/* HIGHLIGHT 3: APPLIED — COMPLETE PAYMENT & UPLOAD SCREENSHOT */}
+                {awaitingPaymentRegs.length > 0 && (
+                  <section className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h2 className="flex items-center gap-2 text-sm font-extrabold uppercase tracking-wider text-amber-700">
+                        <Upload className="h-4 w-4" />
+                        Applied — Complete Payment to Confirm Seat ({awaitingPaymentRegs.length})
+                      </h2>
+                    </div>
+                    <div className="grid gap-4 lg:grid-cols-2">
+                      {awaitingPaymentRegs.map((reg) => (
+                        <div
+                          key={reg.id}
+                          className="rounded-3xl border-2 border-amber-300 bg-gradient-to-br from-amber-50/80 via-white to-indigo-50/40 p-5 shadow-sm"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-full bg-amber-500 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
+                                Payment Pending
+                              </span>
+                              <span className="font-mono text-xs font-extrabold text-[#2B4EFF]">
+                                {reg.regNo}
+                              </span>
+                            </div>
+                            {reg.exam && (
+                              <CountdownTimer
+                                targetIso={reg.exam.examDate}
+                                isLive={reg.exam.status === "LIVE"}
+                                variant="compact"
+                                tone="amber"
+                              />
+                            )}
+                          </div>
+
+                          <h3 className="mt-2.5 text-lg font-extrabold text-[#0B1221]">
+                            {reg.exam?.title ?? "Competitive Exam"}
+                          </h3>
+                          <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                            You&apos;re one step away! Pay{" "}
+                            <strong className="text-[#0B1221]">{formatINR(reg.feeAmount)}</strong>{" "}
+                            via Google Pay, PhonePe, or Paytm and upload your screenshot so the
+                            admin can approve your seat and unlock the{" "}
+                            <strong className="text-amber-700">
+                              {formatINR(reg.exam?.prizeAmount ?? 10000)} topper prize
+                            </strong>{" "}
+                            exam.
+                          </p>
+
+                          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-amber-200/70 pt-3.5">
+                            <span className="text-xs font-bold text-slate-600">
+                              {reg.exam ? formatDateTime(reg.exam.examDate) : "Upcoming Exam"}
+                            </span>
+                            {reg.payment && (
+                              <button
+                                type="button"
+                                onClick={() => setUploadTarget(reg)}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#1E38CC]"
+                              >
+                                <Upload className="h-3.5 w-3.5" />
+                                Pay &amp; Upload Screenshot
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* HIGHLIGHT 4: PENDING ADMIN VERIFICATION */}
+                {pendingReviewRegs.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/70 px-5 py-4 text-sm text-indigo-950">
+                    <div className="flex items-center gap-3">
+                      <Clock className="h-5 w-5 shrink-0 text-[#2B4EFF]" />
+                      <div>
+                        <p className="text-xs font-extrabold">
+                          {pendingReviewRegs.length} Payment Screenshot
+                          {pendingReviewRegs.length > 1 ? "s" : ""} Under Admin Verification
+                        </p>
+                        <p className="text-[11px] text-indigo-800/80">
+                          {pendingReviewRegs.map((r) => r.regNo).join(", ")} — once approved, your
+                          exam moves to Confirmed &amp; Approved with its live countdown!
+                        </p>
+                      </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => {
-                        setAppliedFilter("ACTION_NEEDED");
+                        setAppliedFilter("PENDING_APPROVAL");
                         navigateTab("applied");
                       }}
-                      className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700"
+                      className="rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-[#2B4EFF] shadow-sm ring-1 ring-indigo-200 hover:bg-indigo-50"
                     >
-                      Upload Payment Proof
+                      Check Status
                     </button>
                   </div>
                 )}
@@ -1330,7 +1583,7 @@ function StudentDashboardContent() {
                                 {reg.exam?.title ?? "Competitive Exam"}
                               </h2>
 
-                              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+                              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-500">
                                 <span>
                                   Fee: <strong className="text-slate-800">{formatINR(reg.feeAmount)}</strong>
                                 </span>
@@ -1343,6 +1596,22 @@ function StudentDashboardContent() {
                                 )}
                                 {reg.utrNumber && (
                                   <span className="font-mono">UTR: {reg.utrNumber}</span>
+                                )}
+                                {reg.exam && !attempted && (
+                                  <CountdownTimer
+                                    targetIso={reg.exam.examDate}
+                                    isLive={reg.exam.status === "LIVE"}
+                                    variant="compact"
+                                    tone={
+                                      reg.status === "APPROVED"
+                                        ? "emerald"
+                                        : reg.status === "REJECTED"
+                                          ? "rose"
+                                          : reg.status === "AWAITING_SCREENSHOT"
+                                            ? "amber"
+                                            : "indigo"
+                                    }
+                                  />
                                 )}
                               </div>
 
