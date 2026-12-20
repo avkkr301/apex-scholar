@@ -1,5 +1,6 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+import { SEO_CONFIG, getConfiguredSiteUrl, getMetadataBase } from "@/lib/seo";
 import "./globals.css";
 
 const plusJakarta = Plus_Jakarta_Sans({
@@ -14,10 +15,57 @@ const jetbrainsMono = JetBrains_Mono({
   weight: ["400", "500", "600", "700"],
 });
 
+const configuredSiteUrl = getConfiguredSiteUrl();
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: SEO_CONFIG.themeColor,
+};
+
 export const metadata: Metadata = {
-  title: "Apex Scholar Arena — Competitive Exams & ₹10,000 Topper Prize",
-  description:
-    "Strictly proctored competitive scholarship exams for college students. Instant UPI QR payment, admin verification, anti-cheat fullscreen testing, and permanent rank & answer-key analytics.",
+  metadataBase: getMetadataBase(),
+  title: {
+    default: SEO_CONFIG.defaultTitle,
+    template: `%s | ${SEO_CONFIG.siteName}`,
+  },
+  description: SEO_CONFIG.description,
+  applicationName: SEO_CONFIG.siteName,
+  keywords: [...SEO_CONFIG.keywords],
+  authors: [{ name: SEO_CONFIG.siteName }],
+  creator: SEO_CONFIG.siteName,
+  publisher: SEO_CONFIG.siteName,
+  category: "education",
+  formatDetection: {
+    email: false,
+    address: false,
+    telephone: false,
+  },
+  ...(configuredSiteUrl ? { alternates: { canonical: "/" } } : {}),
+  openGraph: {
+    type: "website",
+    locale: SEO_CONFIG.locale,
+    siteName: SEO_CONFIG.siteName,
+    title: SEO_CONFIG.defaultTitle,
+    description: SEO_CONFIG.description,
+    ...(configuredSiteUrl ? { url: "/" } : {}),
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SEO_CONFIG.defaultTitle,
+    description: SEO_CONFIG.description,
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
 };
 
 export default function RootLayout({

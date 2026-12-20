@@ -32,6 +32,7 @@ import {
   listUsers,
 } from "@/lib/repo";
 import { formatDateTime, formatINR, getExamStatusMeta } from "@/lib/format";
+import { getConfiguredSiteUrl, SEO_CONFIG } from "@/lib/seo";
 import { Navbar } from "@/components/Navbar";
 
 async function LandingContent() {
@@ -68,8 +69,44 @@ async function LandingContent() {
       totalMarks: e.topper!.totalMarks,
     }));
 
+  const siteUrl = getConfiguredSiteUrl();
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "EducationalOrganization",
+        name: settings.siteName,
+        description: SEO_CONFIG.description,
+        ...(siteUrl ? { url: siteUrl } : {}),
+        ...(settings.contactEmail || settings.contactPhone
+          ? {
+              contactPoint: {
+                "@type": "ContactPoint",
+                contactType: "customer support",
+                ...(settings.contactEmail ? { email: settings.contactEmail } : {}),
+                ...(settings.contactPhone ? { telephone: settings.contactPhone } : {}),
+              },
+            }
+          : {}),
+      },
+      {
+        "@type": "WebSite",
+        name: settings.siteName,
+        description: SEO_CONFIG.description,
+        inLanguage: "en-IN",
+        ...(siteUrl ? { url: siteUrl } : {}),
+      },
+    ],
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F7F8FC]">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c"),
+        }}
+      />
       {/* Announcement Strip */}
       {settings.announcement && (
         <div className="bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 px-4 py-2 text-center text-xs font-extrabold tracking-wide text-[#0B1221]">

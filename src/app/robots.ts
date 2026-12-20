@@ -1,0 +1,17 @@
+import type { MetadataRoute } from "next";
+import { getConfiguredSiteUrl } from "@/lib/seo";
+
+export default function robots(): MetadataRoute.Robots {
+  const siteUrl = getConfiguredSiteUrl();
+
+  return {
+    rules: [
+      {
+        userAgent: "*",
+        allow: ["/", "/register", "/status"],
+        disallow: ["/admin", "/dashboard", "/exam/", "/api/"],
+      },
+    ],
+    ...(siteUrl ? { sitemap: `${siteUrl}/sitemap.xml` } : {}),
+  };
+}
