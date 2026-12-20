@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { mutateDb } from "@/lib/db";
+import { deleteExam, updateExam } from "@/lib/repo";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 
 const updateExamSchema = z.object({
@@ -40,20 +40,16 @@ export async function PUT(
     );
   }
 
-  const outcome = await mutateDb((db) => {
-    const exam = db.exams.find((e) => e.id === id);
-    if (!exam) return { error: "Exam not found", status: 404 as const };
-    Object.assign(exam, parsed.data);
-    if (parsed.data.code) exam.code = parsed.data.code.toUpperCase();
-    exam.updatedAt = new Date().toISOString();
-    return { exam };
-  });
-
-  if ("error" in outcome) {
-    return NextResponse.json({ error: outcome.error }, { status: outcome.status });
+  try {
+    const exam = await updateExam(id, parsed.data);
+    if (!exam) return NextResponse.json({ error: "Exam not found" }, { status: 404 });
+    return jsonNoStore({ exam });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to update exam." },
+      { status: 500 }
+    );
   }
-
-  return jsonNoStore({ exam: outcome.exam });
 }
 
 export async function DELETE(
@@ -64,20 +60,14 @@ export async function DELETE(
   if (error) return error;
 
   const { id } = await context.params;
-  const outcome = await mutateDb((db) => {
-    const exists = db.exams.some((e) => e.id === id);
-    if (!exists) return { error: "Exam not found", status: 404 as const };
-    db.exams = db.exams.filter((e) => e.id !== id);
-    db.questions = db.questions.filter((q) => q.examId !== id);
-    db.registrations = db.registrations.filter((r) => r.examId !== id);
-    db.attempts = db.attempts.filter((a) => a.examId !== id);
-    db.results = db.results.filter((r) => r.examId !== id);
-    return { ok: true };
-  });
-
-  if ("error" in outcome) {
-    return NextResponse.json({ error: outcome.error }, { status: outcome.status });
+  try {
+    const ok = await deleteExam(id);
+    if (!ok) return NextResponse.json({ error: "Exam not found" }, { status: 404 });
+    return jsonNoStore({ ok: true });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to delete exam." },
+      { status: 500 }
+    );
   }
-
-  return jsonNoStore(outcome);
 }

@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { generateId, mutateDb, nextRegNo } from "@/lib/db";
+import {
+  createRegistration,
+  getExamById,
+  getSettings,
+  listRegistrations,
+} from "@/lib/repo";
 import { requireAuth, jsonNoStore } from "@/lib/auth-guards";
 import { generateUpiQrDataUrl, resolveUpiAmount } from "@/lib/upi";
 
@@ -18,66 +23,49 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Please select a valid exam." }, { status: 400 });
   }
 
-  const outcome = await mutateDb((db) => {
-    const exam = db.exams.find((e) => e.id === parsed.data.examId && e.status !== "ARCHIVED");
-    if (!exam) return { error: "Exam not found.", status: 404 as const };
-
-    const existing = db.registrations.find(
-      (r) => r.userId === session.userId && r.examId === exam.id
-    );
-    if (existing) {
-      return { error: "You are already registered for this exam.", status: 409 as const };
+  try {
+    const exam = await getExamById(parsed.data.examId);
+    if (!exam || exam.status === "ARCHIVED") {
+      return NextResponse.json({ error: "Exam not found." }, { status: 404 });
     }
 
-    const feeAmount = resolveUpiAmount(db.settings, exam.fee);
-    const now = new Date().toISOString();
-    const registration = {
-      id: generateId("reg"),
-      regNo: nextRegNo(db),
-      userId: session.userId,
-      examId: exam.id,
-      feeAmount,
-      status: "AWAITING_SCREENSHOT" as const,
-      paymentConfirmed: false,
-      createdAt: now,
-      updatedAt: now,
-    };
-    db.registrations.push(registration);
+    const myRegs = await listRegistrations({ userId: session.userId, examId: exam.id });
+    if (myRegs.length > 0) {
+      return NextResponse.json(
+        { error: "You are already registered for this exam." },
+        { status: 409 }
+      );
+    }
 
-    return {
-      registration,
-      exam: { id: exam.id, title: exam.title, code: exam.code, fee: feeAmount },
-      settings: {
-        upiId: db.settings.upiId,
-        upiPayeeName: db.settings.upiPayeeName,
-        upiNotePrefix: db.settings.upiNotePrefix,
+    const settings = await getSettings();
+    const feeAmount = resolveUpiAmount(settings, exam.fee);
+    const registration = await createRegistration(session.userId, exam.id, feeAmount);
+
+    const note = `${settings.upiNotePrefix} ${registration.regNo}`;
+    const qrDataUrl = await generateUpiQrDataUrl({
+      upiId: settings.upiId,
+      payeeName: settings.upiPayeeName,
+      amount: feeAmount > 0 ? feeAmount : undefined,
+      note,
+    });
+
+    return jsonNoStore(
+      {
+        registration,
+        exam: { id: exam.id, title: exam.title, code: exam.code, fee: feeAmount },
+        payment: {
+          upiPayeeName: settings.upiPayeeName,
+          amount: feeAmount,
+          note,
+          qrDataUrl,
+        },
       },
-    };
-  });
-
-  if ("error" in outcome) {
-    return NextResponse.json({ error: outcome.error }, { status: outcome.status });
+      { status: 201 }
+    );
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Enrollment failed." },
+      { status: 500 }
+    );
   }
-
-  const note = `${outcome.settings.upiNotePrefix} ${outcome.registration.regNo}`;
-  const qrDataUrl = await generateUpiQrDataUrl({
-    upiId: outcome.settings.upiId,
-    payeeName: outcome.settings.upiPayeeName,
-    amount: outcome.exam.fee,
-    note,
-  });
-
-  return jsonNoStore(
-    {
-      registration: outcome.registration,
-      exam: outcome.exam,
-      payment: {
-        upiPayeeName: outcome.settings.upiPayeeName,
-        amount: outcome.exam.fee,
-        note,
-        qrDataUrl,
-      },
-    },
-    { status: 201 }
-  );
 }

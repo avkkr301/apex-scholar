@@ -744,6 +744,15 @@ GRANT EXECUTE ON FUNCTION public.get_exam_questions_safe(UUID) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.log_exam_violation(UUID, public.violation_type, TEXT, BOOLEAN) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.lookup_registration_status(TEXT, TEXT) TO anon, authenticated;
 
+-- Schema / table / sequence privileges (RLS enforces row-level access for anon/authenticated)
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role;
+GRANT SELECT ON public.site_settings, public.exams TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.profiles, public.registrations, public.exam_attempts, public.attempt_violations TO authenticated;
+GRANT SELECT ON public.exam_results TO authenticated;
+GRANT USAGE, SELECT ON SEQUENCE public.registration_no_seq TO authenticated, service_role;
+
 -- ============================================================================
 -- 5. ROW LEVEL SECURITY (RLS) POLICIES
 -- ============================================================================

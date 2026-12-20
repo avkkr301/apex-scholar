@@ -1,30 +1,24 @@
-import fs from "fs";
-import path from "path";
 import { NextResponse } from "next/server";
-import { readDb, UPLOADS_DIR } from "@/lib/db";
+import { downloadScreenshot, getUserById, listRegistrations } from "@/lib/repo";
 import { getSession } from "@/lib/session";
-
-const MIME_MAP: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".webp": "image/webp",
-  ".svg": "image/svg+xml",
-};
 
 export async function GET(
   req: Request,
   context: { params: Promise<{ filename: string }> }
 ) {
   const { filename } = await context.params;
-  const safeName = path.basename(filename);
-  if (safeName !== filename || !/^[a-zA-Z0-9._-]+$/.test(safeName)) {
+  const storagePath = decodeURIComponent(filename);
+  if (!storagePath || storagePath.includes("..") || storagePath.startsWith("/")) {
     return NextResponse.json({ error: "Invalid filename" }, { status: 400 });
   }
 
   const session = await getSession();
-  const db = readDb();
-  const reg = db.registrations.find((r) => r.screenshotFilename === safeName);
+  const regs = await listRegistrations();
+  const reg = regs.find((r) => {
+    const raw = r.screenshotFilename ? decodeURIComponent(r.screenshotFilename) : "";
+    return raw === storagePath;
+  });
+
   const url = new URL(req.url);
   const regNoParam = (url.searchParams.get("regNo") ?? "").toUpperCase();
   const contactParam = (url.searchParams.get("contact") ?? "").toLowerCase();
@@ -35,7 +29,7 @@ export async function GET(
   } else if (session && reg && reg.userId === session.userId) {
     allowed = true;
   } else if (reg && regNoParam && contactParam && reg.regNo.toUpperCase() === regNoParam) {
-    const owner = db.users.find((u) => u.id === reg.userId);
+    const owner = await getUserById(reg.userId);
     if (owner && (owner.email.toLowerCase() === contactParam || owner.mobile === contactParam)) {
       allowed = true;
     }
@@ -45,18 +39,14 @@ export async function GET(
     return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
   }
 
-  const filePath = path.join(UPLOADS_DIR, safeName);
-  if (!fs.existsSync(filePath)) {
+  const file = await downloadScreenshot(storagePath);
+  if (!file) {
     return NextResponse.json({ error: "Screenshot not found" }, { status: 404 });
   }
 
-  const ext = path.extname(safeName).toLowerCase();
-  const contentType = MIME_MAP[ext] ?? "application/octet-stream";
-  const data = fs.readFileSync(filePath);
-
-  return new NextResponse(data, {
+  return new NextResponse(file.data, {
     headers: {
-      "Content-Type": contentType,
+      "Content-Type": file.contentType,
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
     },

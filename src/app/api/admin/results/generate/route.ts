@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { gradeExamAndSaveResults, mutateDb } from "@/lib/db";
+import { getExamById, gradeExamAndSaveResultsInDb } from "@/lib/repo";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 
 const schema = z.object({
@@ -18,22 +18,18 @@ export async function POST(req: Request) {
   }
 
   try {
-    const outcome = await mutateDb((db) => {
-      const results = gradeExamAndSaveResults(db, parsed.data.examId);
-      const exam = db.exams.find((e) => e.id === parsed.data.examId)!;
-      return { exam, results };
-    });
-
+    const results = await gradeExamAndSaveResultsInDb(parsed.data.examId);
+    const exam = await getExamById(parsed.data.examId);
     return jsonNoStore({
       ok: true,
-      exam: outcome.exam,
-      count: outcome.results.length,
-      results: outcome.results,
+      exam,
+      count: results.length,
+      results,
     });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to generate results." },
-      { status: 404 }
+      { status: 500 }
     );
   }
 }

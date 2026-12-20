@@ -19,29 +19,35 @@ import {
   UserPlus,
   Zap,
 } from "lucide-react";
-import { readDb } from "@/lib/db";
+import { getSettings, listExams, listQuestions, listRegistrations, listResults, listUsers } from "@/lib/repo";
 import { formatDateTime, formatINR, getExamStatusMeta } from "@/lib/format";
 import { Navbar } from "@/components/Navbar";
 
 async function LandingContent() {
   await connection();
-  const db = readDb();
-  const { settings } = db;
+  const [settings, allExams, allQuestions, allRegs, allResults, allUsers] = await Promise.all([
+    getSettings(),
+    listExams(),
+    listQuestions(),
+    listRegistrations(),
+    listResults(),
+    listUsers(),
+  ]);
 
-  const exams = db.exams
+  const exams = allExams
     .filter((e) => e.visibleOnLanding && e.status !== "ARCHIVED")
     .sort((a, b) => new Date(a.examDate).getTime() - new Date(b.examDate).getTime())
     .map((exam) => {
-      const qs = db.questions.filter((q) => q.examId === exam.id);
+      const qs = allQuestions.filter((q) => q.examId === exam.id);
       const totalMarks = qs.reduce((s, q) => s + q.marks, 0);
-      const regCount = db.registrations.filter((r) => r.examId === exam.id).length;
+      const regCount = allRegs.filter((r) => r.examId === exam.id).length;
       const topper = exam.resultsPublished
-        ? db.results.find((r) => r.examId === exam.id && r.rank === 1)
+        ? allResults.find((r) => r.examId === exam.id && r.rank === 1)
         : undefined;
       return { ...exam, questionCount: qs.length, totalMarks, regCount, topper };
     });
 
-  const totalStudents = db.users.filter((u) => u.role === "student").length;
+  const totalStudents = allUsers.filter((u) => u.role === "student").length;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F7F8FC]">

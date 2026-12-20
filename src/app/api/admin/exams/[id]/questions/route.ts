@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { generateId, mutateDb, readDb } from "@/lib/db";
+import { addQuestions, getExamById, listQuestions } from "@/lib/repo";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 
 const singleQuestionSchema = z.object({
@@ -28,14 +28,10 @@ export async function GET(
   if (error) return error;
 
   const { id } = await context.params;
-  const db = readDb();
-  const exam = db.exams.find((e) => e.id === id);
+  const exam = await getExamById(id);
   if (!exam) return NextResponse.json({ error: "Exam not found" }, { status: 404 });
 
-  const questions = db.questions
-    .filter((q) => q.examId === id)
-    .sort((a, b) => a.order - b.order);
-
+  const questions = await listQuestions(id);
   return jsonNoStore({ exam, questions });
 }
 
@@ -47,79 +43,39 @@ export async function POST(
   if (error) return error;
 
   const { id } = await context.params;
-  const body = await req.json().catch(() => null);
+  const exam = await getExamById(id);
+  if (!exam) return NextResponse.json({ error: "Exam not found" }, { status: 404 });
 
+  const body = await req.json().catch(() => null);
   const isBulk = body && Array.isArray(body.bulk);
-  if (isBulk) {
-    const parsed = bulkSchema.safeParse(body);
+
+  try {
+    if (isBulk) {
+      const parsed = bulkSchema.safeParse(body);
+      if (!parsed.success) {
+        return NextResponse.json(
+          { error: parsed.error.issues[0]?.message ?? "Invalid bulk question JSON" },
+          { status: 400 }
+        );
+      }
+      const added = await addQuestions(id, parsed.data.bulk);
+      return jsonNoStore({ questions: added, addedCount: added.length }, { status: 201 });
+    }
+
+    const parsed = singleQuestionSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: parsed.error.issues[0]?.message ?? "Invalid bulk question JSON" },
+        { error: parsed.error.issues[0]?.message ?? "Invalid question fields" },
         { status: 400 }
       );
     }
 
-    const outcome = await mutateDb((db) => {
-      const exam = db.exams.find((e) => e.id === id);
-      if (!exam) return { error: "Exam not found", status: 404 as const };
-
-      let order = db.questions.filter((q) => q.examId === id).length;
-      const now = new Date().toISOString();
-      const added = parsed.data.bulk.map((item) => {
-        order += 1;
-        const q = {
-          id: generateId("q"),
-          examId: id,
-          order,
-          text: item.text,
-          options: item.options,
-          correctOption: item.correctOption,
-          marks: item.marks,
-          explanation: item.explanation || undefined,
-          createdAt: now,
-        };
-        db.questions.push(q);
-        return q;
-      });
-      return { questions: added, addedCount: added.length };
-    });
-
-    if ("error" in outcome) {
-      return NextResponse.json({ error: outcome.error }, { status: outcome.status });
-    }
-    return jsonNoStore(outcome, { status: 201 });
-  }
-
-  const parsed = singleQuestionSchema.safeParse(body);
-  if (!parsed.success) {
+    const added = await addQuestions(id, [parsed.data]);
+    return jsonNoStore({ question: added[0] }, { status: 201 });
+  } catch (err) {
     return NextResponse.json(
-      { error: parsed.error.issues[0]?.message ?? "Invalid question fields" },
-      { status: 400 }
+      { error: err instanceof Error ? err.message : "Failed to save question." },
+      { status: 500 }
     );
   }
-
-  const outcome = await mutateDb((db) => {
-    const exam = db.exams.find((e) => e.id === id);
-    if (!exam) return { error: "Exam not found", status: 404 as const };
-
-    const existingCount = db.questions.filter((q) => q.examId === id).length;
-    const question = {
-      id: generateId("q"),
-      examId: id,
-      order: existingCount + 1,
-      text: parsed.data.text,
-      options: parsed.data.options,
-      correctOption: parsed.data.correctOption,
-      marks: parsed.data.marks,
-      explanation: parsed.data.explanation || undefined,
-      createdAt: new Date().toISOString(),
-    };
-    db.questions.push(question);
-    return { question };
-  });
-
-  if ("error" in outcome) {
-    return NextResponse.json({ error: outcome.error }, { status: outcome.status });
-  }
-  return jsonNoStore(outcome, { status: 201 });
 }

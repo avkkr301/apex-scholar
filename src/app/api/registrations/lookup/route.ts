@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { readDb } from "@/lib/db";
+import { getExamById, getRegistrationByRegNo, getSettings, getUserById } from "@/lib/repo";
 import { generateUpiQrDataUrl, resolveUpiAmount } from "@/lib/upi";
 import { jsonNoStore } from "@/lib/auth-guards";
 
@@ -20,11 +20,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const db = readDb();
-    const regNoNorm = parsed.data.regNo.toUpperCase();
-    const contactNorm = parsed.data.contact.toLowerCase();
-
-    const registration = db.registrations.find((r) => r.regNo.toUpperCase() === regNoNorm);
+    const registration = await getRegistrationByRegNo(parsed.data.regNo);
     if (!registration) {
       return NextResponse.json(
         { error: "No registration found with that Registration No." },
@@ -32,7 +28,8 @@ export async function POST(req: Request) {
       );
     }
 
-    const user = db.users.find((u) => u.id === registration.userId);
+    const user = await getUserById(registration.userId);
+    const contactNorm = parsed.data.contact.toLowerCase();
     if (
       !user ||
       (user.email.toLowerCase() !== contactNorm && user.mobile !== parsed.data.contact)
@@ -43,12 +40,16 @@ export async function POST(req: Request) {
       );
     }
 
-    const exam = db.exams.find((e) => e.id === registration.examId);
-    const activeAmount = resolveUpiAmount(db.settings, registration.feeAmount);
-    const note = `${db.settings.upiNotePrefix} ${registration.regNo}`;
+    const [exam, settings] = await Promise.all([
+      getExamById(registration.examId),
+      getSettings(),
+    ]);
+
+    const activeAmount = resolveUpiAmount(settings, registration.feeAmount);
+    const note = `${settings.upiNotePrefix} ${registration.regNo}`;
     const qrDataUrl = await generateUpiQrDataUrl({
-      upiId: db.settings.upiId,
-      payeeName: db.settings.upiPayeeName,
+      upiId: settings.upiId,
+      payeeName: settings.upiPayeeName,
       amount: activeAmount > 0 ? activeAmount : undefined,
       note,
     });
@@ -87,13 +88,16 @@ export async function POST(req: Request) {
           }
         : null,
       payment: {
-        upiPayeeName: db.settings.upiPayeeName,
+        upiPayeeName: settings.upiPayeeName,
         amount: activeAmount,
         note,
         qrDataUrl,
       },
     });
-  } catch {
-    return NextResponse.json({ error: "Lookup failed. Please try again." }, { status: 500 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Lookup failed. Please try again." },
+      { status: 500 }
+    );
   }
 }

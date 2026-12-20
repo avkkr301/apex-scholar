@@ -1,12 +1,8 @@
 import crypto from "crypto";
-import fs from "fs";
-import path from "path";
 import { cookies } from "next/headers";
 import type { UserRole } from "./types";
 
 const COOKIE_NAME = "exam_arena_session";
-const DATA_DIR = path.join(process.cwd(), "data");
-const SECRET_FILE = path.join(DATA_DIR, ".secret");
 
 export interface SessionPayload {
   userId: string;
@@ -17,31 +13,23 @@ export interface SessionPayload {
 }
 
 function getSecret(): string {
-  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
-    return process.env.SESSION_SECRET;
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    return envSecret;
   }
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    if (fs.existsSync(SECRET_FILE)) {
-      const existing = fs.readFileSync(SECRET_FILE, "utf8").trim();
-      if (existing.length >= 32) return existing;
-    }
-    const generated = crypto.randomBytes(32).toString("hex");
-    fs.writeFileSync(SECRET_FILE, generated, { mode: 0o600 });
-    return generated;
-  } catch {
-    throw new Error("Unable to load or create the session signing secret.");
-  }
+  // Deterministic serverless-safe fallback derived from Supabase service key (no filesystem writes!)
+  const seed = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "exam-arena-local-fallback-2026";
+  return crypto.createHash("sha256").update(`exam_arena_session:${seed}`).digest("hex");
 }
 
 function sign(data: string): string {
-  return crypto
-    .createHmac("sha256", getSecret())
-    .update(data)
-    .digest("base64url");
+  return crypto.createHmac("sha256", getSecret()).update(data).digest("base64url");
 }
 
-export function encodeSessionToken(payload: Omit<SessionPayload, "exp">, ttlHours = 24 * 7): string {
+export function encodeSessionToken(
+  payload: Omit<SessionPayload, "exp">,
+  ttlHours = 24 * 7
+): string {
   const full: SessionPayload = {
     ...payload,
     exp: Math.floor(Date.now() / 1000) + ttlHours * 3600,
@@ -94,8 +82,4 @@ export async function setSessionCookie(
 export async function clearSessionCookie() {
   const store = await cookies();
   store.delete(COOKIE_NAME);
-}
-
-export function isSameOriginAllowed(): boolean {
-  return true;
 }

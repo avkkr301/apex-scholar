@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { mutateDb } from "@/lib/db";
+import { moderateRegistration } from "@/lib/repo";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 
 const schema = z.object({
@@ -22,25 +22,21 @@ export async function PATCH(
     return NextResponse.json({ error: "Invalid status update" }, { status: 400 });
   }
 
-  const outcome = await mutateDb((db) => {
-    const reg = db.registrations.find((r) => r.id === id);
-    if (!reg) return { error: "Registration not found", status: 404 as const };
-
-    const now = new Date().toISOString();
-    reg.status = parsed.data.status;
-    reg.rejectionReason =
-      parsed.data.status === "REJECTED"
-        ? parsed.data.rejectionReason || "Payment screenshot could not be verified. Please re-upload a clear screenshot."
-        : undefined;
-    reg.reviewedAt = now;
-    reg.reviewedBy = session.userId;
-    reg.updatedAt = now;
-    return { registration: reg };
-  });
-
-  if ("error" in outcome) {
-    return NextResponse.json({ error: outcome.error }, { status: outcome.status });
+  try {
+    const registration = await moderateRegistration(
+      id,
+      parsed.data.status,
+      session.userId,
+      parsed.data.rejectionReason
+    );
+    if (!registration) {
+      return NextResponse.json({ error: "Registration not found" }, { status: 404 });
+    }
+    return jsonNoStore({ registration });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to update registration." },
+      { status: 500 }
+    );
   }
-
-  return jsonNoStore(outcome);
 }

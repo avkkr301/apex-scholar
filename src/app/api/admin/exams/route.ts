@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { generateId, mutateDb } from "@/lib/db";
+import { createExam } from "@/lib/repo";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 
 const examSchema = z.object({
@@ -36,19 +36,13 @@ export async function POST(req: Request) {
     );
   }
 
-  const exam = await mutateDb((db) => {
-    const now = new Date().toISOString();
-    const created = {
-      id: generateId("exm"),
-      ...parsed.data,
-      code: parsed.data.code.toUpperCase(),
-      resultsPublished: false,
-      createdAt: now,
-      updatedAt: now,
-    };
-    db.exams.unshift(created);
-    return created;
-  });
-
-  return jsonNoStore({ exam }, { status: 201 });
+  try {
+    const exam = await createExam(parsed.data);
+    return jsonNoStore({ exam }, { status: 201 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to create exam." },
+      { status: 500 }
+    );
+  }
 }

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { mutateDb } from "@/lib/db";
+import { deleteQuestionAndRenumber, updateQuestion } from "@/lib/repo";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 
 const updateSchema = z.object({
@@ -32,21 +32,16 @@ export async function PUT(
     return NextResponse.json({ error: "Invalid question update" }, { status: 400 });
   }
 
-  const outcome = await mutateDb((db) => {
-    const q = db.questions.find((item) => item.id === qId && item.examId === id);
-    if (!q) return { error: "Question not found", status: 404 as const };
-    if (parsed.data.text !== undefined) q.text = parsed.data.text;
-    if (parsed.data.options !== undefined) q.options = parsed.data.options;
-    if (parsed.data.correctOption !== undefined) q.correctOption = parsed.data.correctOption;
-    if (parsed.data.marks !== undefined) q.marks = parsed.data.marks;
-    if (parsed.data.explanation !== undefined) q.explanation = parsed.data.explanation || undefined;
-    return { question: q };
-  });
-
-  if ("error" in outcome) {
-    return NextResponse.json({ error: outcome.error }, { status: outcome.status });
+  try {
+    const question = await updateQuestion(id, qId, parsed.data);
+    if (!question) return NextResponse.json({ error: "Question not found" }, { status: 404 });
+    return jsonNoStore({ question });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to update question." },
+      { status: 500 }
+    );
   }
-  return jsonNoStore(outcome);
 }
 
 export async function DELETE(
@@ -57,24 +52,14 @@ export async function DELETE(
   if (error) return error;
 
   const { id, qId } = await context.params;
-  const outcome = await mutateDb((db) => {
-    const before = db.questions.length;
-    db.questions = db.questions.filter((item) => !(item.id === qId && item.examId === id));
-    if (db.questions.length === before) {
-      return { error: "Question not found", status: 404 as const };
-    }
-    // Re-number remaining questions in this exam
-    const remaining = db.questions
-      .filter((q) => q.examId === id)
-      .sort((a, b) => a.order - b.order);
-    remaining.forEach((q, idx) => {
-      q.order = idx + 1;
-    });
-    return { ok: true };
-  });
-
-  if ("error" in outcome) {
-    return NextResponse.json({ error: outcome.error }, { status: outcome.status });
+  try {
+    const ok = await deleteQuestionAndRenumber(id, qId);
+    if (!ok) return NextResponse.json({ error: "Question not found" }, { status: 404 });
+    return jsonNoStore({ ok: true });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to delete question." },
+      { status: 500 }
+    );
   }
-  return jsonNoStore(outcome);
 }

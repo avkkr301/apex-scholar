@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { generateId, mutateDb, nextRegNo, sanitizeUser } from "@/lib/db";
-import { hashPassword } from "@/lib/password";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import {
+  createRegistration,
+  getExamById,
+  getSettings,
+  getUserByEmail,
+  getUserById,
+} from "@/lib/repo";
 import { setSessionCookie } from "@/lib/session";
 import { generateUpiQrDataUrl, resolveUpiAmount } from "@/lib/upi";
 import { isHttpsRequest, jsonNoStore } from "@/lib/auth-guards";
@@ -35,63 +41,100 @@ export async function POST(req: Request) {
     }
 
     const data = parsed.data;
-    const now = new Date().toISOString();
-
-    const outcome = await mutateDb((db) => {
-      const exam = db.exams.find((e) => e.id === data.examId && e.status !== "ARCHIVED");
-      if (!exam) {
-        return { error: "Selected exam is not available for registration.", status: 404 as const };
-      }
-
-      const existingEmail = db.users.find(
-        (u) => u.email.toLowerCase() === data.email.toLowerCase()
+    const exam = await getExamById(data.examId);
+    if (!exam || exam.status === "ARCHIVED") {
+      return NextResponse.json(
+        { error: "Selected exam is not available for registration." },
+        { status: 404 }
       );
-      if (existingEmail) {
-        return {
+    }
+
+    const existing = await getUserByEmail(data.email);
+    if (existing) {
+      return NextResponse.json(
+        {
           error:
             "An account with this email already exists. Please login to register for more exams or re-upload your payment screenshot.",
-          status: 409 as const,
-        };
-      }
+        },
+        { status: 409 }
+      );
+    }
 
-      const userId = generateId("usr");
-      const newUser = {
-        id: userId,
-        role: "student" as const,
+    const sb = getSupabaseAdmin();
+    const { data: createdAuth, error: authErr } = await sb.auth.admin.createUser({
+      email: data.email.toLowerCase(),
+      password: data.password,
+      email_confirm: true,
+      user_metadata: {
         name: data.name,
-        email: data.email.toLowerCase(),
         mobile: data.mobile,
-        passwordHash: hashPassword(data.password),
         dob: data.dob,
         gender: data.gender,
         college: data.college,
         course: data.course,
         branch: data.branch,
-        yearSemester: data.yearSemester,
-        rollNo: data.rollNo,
+        year_semester: data.yearSemester,
+        roll_no: data.rollNo,
         city: data.city,
         state: data.state,
-        createdAt: now,
-      };
-      db.users.push(newUser);
+      },
+    });
 
-      const feeAmount = resolveUpiAmount(db.settings, exam.fee);
-      const regNo = nextRegNo(db);
-      const registration = {
-        id: generateId("reg"),
-        regNo,
+    if (authErr || !createdAuth.user) {
+      return NextResponse.json(
+        { error: authErr?.message ?? "Failed to create student account." },
+        { status: 400 }
+      );
+    }
+
+    const userId = createdAuth.user.id;
+    // Ensure profile exists with full details (in case trigger ran or was skipped)
+    await sb.from("profiles").upsert(
+      {
+        id: userId,
+        role: "student",
+        name: data.name,
+        email: data.email.toLowerCase(),
+        mobile: data.mobile,
+        dob: data.dob,
+        gender: data.gender,
+        college: data.college,
+        course: data.course,
+        branch: data.branch,
+        year_semester: data.yearSemester,
+        roll_no: data.rollNo,
+        city: data.city,
+        state: data.state,
+      },
+      { onConflict: "id" }
+    );
+
+    const profile = await getUserById(userId);
+    const settings = await getSettings();
+    const feeAmount = resolveUpiAmount(settings, exam.fee);
+    const registration = await createRegistration(userId, exam.id, feeAmount);
+
+    await setSessionCookie(
+      {
         userId,
-        examId: exam.id,
-        feeAmount,
-        status: "AWAITING_SCREENSHOT" as const,
-        paymentConfirmed: false,
-        createdAt: now,
-        updatedAt: now,
-      };
-      db.registrations.push(registration);
+        role: "student",
+        email: data.email.toLowerCase(),
+        name: data.name,
+      },
+      isHttpsRequest(req)
+    );
 
-      return {
-        user: sanitizeUser(newUser),
+    const note = `${settings.upiNotePrefix} ${registration.regNo}`;
+    const qrDataUrl = await generateUpiQrDataUrl({
+      upiId: settings.upiId,
+      payeeName: settings.upiPayeeName,
+      amount: feeAmount > 0 ? feeAmount : undefined,
+      note,
+    });
+
+    return jsonNoStore(
+      {
+        user: profile,
         registration,
         exam: {
           id: exam.id,
@@ -102,51 +145,19 @@ export async function POST(req: Request) {
           durationMinutes: exam.durationMinutes,
           prizeAmount: exam.prizeAmount,
         },
-        settings: {
-          upiId: db.settings.upiId,
-          upiPayeeName: db.settings.upiPayeeName,
-          upiNotePrefix: db.settings.upiNotePrefix,
-        },
-      };
-    });
-
-    if ("error" in outcome) {
-      return NextResponse.json({ error: outcome.error }, { status: outcome.status });
-    }
-
-    await setSessionCookie(
-      {
-        userId: outcome.user.id,
-        role: outcome.user.role,
-        email: outcome.user.email,
-        name: outcome.user.name,
-      },
-      isHttpsRequest(req)
-    );
-
-    const note = `${outcome.settings.upiNotePrefix} ${outcome.registration.regNo}`;
-    const qrDataUrl = await generateUpiQrDataUrl({
-      upiId: outcome.settings.upiId,
-      payeeName: outcome.settings.upiPayeeName,
-      amount: outcome.exam.fee,
-      note,
-    });
-
-    return jsonNoStore(
-      {
-        user: outcome.user,
-        registration: outcome.registration,
-        exam: outcome.exam,
         payment: {
-          upiPayeeName: outcome.settings.upiPayeeName,
-          amount: outcome.exam.fee,
+          upiPayeeName: settings.upiPayeeName,
+          amount: feeAmount,
           note,
           qrDataUrl,
         },
       },
       { status: 201 }
     );
-  } catch {
-    return NextResponse.json({ error: "Registration failed. Please try again." }, { status: 500 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Registration failed. Please try again." },
+      { status: 500 }
+    );
   }
 }

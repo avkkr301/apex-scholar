@@ -1,0 +1,200 @@
+import type {
+  AttemptStatus,
+  Exam,
+  ExamAttempt,
+  ExamResult,
+  ExamStatus,
+  OptionKey,
+  Question,
+  QuestionReviewItem,
+  Registration,
+  RegistrationStatus,
+  SafeUser,
+  SiteSettings,
+  UserRole,
+  ViolationEvent,
+  ViolationType,
+} from "./types";
+
+type Row = Record<string, unknown>;
+
+export function mapSettings(row: Row): SiteSettings {
+  return {
+    siteName: String(row.site_name ?? "Apex Scholar Arena"),
+    tagline: String(row.tagline ?? ""),
+    announcement: String(row.announcement ?? ""),
+    heroTitle: String(row.hero_title ?? ""),
+    heroSubtitle: String(row.hero_subtitle ?? ""),
+    topperPrizeAmount: Number(row.topper_prize_amount ?? 10000),
+    prizeDescription: String(row.prize_description ?? ""),
+    upiId: String(row.upi_id ?? ""),
+    upiPayeeName: String(row.upi_payee_name ?? ""),
+    upiNotePrefix: String(row.upi_note_prefix ?? "APEXEXAM"),
+    upiAmountMode:
+      row.upi_amount_mode === "CUSTOM" ? "CUSTOM" : "EXAM_AUTO",
+    upiCustomAmount: Number(row.upi_custom_amount ?? 0),
+    contactEmail: String(row.contact_email ?? ""),
+    contactPhone: String(row.contact_phone ?? ""),
+    defaultMaxTabSwitches: Number(row.default_max_tab_switches ?? 3),
+    rules: Array.isArray(row.rules) ? row.rules.map(String) : [],
+    updatedAt: String(row.updated_at ?? new Date().toISOString()),
+  };
+}
+
+export function mapProfile(row: Row): SafeUser {
+  return {
+    id: String(row.id),
+    role: (row.role === "admin" ? "admin" : "student") as UserRole,
+    name: String(row.name ?? ""),
+    email: String(row.email ?? ""),
+    mobile: String(row.mobile ?? ""),
+    dob: row.dob ? String(row.dob) : undefined,
+    gender: row.gender ? String(row.gender) : undefined,
+    college: row.college ? String(row.college) : undefined,
+    course: row.course ? String(row.course) : undefined,
+    branch: row.branch ? String(row.branch) : undefined,
+    yearSemester: row.year_semester ? String(row.year_semester) : undefined,
+    rollNo: row.roll_no ? String(row.roll_no) : undefined,
+    city: row.city ? String(row.city) : undefined,
+    state: row.state ? String(row.state) : undefined,
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+  };
+}
+
+export function mapExam(row: Row): Exam {
+  return {
+    id: String(row.id),
+    code: String(row.code),
+    title: String(row.title),
+    category: String(row.category),
+    description: String(row.description),
+    examDate: String(row.exam_date),
+    durationMinutes: Number(row.duration_minutes ?? 30),
+    fee: Number(row.fee ?? 0),
+    prizeAmount: Number(row.prize_amount ?? 10000),
+    prizeDetails: String(row.prize_details ?? ""),
+    negativeMarks: Number(row.negative_marks ?? 0),
+    passingPercentage: Number(row.passing_percentage ?? 40),
+    maxTabSwitches: Number(row.max_tab_switches ?? 3),
+    shuffleQuestions: Boolean(row.shuffle_questions),
+    instructions: Array.isArray(row.instructions) ? row.instructions.map(String) : [],
+    status: (row.status as ExamStatus) ?? "UPCOMING",
+    featured: Boolean(row.featured),
+    visibleOnLanding: Boolean(row.visible_on_landing),
+    resultsPublished: Boolean(row.results_published),
+    resultsGeneratedAt: row.results_generated_at ? String(row.results_generated_at) : undefined,
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+    updatedAt: String(row.updated_at ?? new Date().toISOString()),
+  };
+}
+
+export function mapQuestion(row: Row): Question {
+  return {
+    id: String(row.id),
+    examId: String(row.exam_id),
+    order: Number(row.question_order ?? 1),
+    text: String(row.text),
+    options: {
+      A: String(row.option_a),
+      B: String(row.option_b),
+      C: String(row.option_c),
+      D: String(row.option_d),
+    },
+    correctOption: (row.correct_option as OptionKey) ?? "A",
+    marks: Number(row.marks ?? 4),
+    explanation: row.explanation ? String(row.explanation) : undefined,
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+  };
+}
+
+export function mapRegistration(row: Row): Registration {
+  const pathVal = row.screenshot_path ? String(row.screenshot_path) : undefined;
+  return {
+    id: String(row.id),
+    regNo: String(row.reg_no),
+    userId: String(row.user_id),
+    examId: String(row.exam_id),
+    feeAmount: Number(row.fee_amount ?? 0),
+    status: (row.status as RegistrationStatus) ?? "AWAITING_SCREENSHOT",
+    paymentConfirmed: Boolean(row.payment_confirmed),
+    utrNumber: row.utr_number ? String(row.utr_number) : undefined,
+    // Encode storage path safely as URL-friendly filename token for /api/uploads/[filename]
+    screenshotFilename: pathVal ? encodeURIComponent(pathVal) : undefined,
+    screenshotOriginalName: row.screenshot_original_name
+      ? String(row.screenshot_original_name)
+      : undefined,
+    screenshotUploadedAt: row.screenshot_uploaded_at
+      ? String(row.screenshot_uploaded_at)
+      : undefined,
+    rejectionReason: row.rejection_reason ? String(row.rejection_reason) : undefined,
+    reviewedAt: row.reviewed_at ? String(row.reviewed_at) : undefined,
+    reviewedBy: row.reviewed_by ? String(row.reviewed_by) : undefined,
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+    updatedAt: String(row.updated_at ?? new Date().toISOString()),
+  };
+}
+
+export function mapViolation(row: Row): ViolationEvent {
+  return {
+    type: (row.type as ViolationType) ?? "TAB_SWITCH",
+    detail: String(row.detail ?? ""),
+    timestamp: String(row.created_at ?? new Date().toISOString()),
+  };
+}
+
+export function mapAttempt(row: Row, violations: ViolationEvent[] = []): ExamAttempt {
+  return {
+    id: String(row.id),
+    examId: String(row.exam_id),
+    userId: String(row.user_id),
+    registrationId: String(row.registration_id),
+    regNo: String(row.reg_no),
+    questionOrder: Array.isArray(row.question_order) ? row.question_order.map(String) : [],
+    answers:
+      row.answers && typeof row.answers === "object"
+        ? (row.answers as Record<string, OptionKey | null>)
+        : {},
+    markedForReview: Array.isArray(row.marked_for_review)
+      ? row.marked_for_review.map(String)
+      : [],
+    startedAt: String(row.started_at),
+    expiresAt: String(row.expires_at),
+    submittedAt: row.submitted_at ? String(row.submitted_at) : undefined,
+    status: (row.status as AttemptStatus) ?? "IN_PROGRESS",
+    tabSwitchCount: Number(row.tab_switch_count ?? 0),
+    violations,
+  };
+}
+
+export function mapResult(row: Row): ExamResult {
+  return {
+    id: String(row.id),
+    examId: String(row.exam_id),
+    attemptId: String(row.attempt_id),
+    userId: String(row.user_id),
+    registrationId: String(row.registration_id),
+    regNo: String(row.reg_no),
+    studentName: String(row.student_name ?? "Unknown Student"),
+    college: String(row.college ?? "—"),
+    course: String(row.course ?? "—"),
+    email: String(row.email ?? ""),
+    mobile: String(row.mobile ?? ""),
+    totalQuestions: Number(row.total_questions ?? 0),
+    correctCount: Number(row.correct_count ?? 0),
+    wrongCount: Number(row.wrong_count ?? 0),
+    unansweredCount: Number(row.unanswered_count ?? 0),
+    score: Number(row.score ?? 0),
+    totalMarks: Number(row.total_marks ?? 0),
+    percentage: Number(row.percentage ?? 0),
+    accuracy: Number(row.accuracy ?? 0),
+    passed: Boolean(row.passed),
+    rank: Number(row.rank ?? 0),
+    totalParticipants: Number(row.total_participants ?? 0),
+    timeTakenSeconds: Number(row.time_taken_seconds ?? 0),
+    attemptStatus: (row.attempt_status as AttemptStatus) ?? "SUBMITTED",
+    tabSwitchCount: Number(row.tab_switch_count ?? 0),
+    violationCount: Number(row.violation_count ?? 0),
+    breakdown: Array.isArray(row.breakdown) ? (row.breakdown as QuestionReviewItem[]) : [],
+    generatedAt: String(row.generated_at ?? new Date().toISOString()),
+  };
+}

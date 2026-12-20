@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { readDb, sanitizeUser } from "@/lib/db";
-import { verifyPassword } from "@/lib/password";
+import { getSupabaseAuthClient } from "@/lib/supabase";
+import { getUserById } from "@/lib/repo";
 import { setSessionCookie } from "@/lib/session";
 import { isHttpsRequest, jsonNoStore } from "@/lib/auth-guards";
 
@@ -16,34 +16,52 @@ export async function POST(req: Request) {
     const body = await req.json();
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: "Please enter a valid email and password." }, { status: 400 });
+      return NextResponse.json(
+        { error: "Please enter a valid email and password." },
+        { status: 400 }
+      );
     }
 
-    const db = readDb();
-    const user = db.users.find(
-      (u) => u.email.toLowerCase() === parsed.data.email.toLowerCase()
-    );
+    const sbAuth = getSupabaseAuthClient();
+    const { data, error } = await sbAuth.auth.signInWithPassword({
+      email: parsed.data.email.toLowerCase(),
+      password: parsed.data.password,
+    });
 
-    if (!user || !verifyPassword(parsed.data.password, user.passwordHash)) {
+    if (error || !data.user) {
       return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
     }
 
-    if (parsed.data.role === "admin" && user.role !== "admin") {
-      return NextResponse.json({ error: "This account does not have admin privileges." }, { status: 403 });
+    const profile = await getUserById(data.user.id);
+    if (!profile) {
+      return NextResponse.json(
+        { error: "User profile not found in database." },
+        { status: 404 }
+      );
+    }
+
+    if (parsed.data.role === "admin" && profile.role !== "admin") {
+      return NextResponse.json(
+        { error: "This account does not have admin privileges." },
+        { status: 403 }
+      );
     }
 
     await setSessionCookie(
       {
-        userId: user.id,
-        role: user.role,
-        email: user.email,
-        name: user.name,
+        userId: profile.id,
+        role: profile.role,
+        email: profile.email,
+        name: profile.name,
       },
       isHttpsRequest(req)
     );
 
-    return jsonNoStore({ user: sanitizeUser(user) });
-  } catch {
-    return NextResponse.json({ error: "Login failed. Please try again." }, { status: 500 });
+    return jsonNoStore({ user: profile });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Login failed. Please try again." },
+      { status: 500 }
+    );
   }
 }

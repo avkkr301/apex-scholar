@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { readDb } from "@/lib/db";
+import { getExamById, listResults } from "@/lib/repo";
 import { requireAuth, jsonNoStore } from "@/lib/auth-guards";
 
 export async function GET(
@@ -10,8 +10,7 @@ export async function GET(
   if (error) return error;
 
   const { examId } = await context.params;
-  const db = readDb();
-  const exam = db.exams.find((e) => e.id === examId);
+  const exam = await getExamById(examId);
   if (!exam) {
     return NextResponse.json({ error: "Exam not found." }, { status: 404 });
   }
@@ -23,9 +22,8 @@ export async function GET(
     );
   }
 
-  const result = db.results.find(
-    (r) => r.examId === examId && r.userId === session.userId
-  );
+  const allResults = await listResults({ examId });
+  const result = allResults.find((r) => r.userId === session.userId);
   if (!result) {
     return NextResponse.json(
       { error: "No result found for your account in this exam." },
@@ -33,7 +31,7 @@ export async function GET(
     );
   }
 
-  const topper = db.results.find((r) => r.examId === examId && r.rank === 1);
+  const topper = allResults.find((r) => r.rank === 1);
 
   return jsonNoStore({
     exam: {

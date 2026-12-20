@@ -1,8 +1,10 @@
-import fs from "fs";
-import path from "path";
-import crypto from "crypto";
 import { NextResponse } from "next/server";
-import { mutateDb, UPLOADS_DIR } from "@/lib/db";
+import {
+  getRegistrationById,
+  getUserById,
+  updateRegistrationPayment,
+  uploadScreenshot,
+} from "@/lib/repo";
 import { getSession } from "@/lib/session";
 import { jsonNoStore } from "@/lib/auth-guards";
 
@@ -57,65 +59,63 @@ export async function POST(
       );
     }
 
-    const session = await getSession();
-    const bytes = Buffer.from(await file.arrayBuffer());
-
-    const result = await mutateDb((db) => {
-      const reg = db.registrations.find((r) => r.id === id);
-      if (!reg) {
-        return { error: "Registration record not found.", status: 404 as const };
-      }
-
-      const owner = db.users.find((u) => u.id === reg.userId);
-      const isSessionOwner = session && (session.userId === reg.userId || session.role === "admin");
-      const isLookupOwner =
-        owner &&
-        lookupRegNo &&
-        lookupContact &&
-        reg.regNo.toUpperCase() === lookupRegNo &&
-        (owner.email.toLowerCase() === lookupContact || owner.mobile === lookupContact);
-
-      if (!isSessionOwner && !isLookupOwner) {
-        return {
-          error: "Unauthorized. Please log in or verify using your Registration No. and email/mobile.",
-          status: 403 as const,
-        };
-      }
-
-      if (reg.status === "APPROVED") {
-        return {
-          error: "This registration is already approved by admin.",
-          status: 400 as const,
-        };
-      }
-
-      fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-      const filename = `${reg.regNo.replace(/[^A-Z0-9-]/g, "")}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.${ext}`;
-      fs.writeFileSync(path.join(UPLOADS_DIR, filename), bytes);
-
-      const now = new Date().toISOString();
-      reg.paymentConfirmed = true;
-      reg.utrNumber = utrNumber || reg.utrNumber;
-      reg.screenshotFilename = filename;
-      reg.screenshotOriginalName = file.name.slice(0, 120);
-      reg.screenshotUploadedAt = now;
-      reg.status = "PENDING_APPROVAL";
-      reg.rejectionReason = undefined;
-      reg.updatedAt = now;
-
-      return { registration: reg };
-    });
-
-    if ("error" in result) {
-      return NextResponse.json({ error: result.error }, { status: result.status });
+    const reg = await getRegistrationById(id);
+    if (!reg) {
+      return NextResponse.json({ error: "Registration record not found." }, { status: 404 });
     }
+
+    const session = await getSession();
+    const owner = await getUserById(reg.userId);
+    const isSessionOwner = session && (session.userId === reg.userId || session.role === "admin");
+    const isLookupOwner =
+      owner &&
+      lookupRegNo &&
+      lookupContact &&
+      reg.regNo.toUpperCase() === lookupRegNo &&
+      (owner.email.toLowerCase() === lookupContact || owner.mobile === lookupContact);
+
+    if (!isSessionOwner && !isLookupOwner) {
+      return NextResponse.json(
+        {
+          error:
+            "Unauthorized. Please log in or verify using your Registration No. and email/mobile.",
+        },
+        { status: 403 }
+      );
+    }
+
+    if (reg.status === "APPROVED") {
+      return NextResponse.json(
+        { error: "This registration is already approved by admin." },
+        { status: 400 }
+      );
+    }
+
+    const bytes = Buffer.from(await file.arrayBuffer());
+    const storagePath = await uploadScreenshot(
+      reg.userId,
+      reg.regNo,
+      bytes,
+      file.type,
+      ext
+    );
+
+    const updated = await updateRegistrationPayment(reg.id, {
+      utrNumber: utrNumber || reg.utrNumber,
+      screenshotPath: storagePath,
+      screenshotOriginalName: file.name.slice(0, 120),
+    });
 
     return jsonNoStore({
       ok: true,
-      registration: result.registration,
-      message: "Payment screenshot submitted! Admin will review and approve your registration shortly.",
+      registration: updated,
+      message:
+        "Payment screenshot submitted! Admin will review and approve your registration shortly.",
     });
-  } catch {
-    return NextResponse.json({ error: "Upload failed. Please try again." }, { status: 500 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Upload failed. Please try again." },
+      { status: 500 }
+    );
   }
 }

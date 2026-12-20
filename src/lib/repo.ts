@@ -1,0 +1,690 @@
+import { getSupabaseAdmin, SCREENSHOT_BUCKET } from "./supabase";
+import {
+  mapAttempt,
+  mapExam,
+  mapProfile,
+  mapQuestion,
+  mapRegistration,
+  mapResult,
+  mapSettings,
+  mapViolation,
+} from "./mappers";
+import type {
+  Exam,
+  ExamAttempt,
+  ExamResult,
+  ExamStatus,
+  OptionKey,
+  Question,
+  Registration,
+  SafeUser,
+  SiteSettings,
+  ViolationEvent,
+} from "./types";
+
+const DEFAULT_SETTINGS: SiteSettings = {
+  siteName: "Apex Scholar Arena",
+  tagline: "India's Proctored Competitive Scholarship Exams",
+  announcement:
+    "Registrations OPEN — Topper of every exam wins ₹10,000 Cash Prize + Official Rank Certificate!",
+  heroTitle: "Compete Fairly. Prove Your Rank. Win ₹10,000.",
+  heroSubtitle:
+    "A strictly proctored competitive exam platform for college students. Pay via any UPI app (Google Pay, PhonePe, Paytm), get verified fast, take the timed fullscreen exam, and unlock permanent rank analytics & answer keys.",
+  topperPrizeAmount: 10000,
+  prizeDescription:
+    "Rank #1 topper in every scheduled competitive exam wins a direct ₹10,000 scholarship cash prize plus a verified National Merit Certificate.",
+  upiId: "examarena@okaxis",
+  upiPayeeName: "Apex Scholar Exams",
+  upiNotePrefix: "APEXEXAM",
+  upiAmountMode: "EXAM_AUTO",
+  upiCustomAmount: 0,
+  contactEmail: "support@apexscholar.in",
+  contactPhone: "+91 98765 43210",
+  defaultMaxTabSwitches: 3,
+  rules: [
+    "No AI tools (ChatGPT, Gemini, Copilot, etc.), search engines, or external notes allowed.",
+    "Exam runs strictly in Fullscreen Mode — exiting fullscreen or switching tabs logs a violation strike.",
+    "Copy, paste, right-click, print, screen-split, and DevTools shortcuts are actively blocked.",
+    "Exceeding the maximum allowed strikes automatically terminates and submits your exam.",
+    "Every question is auto-saved; server-enforced timers submit automatically at 00:00.",
+  ],
+  updatedAt: new Date().toISOString(),
+};
+
+export async function getSettings(): Promise<SiteSettings> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("site_settings")
+    .select("*")
+    .eq("id", 1)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapSettings(data) : DEFAULT_SETTINGS;
+}
+
+export async function updateSettings(patch: Partial<SiteSettings>): Promise<SiteSettings> {
+  const sb = getSupabaseAdmin();
+  const payload: Record<string, unknown> = { id: 1 };
+  if (patch.siteName !== undefined) payload.site_name = patch.siteName;
+  if (patch.tagline !== undefined) payload.tagline = patch.tagline;
+  if (patch.announcement !== undefined) payload.announcement = patch.announcement;
+  if (patch.heroTitle !== undefined) payload.hero_title = patch.heroTitle;
+  if (patch.heroSubtitle !== undefined) payload.hero_subtitle = patch.heroSubtitle;
+  if (patch.topperPrizeAmount !== undefined) payload.topper_prize_amount = patch.topperPrizeAmount;
+  if (patch.prizeDescription !== undefined) payload.prize_description = patch.prizeDescription;
+  if (patch.upiId !== undefined) payload.upi_id = patch.upiId;
+  if (patch.upiPayeeName !== undefined) payload.upi_payee_name = patch.upiPayeeName;
+  if (patch.upiNotePrefix !== undefined) payload.upi_note_prefix = patch.upiNotePrefix;
+  if (patch.upiAmountMode !== undefined) payload.upi_amount_mode = patch.upiAmountMode;
+  if (patch.upiCustomAmount !== undefined) payload.upi_custom_amount = patch.upiCustomAmount;
+  if (patch.contactEmail !== undefined) payload.contact_email = patch.contactEmail;
+  if (patch.contactPhone !== undefined) payload.contact_phone = patch.contactPhone;
+  if (patch.defaultMaxTabSwitches !== undefined)
+    payload.default_max_tab_switches = patch.defaultMaxTabSwitches;
+  if (patch.rules !== undefined) payload.rules = patch.rules;
+  payload.updated_at = new Date().toISOString();
+
+  const { data, error } = await sb
+    .from("site_settings")
+    .upsert(payload, { onConflict: "id" })
+    .select("*")
+    .single();
+  if (error) {
+    // Fallback if optional upi_amount_mode / upi_custom_amount columns haven't been altered yet
+    if (error.message.includes("upi_amount_mode") || error.message.includes("upi_custom_amount")) {
+      delete payload.upi_amount_mode;
+      delete payload.upi_custom_amount;
+      const retry = await sb
+        .from("site_settings")
+        .upsert(payload, { onConflict: "id" })
+        .select("*")
+        .single();
+      if (retry.error) throw new Error(retry.error.message);
+      return {
+        ...mapSettings(retry.data),
+        upiAmountMode: patch.upiAmountMode ?? "EXAM_AUTO",
+        upiCustomAmount: patch.upiCustomAmount ?? 0,
+      };
+    }
+    throw new Error(error.message);
+  }
+  return mapSettings(data);
+}
+
+export async function getUserById(id: string): Promise<SafeUser | null> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb.from("profiles").select("*").eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapProfile(data) : null;
+}
+
+export async function getUserByEmail(email: string): Promise<SafeUser | null> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("profiles")
+    .select("*")
+    .eq("email", email.toLowerCase())
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapProfile(data) : null;
+}
+
+export async function listUsers(): Promise<SafeUser[]> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("profiles")
+    .select("*")
+    .order("created_at", { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(mapProfile);
+}
+
+export async function listExams(): Promise<Exam[]> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("exams")
+    .select("*")
+    .order("created_at", { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(mapExam);
+}
+
+export async function getExamById(id: string): Promise<Exam | null> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb.from("exams").select("*").eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapExam(data) : null;
+}
+
+export async function createExam(input: {
+  code: string;
+  title: string;
+  category: string;
+  description: string;
+  examDate: string;
+  durationMinutes: number;
+  fee: number;
+  prizeAmount: number;
+  prizeDetails: string;
+  negativeMarks: number;
+  passingPercentage: number;
+  maxTabSwitches: number;
+  shuffleQuestions: boolean;
+  instructions: string[];
+  status: ExamStatus;
+  featured: boolean;
+  visibleOnLanding: boolean;
+}): Promise<Exam> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("exams")
+    .insert({
+      code: input.code.toUpperCase(),
+      title: input.title,
+      category: input.category,
+      description: input.description,
+      exam_date: input.examDate,
+      duration_minutes: input.durationMinutes,
+      fee: input.fee,
+      prize_amount: input.prizeAmount,
+      prize_details: input.prizeDetails,
+      negative_marks: input.negativeMarks,
+      passing_percentage: input.passingPercentage,
+      max_tab_switches: input.maxTabSwitches,
+      shuffle_questions: input.shuffleQuestions,
+      instructions: input.instructions,
+      status: input.status,
+      featured: input.featured,
+      visible_on_landing: input.visibleOnLanding,
+    })
+    .select("*")
+    .single();
+  if (error) throw new Error(error.message);
+  return mapExam(data);
+}
+
+export async function updateExam(
+  id: string,
+  patch: Partial<Exam>
+): Promise<Exam | null> {
+  const sb = getSupabaseAdmin();
+  const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (patch.code !== undefined) row.code = patch.code.toUpperCase();
+  if (patch.title !== undefined) row.title = patch.title;
+  if (patch.category !== undefined) row.category = patch.category;
+  if (patch.description !== undefined) row.description = patch.description;
+  if (patch.examDate !== undefined) row.exam_date = patch.examDate;
+  if (patch.durationMinutes !== undefined) row.duration_minutes = patch.durationMinutes;
+  if (patch.fee !== undefined) row.fee = patch.fee;
+  if (patch.prizeAmount !== undefined) row.prize_amount = patch.prizeAmount;
+  if (patch.prizeDetails !== undefined) row.prize_details = patch.prizeDetails;
+  if (patch.negativeMarks !== undefined) row.negative_marks = patch.negativeMarks;
+  if (patch.passingPercentage !== undefined) row.passing_percentage = patch.passingPercentage;
+  if (patch.maxTabSwitches !== undefined) row.max_tab_switches = patch.maxTabSwitches;
+  if (patch.shuffleQuestions !== undefined) row.shuffle_questions = patch.shuffleQuestions;
+  if (patch.instructions !== undefined) row.instructions = patch.instructions;
+  if (patch.status !== undefined) row.status = patch.status;
+  if (patch.featured !== undefined) row.featured = patch.featured;
+  if (patch.visibleOnLanding !== undefined) row.visible_on_landing = patch.visibleOnLanding;
+  if (patch.resultsPublished !== undefined) row.results_published = patch.resultsPublished;
+  if (patch.resultsGeneratedAt !== undefined)
+    row.results_generated_at = patch.resultsGeneratedAt;
+
+  const { data, error } = await sb
+    .from("exams")
+    .update(row)
+    .eq("id", id)
+    .select("*")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapExam(data) : null;
+}
+
+export async function deleteExam(id: string): Promise<boolean> {
+  const sb = getSupabaseAdmin();
+  const { error, count } = await sb.from("exams").delete({ count: "exact" }).eq("id", id);
+  if (error) throw new Error(error.message);
+  return (count ?? 0) > 0;
+}
+
+export async function listQuestions(examId?: string): Promise<Question[]> {
+  const sb = getSupabaseAdmin();
+  let query = sb.from("questions").select("*").order("question_order", { ascending: true });
+  if (examId) query = query.eq("exam_id", examId);
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(mapQuestion);
+}
+
+export async function addQuestions(
+  examId: string,
+  items: {
+    text: string;
+    options: Record<OptionKey, string>;
+    correctOption: OptionKey;
+    marks: number;
+    explanation?: string;
+  }[]
+): Promise<Question[]> {
+  const sb = getSupabaseAdmin();
+  const existing = await listQuestions(examId);
+  let order = existing.reduce((max, q) => Math.max(max, q.order), 0);
+  const rows = items.map((item) => {
+    order += 1;
+    return {
+      exam_id: examId,
+      question_order: order,
+      text: item.text,
+      option_a: item.options.A,
+      option_b: item.options.B,
+      option_c: item.options.C,
+      option_d: item.options.D,
+      correct_option: item.correctOption,
+      marks: item.marks,
+      explanation: item.explanation || null,
+    };
+  });
+  const { data, error } = await sb.from("questions").insert(rows).select("*");
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(mapQuestion);
+}
+
+export async function updateQuestion(
+  examId: string,
+  qId: string,
+  patch: Partial<{
+    text: string;
+    options: Record<OptionKey, string>;
+    correctOption: OptionKey;
+    marks: number;
+    explanation?: string;
+  }>
+): Promise<Question | null> {
+  const sb = getSupabaseAdmin();
+  const row: Record<string, unknown> = {};
+  if (patch.text !== undefined) row.text = patch.text;
+  if (patch.options !== undefined) {
+    row.option_a = patch.options.A;
+    row.option_b = patch.options.B;
+    row.option_c = patch.options.C;
+    row.option_d = patch.options.D;
+  }
+  if (patch.correctOption !== undefined) row.correct_option = patch.correctOption;
+  if (patch.marks !== undefined) row.marks = patch.marks;
+  if (patch.explanation !== undefined) row.explanation = patch.explanation || null;
+
+  const { data, error } = await sb
+    .from("questions")
+    .update(row)
+    .eq("id", qId)
+    .eq("exam_id", examId)
+    .select("*")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapQuestion(data) : null;
+}
+
+export async function deleteQuestionAndRenumber(
+  examId: string,
+  qId: string
+): Promise<boolean> {
+  const sb = getSupabaseAdmin();
+  const { error, count } = await sb
+    .from("questions")
+    .delete({ count: "exact" })
+    .eq("id", qId)
+    .eq("exam_id", examId);
+  if (error) throw new Error(error.message);
+  if ((count ?? 0) === 0) return false;
+
+  const remaining = await listQuestions(examId);
+  for (let i = 0; i < remaining.length; i++) {
+    if (remaining[i].order !== i + 1) {
+      await sb
+        .from("questions")
+        .update({ question_order: i + 1 })
+        .eq("id", remaining[i].id);
+    }
+  }
+  return true;
+}
+
+export async function listRegistrations(filters?: {
+  userId?: string;
+  examId?: string;
+}): Promise<Registration[]> {
+  const sb = getSupabaseAdmin();
+  let query = sb
+    .from("registrations")
+    .select("*")
+    .order("updated_at", { ascending: false });
+  if (filters?.userId) query = query.eq("user_id", filters.userId);
+  if (filters?.examId) query = query.eq("exam_id", filters.examId);
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(mapRegistration);
+}
+
+export async function getRegistrationById(id: string): Promise<Registration | null> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("registrations")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapRegistration(data) : null;
+}
+
+export async function getRegistrationByRegNo(regNo: string): Promise<Registration | null> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("registrations")
+    .select("*")
+    .ilike("reg_no", regNo.trim())
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapRegistration(data) : null;
+}
+
+export async function createRegistration(
+  userId: string,
+  examId: string,
+  feeAmount: number
+): Promise<Registration> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("registrations")
+    .insert({
+      reg_no: "", // Trigger trg_assign_reg_no auto-assigns EXM-YYYY-0001
+      user_id: userId,
+      exam_id: examId,
+      fee_amount: feeAmount,
+      status: "AWAITING_SCREENSHOT",
+      payment_confirmed: false,
+    })
+    .select("*")
+    .single();
+  if (error) throw new Error(error.message);
+  return mapRegistration(data);
+}
+
+export async function updateRegistrationPayment(
+  id: string,
+  input: {
+    utrNumber?: string;
+    screenshotPath: string;
+    screenshotOriginalName: string;
+  }
+): Promise<Registration> {
+  const sb = getSupabaseAdmin();
+  const now = new Date().toISOString();
+  const { data, error } = await sb
+    .from("registrations")
+    .update({
+      payment_confirmed: true,
+      utr_number: input.utrNumber || null,
+      screenshot_path: input.screenshotPath,
+      screenshot_original_name: input.screenshotOriginalName,
+      screenshot_uploaded_at: now,
+      status: "PENDING_APPROVAL",
+      rejection_reason: null,
+      updated_at: now,
+    })
+    .eq("id", id)
+    .select("*")
+    .single();
+  if (error) throw new Error(error.message);
+  return mapRegistration(data);
+}
+
+export async function moderateRegistration(
+  id: string,
+  status: "APPROVED" | "REJECTED",
+  reviewedBy: string,
+  rejectionReason?: string
+): Promise<Registration | null> {
+  const sb = getSupabaseAdmin();
+  const now = new Date().toISOString();
+  const { data, error } = await sb
+    .from("registrations")
+    .update({
+      status,
+      rejection_reason:
+        status === "REJECTED"
+          ? rejectionReason ||
+            "Payment screenshot could not be verified. Please re-upload a clear screenshot."
+          : null,
+      reviewed_at: now,
+      reviewed_by: reviewedBy,
+      updated_at: now,
+    })
+    .eq("id", id)
+    .select("*")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapRegistration(data) : null;
+}
+
+export async function uploadScreenshot(
+  userId: string,
+  regNo: string,
+  bytes: Buffer,
+  contentType: string,
+  ext: string
+): Promise<string> {
+  const sb = getSupabaseAdmin();
+  const safeReg = regNo.replace(/[^A-Z0-9-]/gi, "");
+  const storagePath = `${userId}/${safeReg}-${Date.now()}.${ext}`;
+  const { error } = await sb.storage
+    .from(SCREENSHOT_BUCKET)
+    .upload(storagePath, bytes, { contentType, upsert: false });
+  if (error) throw new Error(error.message);
+  return storagePath;
+}
+
+export async function downloadScreenshot(
+  storagePath: string
+): Promise<{ data: ArrayBuffer; contentType: string } | null> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb.storage.from(SCREENSHOT_BUCKET).download(storagePath);
+  if (error || !data) return null;
+  return {
+    data: await data.arrayBuffer(),
+    contentType: data.type || "image/png",
+  };
+}
+
+export async function getViolationsMap(
+  attemptIds: string[]
+): Promise<Map<string, ViolationEvent[]>> {
+  const map = new Map<string, ViolationEvent[]>();
+  if (attemptIds.length === 0) return map;
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("attempt_violations")
+    .select("*")
+    .in("attempt_id", attemptIds)
+    .order("created_at", { ascending: true });
+  if (error) throw new Error(error.message);
+  for (const row of data ?? []) {
+    const id = String(row.attempt_id);
+    const list = map.get(id) ?? [];
+    list.push(mapViolation(row));
+    map.set(id, list);
+  }
+  return map;
+}
+
+export async function listAttempts(filters?: {
+  examId?: string;
+  userId?: string;
+}): Promise<ExamAttempt[]> {
+  const sb = getSupabaseAdmin();
+  let query = sb.from("exam_attempts").select("*");
+  if (filters?.examId) query = query.eq("exam_id", filters.examId);
+  if (filters?.userId) query = query.eq("user_id", filters.userId);
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  const rows = data ?? [];
+  const vioMap = await getViolationsMap(rows.map((r) => String(r.id)));
+  return rows.map((r) => mapAttempt(r, vioMap.get(String(r.id)) ?? []));
+}
+
+export async function getAttempt(
+  examId: string,
+  userId: string
+): Promise<ExamAttempt | null> {
+  const list = await listAttempts({ examId, userId });
+  return list[0] ?? null;
+}
+
+export async function listResults(filters?: {
+  examId?: string;
+  userId?: string;
+}): Promise<ExamResult[]> {
+  const sb = getSupabaseAdmin();
+  let query = sb.from("exam_results").select("*").order("rank", { ascending: true });
+  if (filters?.examId) query = query.eq("exam_id", filters.examId);
+  if (filters?.userId) query = query.eq("user_id", filters.userId);
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(mapResult);
+}
+
+export async function gradeExamAndSaveResultsInDb(examId: string): Promise<ExamResult[]> {
+  const sb = getSupabaseAdmin();
+  const exam = await getExamById(examId);
+  if (!exam) throw new Error("Exam not found");
+
+  const examQuestions = await listQuestions(examId);
+  const attempts = await listAttempts({ examId });
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  // Auto-finalize any expired IN_PROGRESS attempts
+  for (const attempt of attempts) {
+    if (
+      attempt.status === "IN_PROGRESS" &&
+      new Date(attempt.expiresAt).getTime() <= nowMs
+    ) {
+      attempt.status = "AUTO_SUBMITTED_TIME";
+      attempt.submittedAt = attempt.expiresAt;
+      await sb
+        .from("exam_attempts")
+        .update({ status: "AUTO_SUBMITTED_TIME", submitted_at: attempt.expiresAt })
+        .eq("id", attempt.id);
+    }
+  }
+
+  const submittedAttempts = attempts.filter((a) => a.status !== "IN_PROGRESS");
+  const users = await listUsers();
+  const userMap = new Map(users.map((u) => [u.id, u]));
+  const totalMarks = examQuestions.reduce((sum, q) => sum + q.marks, 0);
+
+  const rawRows = submittedAttempts.map((attempt) => {
+    const user = userMap.get(attempt.userId);
+    let correctCount = 0;
+    let wrongCount = 0;
+    let unansweredCount = 0;
+    let score = 0;
+
+    const breakdown = examQuestions.map((q, idx) => {
+      const selected = attempt.answers[q.id] ?? null;
+      const isUnanswered = !selected;
+      const isCorrect = !isUnanswered && selected === q.correctOption;
+      let marksAwarded = 0;
+
+      if (isUnanswered) {
+        unansweredCount += 1;
+      } else if (isCorrect) {
+        correctCount += 1;
+        marksAwarded = q.marks;
+        score += q.marks;
+      } else {
+        wrongCount += 1;
+        marksAwarded = -exam.negativeMarks;
+        score -= exam.negativeMarks;
+      }
+
+      return {
+        questionId: q.id,
+        order: idx + 1,
+        text: q.text,
+        options: q.options,
+        selectedOption: selected,
+        correctOption: q.correctOption,
+        isCorrect,
+        isUnanswered,
+        marksAwarded: Number(marksAwarded.toFixed(2)),
+        maxMarks: q.marks,
+        explanation: q.explanation,
+      };
+    });
+
+    const roundedScore = Number(score.toFixed(2));
+    const percentage =
+      totalMarks > 0 ? Number(((Math.max(0, roundedScore) / totalMarks) * 100).toFixed(2)) : 0;
+    const attemptedCount = correctCount + wrongCount;
+    const accuracy =
+      attemptedCount > 0 ? Number(((correctCount / attemptedCount) * 100).toFixed(2)) : 0;
+    const startMs = new Date(attempt.startedAt).getTime();
+    const endMs = attempt.submittedAt ? new Date(attempt.submittedAt).getTime() : nowMs;
+    const timeTakenSeconds = Math.max(1, Math.floor((endMs - startMs) / 1000));
+
+    return {
+      exam_id: examId,
+      attempt_id: attempt.id,
+      user_id: attempt.userId,
+      registration_id: attempt.registrationId,
+      reg_no: attempt.regNo,
+      student_name: user?.name ?? "Unknown Student",
+      college: user?.college ?? "—",
+      course: [user?.course, user?.branch].filter(Boolean).join(" • ") || "—",
+      email: user?.email ?? "",
+      mobile: user?.mobile ?? "",
+      total_questions: examQuestions.length,
+      correct_count: correctCount,
+      wrong_count: wrongCount,
+      unanswered_count: unansweredCount,
+      score: roundedScore,
+      total_marks: totalMarks,
+      percentage,
+      accuracy,
+      passed: percentage >= exam.passingPercentage,
+      rank: 0,
+      total_participants: submittedAttempts.length,
+      time_taken_seconds: timeTakenSeconds,
+      attempt_status: attempt.status,
+      tab_switch_count: attempt.tabSwitchCount,
+      violation_count: attempt.violations.length,
+      breakdown,
+      generated_at: nowIso,
+    };
+  });
+
+  rawRows.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (a.time_taken_seconds !== b.time_taken_seconds)
+      return a.time_taken_seconds - b.time_taken_seconds;
+    return a.violation_count - b.violation_count;
+  });
+
+  rawRows.forEach((r, idx) => {
+    r.rank = idx + 1;
+  });
+
+  // Replace results cleanly for this exam (leaving all other exams untouched)
+  const delRes = await sb.from("exam_results").delete().eq("exam_id", examId);
+  if (delRes.error) throw new Error(delRes.error.message);
+
+  if (rawRows.length > 0) {
+    const insRes = await sb.from("exam_results").insert(rawRows).select("*");
+    if (insRes.error) throw new Error(insRes.error.message);
+    await updateExam(examId, { resultsGeneratedAt: nowIso });
+    return (insRes.data ?? []).map(mapResult);
+  }
+
+  await updateExam(examId, { resultsGeneratedAt: nowIso });
+  return [];
+}

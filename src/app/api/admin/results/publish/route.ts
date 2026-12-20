@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { gradeExamAndSaveResults, mutateDb } from "@/lib/db";
+import {
+  getExamById,
+  gradeExamAndSaveResultsInDb,
+  listResults,
+  updateExam,
+} from "@/lib/repo";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 
 const schema = z.object({
@@ -18,31 +23,32 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: "Invalid publish request" }, { status: 400 });
   }
 
-  const outcome = await mutateDb((db) => {
-    const exam = db.exams.find((e) => e.id === parsed.data.examId);
-    if (!exam) return { error: "Exam not found", status: 404 as const };
+  try {
+    const exam = await getExamById(parsed.data.examId);
+    if (!exam) return NextResponse.json({ error: "Exam not found" }, { status: 404 });
 
     if (parsed.data.published) {
-      // Ensure results exist / are freshly generated when publishing
-      const existing = db.results.filter((r) => r.examId === exam.id);
+      const existing = await listResults({ examId: exam.id });
       if (existing.length === 0) {
-        gradeExamAndSaveResults(db, exam.id);
+        await gradeExamAndSaveResultsInDb(exam.id);
       }
-      exam.status = exam.status === "LIVE" ? "COMPLETED" : exam.status;
     }
 
-    exam.resultsPublished = parsed.data.published;
-    exam.updatedAt = new Date().toISOString();
+    const updated = await updateExam(exam.id, {
+      resultsPublished: parsed.data.published,
+      status:
+        parsed.data.published && exam.status === "LIVE" ? "COMPLETED" : exam.status,
+    });
 
-    return {
-      exam,
-      resultCount: db.results.filter((r) => r.examId === exam.id).length,
-    };
-  });
-
-  if ("error" in outcome) {
-    return NextResponse.json({ error: outcome.error }, { status: outcome.status });
+    const allRes = await listResults({ examId: exam.id });
+    return jsonNoStore({
+      exam: updated,
+      resultCount: allRes.length,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to update publish status." },
+      { status: 500 }
+    );
   }
-
-  return jsonNoStore(outcome);
 }

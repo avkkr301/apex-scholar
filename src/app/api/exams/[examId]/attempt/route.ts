@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { generateId, mutateDb } from "@/lib/db";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { getAttempt, getExamById, listQuestions, listRegistrations } from "@/lib/repo";
 import { requireAuth, jsonNoStore } from "@/lib/auth-guards";
-import type { SafeQuestion, ViolationType } from "@/lib/types";
+import { mapAttempt } from "@/lib/mappers";
+import type { AttemptStatus, SafeQuestion, ViolationType } from "@/lib/types";
 
 function shuffle<T>(arr: T[]): T[] {
   const copy = [...arr];
@@ -21,82 +23,87 @@ export async function GET(
   if (error) return error;
 
   const { examId } = await context.params;
+  try {
+    const exam = await getExamById(examId);
+    if (!exam) return NextResponse.json({ error: "Exam not found." }, { status: 404 });
 
-  const outcome = await mutateDb((db) => {
-    const exam = db.exams.find((e) => e.id === examId);
-    if (!exam) return { error: "Exam not found.", status: 404 as const };
-
-    const reg = db.registrations.find(
-      (r) => r.userId === session.userId && r.examId === examId
-    );
+    const regs = await listRegistrations({ userId: session.userId, examId });
+    const reg = regs[0];
     if (!reg) {
-      return { error: "You are not registered for this exam.", status: 403 as const };
+      return NextResponse.json({ error: "You are not registered for this exam." }, { status: 403 });
     }
     if (reg.status !== "APPROVED") {
-      return {
-        error:
-          "Your payment has not been approved by the admin yet. Only approved students can enter this exam.",
-        status: 403 as const,
-      };
+      return NextResponse.json(
+        {
+          error:
+            "Your payment has not been approved by the admin yet. Only approved students can enter this exam.",
+        },
+        { status: 403 }
+      );
     }
 
-    const examQuestions = db.questions
-      .filter((q) => q.examId === examId)
-      .sort((a, b) => a.order - b.order);
-
+    const examQuestions = await listQuestions(examId);
     if (examQuestions.length === 0) {
-      return {
-        error: "Questions for this exam have not been published by the admin yet.",
-        status: 400 as const,
-      };
+      return NextResponse.json(
+        { error: "Questions for this exam have not been published by the admin yet." },
+        { status: 400 }
+      );
     }
 
-    let attempt = db.attempts.find(
-      (a) => a.examId === examId && a.userId === session.userId
-    );
-
+    const sb = getSupabaseAdmin();
+    let attempt = await getAttempt(examId, session.userId);
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
 
     if (attempt) {
-      // Auto-expire if timer has passed
       if (
         attempt.status === "IN_PROGRESS" &&
         new Date(attempt.expiresAt).getTime() <= nowMs
       ) {
         attempt.status = "AUTO_SUBMITTED_TIME";
         attempt.submittedAt = attempt.expiresAt;
+        await sb
+          .from("exam_attempts")
+          .update({ status: "AUTO_SUBMITTED_TIME", submitted_at: attempt.expiresAt })
+          .eq("id", attempt.id);
       }
     } else {
       if (exam.status !== "LIVE") {
-        return {
-          error:
-            exam.status === "UPCOMING"
-              ? "This exam is not live yet. Please wait for the admin to open the exam."
-              : "This exam has already ended.",
-          status: 400 as const,
-        };
+        return NextResponse.json(
+          {
+            error:
+              exam.status === "UPCOMING"
+                ? "This exam is not live yet. Please wait for the admin to open the exam."
+                : "This exam has already ended.",
+          },
+          { status: 400 }
+        );
       }
+
       const orderIds = exam.shuffleQuestions
         ? shuffle(examQuestions.map((q) => q.id))
         : examQuestions.map((q) => q.id);
       const expiresAt = new Date(nowMs + exam.durationMinutes * 60 * 1000).toISOString();
-      attempt = {
-        id: generateId("att"),
-        examId,
-        userId: session.userId,
-        registrationId: reg.id,
-        regNo: reg.regNo,
-        questionOrder: orderIds,
-        answers: {},
-        markedForReview: [],
-        startedAt: nowIso,
-        expiresAt,
-        status: "IN_PROGRESS",
-        tabSwitchCount: 0,
-        violations: [],
-      };
-      db.attempts.push(attempt);
+
+      const { data: created, error: createErr } = await sb
+        .from("exam_attempts")
+        .insert({
+          exam_id: examId,
+          user_id: session.userId,
+          registration_id: reg.id,
+          reg_no: reg.regNo,
+          question_order: orderIds,
+          answers: {},
+          marked_for_review: [],
+          started_at: nowIso,
+          expires_at: expiresAt,
+          status: "IN_PROGRESS",
+          tab_switch_count: 0,
+        })
+        .select("*")
+        .single();
+      if (createErr) throw new Error(createErr.message);
+      attempt = mapAttempt(created, []);
     }
 
     // STRICTLY strip correctOption & explanation so answers can NEVER leak during an exam!
@@ -114,7 +121,7 @@ export async function GET(
         createdAt: q.createdAt,
       }));
 
-    return {
+    return jsonNoStore({
       exam: {
         id: exam.id,
         code: exam.code,
@@ -142,14 +149,13 @@ export async function GET(
       },
       questions: orderedSafeQuestions,
       serverNow: nowIso,
-    };
-  });
-
-  if ("error" in outcome) {
-    return NextResponse.json({ error: outcome.error }, { status: outcome.status });
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to load exam session." },
+      { status: 500 }
+    );
   }
-
-  return jsonNoStore(outcome);
 }
 
 const actionSchema = z.discriminatedUnion("action", [
@@ -206,16 +212,14 @@ export async function POST(
     return NextResponse.json({ error: "Invalid exam action." }, { status: 400 });
   }
 
-  const outcome = await mutateDb((db) => {
-    const exam = db.exams.find((e) => e.id === examId);
-    if (!exam) return { error: "Exam not found.", httpStatus: 404 as const };
-
-    const attempt = db.attempts.find(
-      (a) => a.examId === examId && a.userId === session.userId
-    );
-    if (!attempt) {
-      return { error: "No active exam attempt found.", httpStatus: 404 as const };
-    }
+  try {
+    const sb = getSupabaseAdmin();
+    const [exam, attempt] = await Promise.all([
+      getExamById(examId),
+      getAttempt(examId, session.userId),
+    ]);
+    if (!exam) return NextResponse.json({ error: "Exam not found." }, { status: 404 });
+    if (!attempt) return NextResponse.json({ error: "No active exam attempt found." }, { status: 404 });
 
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
@@ -224,89 +228,119 @@ export async function POST(
       attempt.status === "IN_PROGRESS" &&
       new Date(attempt.expiresAt).getTime() <= nowMs
     ) {
-      attempt.status = "AUTO_SUBMITTED_TIME";
-      attempt.submittedAt = attempt.expiresAt;
+      await sb
+        .from("exam_attempts")
+        .update({ status: "AUTO_SUBMITTED_TIME", submitted_at: attempt.expiresAt })
+        .eq("id", attempt.id);
+      return jsonNoStore({
+        ok: true,
+        autoSubmitted: true,
+        status: "AUTO_SUBMITTED_TIME",
+        submittedAt: attempt.expiresAt,
+        tabSwitchCount: attempt.tabSwitchCount,
+        maxTabSwitches: exam.maxTabSwitches,
+      });
     }
 
     if (attempt.status !== "IN_PROGRESS") {
-      return {
+      return jsonNoStore({
         ok: true,
         autoSubmitted: true,
         status: attempt.status,
         submittedAt: attempt.submittedAt,
         tabSwitchCount: attempt.tabSwitchCount,
         maxTabSwitches: exam.maxTabSwitches,
-      };
+      });
     }
 
     const payload = parsed.data;
 
     if (payload.action === "save_answer") {
       if (attempt.questionOrder.includes(payload.questionId)) {
-        attempt.answers[payload.questionId] = payload.option;
+        const nextAnswers = { ...attempt.answers, [payload.questionId]: payload.option };
+        await sb
+          .from("exam_attempts")
+          .update({ answers: nextAnswers })
+          .eq("id", attempt.id);
       }
-      return { ok: true, status: attempt.status };
+      return jsonNoStore({ ok: true, status: attempt.status });
     }
 
     if (payload.action === "toggle_review") {
       const set = new Set(attempt.markedForReview);
       if (payload.marked) set.add(payload.questionId);
       else set.delete(payload.questionId);
-      attempt.markedForReview = Array.from(set);
-      return { ok: true, markedForReview: attempt.markedForReview };
+      const nextMarked = Array.from(set);
+      await sb
+        .from("exam_attempts")
+        .update({ marked_for_review: nextMarked })
+        .eq("id", attempt.id);
+      return jsonNoStore({ ok: true, markedForReview: nextMarked });
     }
 
     if (payload.action === "log_violation") {
-      attempt.violations.push({
+      const isStrike = payload.countsAsStrike ?? STRIKE_TYPES.has(payload.type);
+      await sb.from("attempt_violations").insert({
+        attempt_id: attempt.id,
         type: payload.type,
         detail: payload.detail,
-        timestamp: nowIso,
+        counts_as_strike: isStrike,
       });
 
-      const isStrike = payload.countsAsStrike ?? STRIKE_TYPES.has(payload.type);
-      if (isStrike) {
-        attempt.tabSwitchCount += 1;
-      }
-
+      let nextStrikes = attempt.tabSwitchCount;
+      let nextStatus: AttemptStatus = attempt.status;
       let autoSubmitted = false;
-      if (attempt.tabSwitchCount >= exam.maxTabSwitches) {
-        attempt.status = "AUTO_SUBMITTED_CHEAT";
-        attempt.submittedAt = nowIso;
-        autoSubmitted = true;
+
+      if (isStrike) {
+        nextStrikes += 1;
+        if (nextStrikes >= exam.maxTabSwitches) {
+          nextStatus = "AUTO_SUBMITTED_CHEAT";
+          autoSubmitted = true;
+        }
+        await sb
+          .from("exam_attempts")
+          .update({
+            tab_switch_count: nextStrikes,
+            status: nextStatus,
+            submitted_at: autoSubmitted ? nowIso : null,
+          })
+          .eq("id", attempt.id);
       }
 
-      return {
+      return jsonNoStore({
         ok: true,
         autoSubmitted,
-        status: attempt.status,
-        tabSwitchCount: attempt.tabSwitchCount,
+        status: nextStatus,
+        tabSwitchCount: nextStrikes,
         maxTabSwitches: exam.maxTabSwitches,
-        violationCount: attempt.violations.length,
-      };
+        violationCount: attempt.violations.length + 1,
+      });
     }
 
     if (payload.action === "submit") {
-      attempt.status =
+      const nextStatus =
         payload.reason === "TIME_UP"
           ? "AUTO_SUBMITTED_TIME"
           : payload.reason === "CHEAT"
             ? "AUTO_SUBMITTED_CHEAT"
             : "SUBMITTED";
-      attempt.submittedAt = nowIso;
-      return {
+      await sb
+        .from("exam_attempts")
+        .update({ status: nextStatus, submitted_at: nowIso })
+        .eq("id", attempt.id);
+      return jsonNoStore({
         ok: true,
         autoSubmitted: payload.reason !== "MANUAL",
-        status: attempt.status,
-        submittedAt: attempt.submittedAt,
-      };
+        status: nextStatus,
+        submittedAt: nowIso,
+      });
     }
 
-    return { ok: true };
-  });
-
-  if ("error" in outcome) {
-    return NextResponse.json({ error: outcome.error }, { status: outcome.httpStatus });
+    return jsonNoStore({ ok: true });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to save exam action." },
+      { status: 500 }
+    );
   }
-
-  return jsonNoStore(outcome);
 }

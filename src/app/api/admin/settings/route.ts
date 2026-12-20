@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { mutateDb } from "@/lib/db";
+import { updateSettings } from "@/lib/repo";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 import { buildUpiUri, generateUpiQrDataUrl } from "@/lib/upi";
 
@@ -41,34 +41,33 @@ export async function PUT(req: Request) {
     );
   }
 
-  const updated = await mutateDb((db) => {
-    db.settings = {
-      ...db.settings,
-      ...parsed.data,
-      updatedAt: new Date().toISOString(),
-    };
-    return db.settings;
-  });
+  try {
+    const updated = await updateSettings(parsed.data);
+    const previewAmount =
+      updated.upiAmountMode === "CUSTOM" && (updated.upiCustomAmount ?? 0) > 0
+        ? updated.upiCustomAmount
+        : undefined;
+    const uri = buildUpiUri({
+      upiId: updated.upiId,
+      payeeName: updated.upiPayeeName,
+      amount: previewAmount,
+      note: `${updated.upiNotePrefix} PREVIEW`,
+    });
+    const qrDataUrl = await generateUpiQrDataUrl({
+      upiId: updated.upiId,
+      payeeName: updated.upiPayeeName,
+      amount: previewAmount,
+      note: `${updated.upiNotePrefix} PREVIEW`,
+    });
 
-  const previewAmount =
-    updated.upiAmountMode === "CUSTOM" && (updated.upiCustomAmount ?? 0) > 0
-      ? updated.upiCustomAmount
-      : undefined;
-  const uri = buildUpiUri({
-    upiId: updated.upiId,
-    payeeName: updated.upiPayeeName,
-    amount: previewAmount,
-    note: `${updated.upiNotePrefix} PREVIEW`,
-  });
-  const qrDataUrl = await generateUpiQrDataUrl({
-    upiId: updated.upiId,
-    payeeName: updated.upiPayeeName,
-    amount: previewAmount,
-    note: `${updated.upiNotePrefix} PREVIEW`,
-  });
-
-  return jsonNoStore({
-    settings: updated,
-    upiPreview: { uri, qrDataUrl },
-  });
+    return jsonNoStore({
+      settings: updated,
+      upiPreview: { uri, qrDataUrl },
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to save settings." },
+      { status: 500 }
+    );
+  }
 }
