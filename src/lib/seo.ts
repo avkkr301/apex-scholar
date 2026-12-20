@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 export const SEO_CONFIG = {
   siteName: "Apex Scholar Arena",
   shortName: "Apex Scholar",
-  defaultTitle: "Apex Scholar Arena — Competitive Exams & ₹10,000 Prize",
+  defaultTitle: "Apex Scholar Arena | Competitive Exams & ₹10,000 Prize",
   description:
     "Strictly proctored online competitive exams for college students. Instant UPI registration, anti-cheat testing, rank analytics, and ₹10,000 topper prizes.",
   keywords: [
