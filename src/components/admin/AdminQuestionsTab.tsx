@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Edit3, Loader2, Plus, Trash2, Upload, X } from "lucide-react";
+import { CheckCircle2, Copy, Edit3, Loader2, Plus, Search, Trash2, Upload, X } from "lucide-react";
 import type { OptionKey, Question } from "@/lib/types";
 import type { AdminExamRow } from "./AdminExamsTab";
 
@@ -29,6 +29,14 @@ export function AdminQuestionsTab({
   const [bulkJson, setBulkJson] = useState("");
   const [resetOpen, setResetOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [reuseOpen, setReuseOpen] = useState(false);
+  const [sourceExamId, setSourceExamId] = useState("");
+  const [sourceQuestions, setSourceQuestions] = useState<Question[]>([]);
+  const [loadingSource, setLoadingSource] = useState(false);
+  const [selectedCopyIds, setSelectedCopyIds] = useState<Set<string>>(new Set());
+  const [sourceSearch, setSourceSearch] = useState("");
+  const [copyMode, setCopyMode] = useState<"append" | "replace">("append");
+  const [copying, setCopying] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -199,8 +207,91 @@ export function AdminQuestionsTab({
     }
   };
 
+  const loadSourceQuestions = useCallback(async (examId: string) => {
+    if (!examId) {
+      setSourceQuestions([]);
+      setSelectedCopyIds(new Set());
+      return;
+    }
+    setLoadingSource(true);
+    try {
+      const res = await fetch(`/api/admin/exams/${examId}/questions`, { cache: "no-store" });
+      const json = await res.json();
+      const list: Question[] = json.questions ?? [];
+      setSourceQuestions(list);
+      setSelectedCopyIds(new Set(list.map((q) => q.id)));
+    } finally {
+      setLoadingSource(false);
+    }
+  }, []);
+
+  const openReuseModal = () => {
+    setError(null);
+    setSourceSearch("");
+    setCopyMode("append");
+    const candidates = exams.filter((e) => e.id !== selectedExamId);
+    const defaultSrc =
+      candidates.find((e) => e.questionCount > 0)?.id ?? candidates[0]?.id ?? "";
+    setSourceExamId(defaultSrc);
+    setReuseOpen(true);
+    if (defaultSrc) {
+      loadSourceQuestions(defaultSrc);
+    } else {
+      setSourceQuestions([]);
+      setSelectedCopyIds(new Set());
+    }
+  };
+
+  const toggleCopyId = (id: string) => {
+    setSelectedCopyIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleCopyFromPastExam = async () => {
+    if (!selectedExamId || !sourceExamId || selectedCopyIds.size === 0) return;
+    setCopying(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await fetch(`/api/admin/exams/${selectedExamId}/questions/copy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sourceExamId,
+          mode: copyMode,
+          questionIds: Array.from(selectedCopyIds),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error ?? "Failed to copy questions.");
+        return;
+      }
+      setReuseOpen(false);
+      setMessage(
+        `${copyMode === "replace" ? "Replaced bank with" : "Copied"} ${json.copiedCount} question(s) from ${json.sourceExamCode} — ${json.sourceExamTitle}!`
+      );
+      await loadQuestions(selectedExamId);
+      onChanged();
+    } catch {
+      setError("Network error while copying questions.");
+    } finally {
+      setCopying(false);
+    }
+  };
+
   const totalMarks = questions.reduce((sum, q) => sum + q.marks, 0);
   const selectedExam = exams.find((e) => e.id === selectedExamId);
+  const otherExams = exams.filter((e) => e.id !== selectedExamId);
+  const filteredSourceQs = sourceQuestions.filter((q) =>
+    sourceSearch.trim()
+      ? q.text.toLowerCase().includes(sourceSearch.toLowerCase())
+      : true
+  );
 
   return (
     <div className="space-y-6">
@@ -226,6 +317,14 @@ export function AdminQuestionsTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={otherExams.length === 0 || !selectedExamId}
+            onClick={openReuseModal}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-bold text-[#2B4EFF] hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Copy className="h-4 w-4" /> Reuse from Past Exam
+          </button>
           <button
             type="button"
             onClick={() => setBulkOpen(true)}
@@ -495,6 +594,203 @@ export function AdminQuestionsTab({
           </div>
         </div>
       )}
+      {/* Reuse Question Set from Past / Existing Exam Modal */}
+      {reuseOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/75 p-4 backdrop-blur-sm">
+          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
+              <div>
+                <h3 className="text-lg font-extrabold text-[#0B1221]">
+                  Reuse Question Set from Past Exam
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Copy all or selected questions into{" "}
+                  <strong className="text-[#2B4EFF]">
+                    {selectedExam ? `${selectedExam.code} — ${selectedExam.title}` : "this exam"}
+                  </strong>
+                  . Original past exam questions stay untouched.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReuseOpen(false)}
+                className="rounded-xl bg-slate-100 p-2 text-slate-600 hover:bg-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  Source Exam (Conducted / Saved)
+                </label>
+                <select
+                  value={sourceExamId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setSourceExamId(id);
+                    loadSourceQuestions(id);
+                  }}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-[#0B1221]"
+                >
+                  {otherExams.map((ex) => (
+                    <option key={ex.id} value={ex.id}>
+                      {ex.code} — {ex.title} ({ex.questionCount} Qs • {ex.status})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Import Mode</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCopyMode("append")}
+                    className={`rounded-xl px-3 py-2 text-xs font-bold transition ${
+                      copyMode === "append"
+                        ? "bg-[#2B4EFF] text-white"
+                        : "border border-slate-200 bg-slate-50 text-slate-700"
+                    }`}
+                  >
+                    Append to Bank
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCopyMode("replace")}
+                    className={`rounded-xl px-3 py-2 text-xs font-bold transition ${
+                      copyMode === "replace"
+                        ? "bg-rose-600 text-white"
+                        : "border border-slate-200 bg-slate-50 text-slate-700"
+                    }`}
+                  >
+                    Replace Existing
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="relative min-w-[200px] flex-1">
+                <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={sourceSearch}
+                  onChange={(e) => setSourceSearch(e.target.value)}
+                  placeholder="Filter source questions..."
+                  className="w-full rounded-xl border border-slate-300 py-1.5 pl-8 pr-3 text-xs outline-none focus:border-[#2B4EFF]"
+                />
+              </div>
+              <div className="flex items-center gap-2 text-xs">
+                <span className="font-semibold text-slate-500">
+                  Selected: <strong>{selectedCopyIds.size}</strong> / {sourceQuestions.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedCopyIds(new Set(filteredSourceQs.map((q) => q.id)))}
+                  className="rounded-lg bg-slate-100 px-2.5 py-1 font-bold text-slate-700 hover:bg-slate-200"
+                >
+                  Select All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedCopyIds(new Set())}
+                  className="rounded-lg bg-slate-100 px-2.5 py-1 font-bold text-slate-700 hover:bg-slate-200"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-3 flex-1 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50/70 p-2 space-y-1.5 min-h-[180px] max-h-[340px]">
+              {loadingSource ? (
+                <div className="flex h-36 items-center justify-center text-xs text-slate-500">
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#2B4EFF]" />
+                  Loading stored questions...
+                </div>
+              ) : filteredSourceQs.length === 0 ? (
+                <div className="flex h-36 items-center justify-center text-xs text-slate-500">
+                  No questions found in this source exam.
+                </div>
+              ) : (
+                filteredSourceQs.map((q) => {
+                  const checked = selectedCopyIds.has(q.id);
+                  return (
+                    <label
+                      key={q.id}
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-2.5 text-xs transition ${
+                        checked
+                          ? "border-[#2B4EFF]/50 bg-indigo-50/70"
+                          : "border-slate-200 bg-white hover:border-slate-300"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleCopyId(q.id)}
+                        className="mt-0.5 h-3.5 w-3.5 rounded accent-[#2B4EFF]"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-[#0B1221]">
+                          <span className="mr-1.5 font-mono text-[11px] text-slate-400">
+                            Q{q.order}.
+                          </span>
+                          {q.text}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          Ans: <strong className="text-emerald-700">{q.correctOption}</strong> •{" "}
+                          {q.marks}m
+                        </p>
+                      </div>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+
+            {copyMode === "replace" && (
+              <p className="mt-2 text-[11px] font-semibold text-rose-600">
+                Warning: Replace mode will delete all {questions.length} current question(s) in{" "}
+                {selectedExam?.code} before copying the selected set.
+              </p>
+            )}
+
+            <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                disabled={copying}
+                onClick={() => setReuseOpen(false)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={copying || selectedCopyIds.size === 0 || !sourceExamId}
+                onClick={handleCopyFromPastExam}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-bold text-white disabled:opacity-50 ${
+                  copyMode === "replace"
+                    ? "bg-rose-600 hover:bg-rose-700"
+                    : "bg-[#2B4EFF] hover:bg-[#1E38CC]"
+                }`}
+              >
+                {copying ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Copying...
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    {copyMode === "replace" ? "Replace with" : "Copy"} {selectedCopyIds.size} Q(s)
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Confirm Delete All / Reset Question Bank Modal */}
       {resetOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/75 p-4 backdrop-blur-sm">

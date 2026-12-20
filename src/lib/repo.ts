@@ -615,6 +615,45 @@ export async function deleteAllQuestions(examId: string): Promise<number> {
   return count ?? 0;
 }
 
+export async function copyQuestionsFromExam(
+  sourceExamId: string,
+  targetExamId: string,
+  options?: {
+    mode?: "append" | "replace";
+    questionIds?: string[];
+  }
+): Promise<Question[]> {
+  if (sourceExamId === targetExamId) {
+    throw new Error("Source and target exams must be different.");
+  }
+
+  const mode = options?.mode ?? "append";
+  const sourceQuestions = await listQuestions(sourceExamId);
+  const selected =
+    options?.questionIds && options.questionIds.length > 0
+      ? sourceQuestions.filter((q) => options.questionIds!.includes(q.id))
+      : sourceQuestions;
+
+  if (selected.length === 0) {
+    throw new Error("No questions selected to copy.");
+  }
+
+  if (mode === "replace") {
+    await deleteAllQuestions(targetExamId);
+  }
+
+  return addQuestions(
+    targetExamId,
+    selected.map((q) => ({
+      text: q.text,
+      options: q.options,
+      correctOption: q.correctOption,
+      marks: q.marks,
+      explanation: q.explanation,
+    }))
+  );
+}
+
 export async function listRegistrations(filters?: {
   userId?: string;
   examId?: string;

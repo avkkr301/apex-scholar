@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createExam } from "@/lib/repo";
+import { copyQuestionsFromExam, createExam } from "@/lib/repo";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 
 const examSchema = z.object({
@@ -23,6 +23,7 @@ const examSchema = z.object({
   status: z.enum(["UPCOMING", "LIVE", "COMPLETED", "ARCHIVED"]).default("UPCOMING"),
   featured: z.boolean().default(true),
   visibleOnLanding: z.boolean().default(true),
+  copyFromExamId: z.string().trim().optional().nullable(),
 });
 
 export async function POST(req: Request) {
@@ -39,8 +40,16 @@ export async function POST(req: Request) {
   }
 
   try {
-    const exam = await createExam(parsed.data);
-    return jsonNoStore({ exam }, { status: 201 });
+    const { copyFromExamId, ...examInput } = parsed.data;
+    const exam = await createExam(examInput);
+    let copiedCount = 0;
+    if (copyFromExamId) {
+      const copied = await copyQuestionsFromExam(copyFromExamId, exam.id, {
+        mode: "append",
+      });
+      copiedCount = copied.length;
+    }
+    return jsonNoStore({ exam, copiedCount }, { status: 201 });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to create exam." },

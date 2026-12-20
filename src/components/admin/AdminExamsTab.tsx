@@ -56,6 +56,7 @@ export function AdminExamsTab({
     plannedQuestions: "",
     plannedMarks: "",
     shuffleQuestions: false,
+    copyFromExamId: "",
     instructionsText:
       "Fullscreen mode is compulsory.\nSwitching tabs or opening AI/Google triggers immediate strikes.\nNo copy/paste or DevTools allowed.",
     status: "UPCOMING" as ExamStatus,
@@ -82,6 +83,7 @@ export function AdminExamsTab({
       plannedQuestions: "",
       plannedMarks: "",
       shuffleQuestions: false,
+      copyFromExamId: "",
       instructionsText:
         "Fullscreen mode is compulsory.\nSwitching tabs or opening AI/Google triggers immediate strikes.\nNo copy/paste or DevTools allowed.",
       status: "UPCOMING",
@@ -116,6 +118,7 @@ export function AdminExamsTab({
           ? String(exam.plannedMarks)
           : "",
       shuffleQuestions: exam.shuffleQuestions,
+      copyFromExamId: "",
       instructionsText: exam.instructions.join("\n"),
       status: exam.status,
       featured: exam.featured,
@@ -153,6 +156,7 @@ export function AdminExamsTab({
         status: form.status,
         featured: form.featured,
         visibleOnLanding: form.visibleOnLanding,
+        ...(editingId ? {} : { copyFromExamId: form.copyFromExamId || null }),
       };
 
       const res = await fetch(
@@ -186,8 +190,12 @@ export function AdminExamsTab({
     onChanged();
   };
 
-  const handleDelete = async (examId: string, title: string) => {
-    if (!confirm(`Delete exam "${title}" and all its questions, registrations, and results?`)) {
+  const handleDelete = async (examId: string, title: string, questionCount: number) => {
+    const tip =
+      questionCount > 0
+        ? `\n\nTip: This exam stores ${questionCount} question(s). To keep them for future exams, cancel and change status to ARCHIVED instead.`
+        : "";
+    if (!confirm(`Delete exam "${title}" and all its questions, registrations, and results?${tip}`)) {
       return;
     }
     await fetch(`/api/admin/exams/${examId}`, { method: "DELETE" });
@@ -313,7 +321,7 @@ export function AdminExamsTab({
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleDelete(exam.id, exam.title)}
+                  onClick={() => handleDelete(exam.id, exam.title, exam.questionCount)}
                   className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                   title="Delete Exam"
                 >
@@ -467,6 +475,32 @@ export function AdminExamsTab({
                   private so you can add questions anytime before the exam starts.
                 </p>
               </div>
+
+              {!editingId && exams.some((ex) => ex.questionCount > 0) && (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-3.5">
+                  <label className="mb-1 block text-xs font-bold text-emerald-900">
+                    Reuse Question Set from a Past Exam (Optional)
+                  </label>
+                  <select
+                    value={form.copyFromExamId}
+                    onChange={(e) => setForm((f) => ({ ...f, copyFromExamId: e.target.value }))}
+                    className="w-full rounded-xl border border-emerald-300 bg-white px-3 py-2 text-xs font-bold text-[#0B1221]"
+                  >
+                    <option value="">Start with empty question bank</option>
+                    {exams
+                      .filter((ex) => ex.questionCount > 0)
+                      .map((ex) => (
+                        <option key={ex.id} value={ex.id}>
+                          {ex.code} — {ex.title} ({ex.questionCount} Qs • {ex.status})
+                        </option>
+                      ))}
+                  </select>
+                  <p className="mt-1 text-[10px] text-emerald-800/80">
+                    Copies all stored questions into this new exam immediately. The original exam
+                    keeps its copy safely.
+                  </p>
+                </div>
+              )}
 
               <Field
                 label="Prize Details Subtitle"
