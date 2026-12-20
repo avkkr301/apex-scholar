@@ -58,6 +58,7 @@ DO $$ BEGIN
     'AUTO_SUBMITTED_TIME',
     'AUTO_SUBMITTED_CHEAT'
   );
+  
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 DO $$ BEGIN
