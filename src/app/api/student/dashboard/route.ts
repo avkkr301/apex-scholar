@@ -110,14 +110,12 @@ export async function GET() {
     const registeredExamIds = new Set(myRegs.map((r) => r.examId));
     const availableExams = allExams
       .filter((e) => e.status !== "ARCHIVED" && !registeredExamIds.has(e.id))
-      .map((e) => {
-        const qs = allQuestions.filter((q) => q.examId === e.id);
-        return {
-          ...e,
-          questionCount: qs.length,
-          totalMarks: qs.reduce((s, q) => s + q.marks, 0),
-        };
-      });
+      .map((e) => ({
+        ...e,
+        // Never leak actual uploaded QP count to students before the exam
+        questionCount: e.plannedQuestions ?? 0,
+        totalMarks: e.plannedMarks ?? 0,
+      }));
 
     return jsonNoStore({
       user,

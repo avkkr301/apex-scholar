@@ -76,6 +76,8 @@ export interface Exam {
   negativeMarks: number; // e.g., 0 or 0.25 or 1
   passingPercentage: number;
   maxTabSwitches: number;
+  plannedQuestions?: number | null;
+  plannedMarks?: number | null;
   shuffleQuestions: boolean;
   instructions: string[];
   status: ExamStatus;

@@ -519,8 +519,8 @@ export default function StudentDashboardPage() {
                     <span className="font-mono text-xs font-bold text-[#2B4EFF]">{exam.code}</span>
                     <h3 className="mt-1 text-lg font-extrabold text-[#0B1221]">{exam.title}</h3>
                     <p className="mt-1.5 text-xs text-slate-500">
-                      {formatDateTime(exam.examDate)} • {exam.durationMinutes} min •{" "}
-                      {exam.questionCount} MCQs
+                      {formatDateTime(exam.examDate)} • {exam.durationMinutes} min
+                      {exam.questionCount > 0 ? ` • ${exam.questionCount} MCQs` : ""}
                     </p>
                     <p className="mt-3 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700">
                       <Trophy className="h-3.5 w-3.5" /> Topper Prize: {formatINR(exam.prizeAmount)}

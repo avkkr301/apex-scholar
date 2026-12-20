@@ -16,6 +16,8 @@ const examSchema = z.object({
   negativeMarks: z.number().min(0).max(10),
   passingPercentage: z.number().min(0).max(100),
   maxTabSwitches: z.number().int().min(1).max(10),
+  plannedQuestions: z.number().int().min(0).max(500).nullable().optional(),
+  plannedMarks: z.number().min(0).max(5000).nullable().optional(),
   shuffleQuestions: z.boolean(),
   instructions: z.array(z.string().trim().min(1).max(300)).default([]),
   status: z.enum(["UPCOMING", "LIVE", "COMPLETED", "ARCHIVED"]).default("UPCOMING"),

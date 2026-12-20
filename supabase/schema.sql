@@ -140,6 +140,8 @@ CREATE TABLE IF NOT EXISTS public.exams (
   negative_marks NUMERIC(6, 2) NOT NULL DEFAULT 0 CHECK (negative_marks >= 0),
   passing_percentage NUMERIC(5, 2) NOT NULL DEFAULT 40 CHECK (passing_percentage BETWEEN 0 AND 100),
   max_tab_switches INTEGER NOT NULL DEFAULT 3 CHECK (max_tab_switches BETWEEN 1 AND 10),
+  planned_questions INTEGER CHECK (planned_questions IS NULL OR planned_questions >= 0),
+  planned_marks NUMERIC(8, 2) CHECK (planned_marks IS NULL OR planned_marks >= 0),
   shuffle_questions BOOLEAN NOT NULL DEFAULT FALSE,
   instructions TEXT[] NOT NULL DEFAULT '{}',
   status public.exam_status NOT NULL DEFAULT 'UPCOMING',

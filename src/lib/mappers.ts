@@ -76,6 +76,14 @@ export function mapExam(row: Row): Exam {
     negativeMarks: Number(row.negative_marks ?? 0),
     passingPercentage: Number(row.passing_percentage ?? 40),
     maxTabSwitches: Number(row.max_tab_switches ?? 3),
+    plannedQuestions:
+      row.planned_questions !== null && row.planned_questions !== undefined
+        ? Number(row.planned_questions)
+        : null,
+    plannedMarks:
+      row.planned_marks !== null && row.planned_marks !== undefined
+        ? Number(row.planned_marks)
+        : null,
     shuffleQuestions: Boolean(row.shuffle_questions),
     instructions: Array.isArray(row.instructions) ? row.instructions.map(String) : [],
     status: (row.status as ExamStatus) ?? "UPCOMING",

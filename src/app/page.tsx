@@ -27,7 +27,6 @@ import {
 import {
   getSettings,
   listExams,
-  listQuestions,
   listRegistrations,
   listResults,
   listUsers,
@@ -37,10 +36,9 @@ import { Navbar } from "@/components/Navbar";
 
 async function LandingContent() {
   await connection();
-  const [settings, allExams, allQuestions, allRegs, allResults, allUsers] = await Promise.all([
+  const [settings, allExams, allRegs, allResults, allUsers] = await Promise.all([
     getSettings(),
     listExams(),
-    listQuestions(),
     listRegistrations(),
     listResults(),
     listUsers(),
@@ -50,13 +48,11 @@ async function LandingContent() {
     .filter((e) => e.visibleOnLanding && e.status !== "ARCHIVED")
     .sort((a, b) => new Date(a.examDate).getTime() - new Date(b.examDate).getTime())
     .map((exam) => {
-      const qs = allQuestions.filter((q) => q.examId === exam.id);
-      const totalMarks = qs.reduce((s, q) => s + q.marks, 0);
       const regCount = allRegs.filter((r) => r.examId === exam.id).length;
       const topper = exam.resultsPublished
         ? allResults.find((r) => r.examId === exam.id && r.rank === 1)
         : undefined;
-      return { ...exam, questionCount: qs.length, totalMarks, regCount, topper };
+      return { ...exam, regCount, topper };
     });
 
   const totalStudents = allUsers.filter((u) => u.role === "student").length;
@@ -310,7 +306,11 @@ async function LandingContent() {
                         <div className="flex items-center gap-2">
                           <FileCheck2 className="h-4 w-4 shrink-0 text-slate-400" />
                           <span>
-                            {exam.questionCount} MCQs • {exam.totalMarks} Marks
+                            {exam.plannedQuestions && exam.plannedQuestions > 0
+                              ? `${exam.plannedQuestions} MCQs${exam.plannedMarks && exam.plannedMarks > 0 ? ` • ${exam.plannedMarks} Marks` : ""}`
+                              : exam.plannedMarks && exam.plannedMarks > 0
+                                ? `${exam.plannedMarks} Marks`
+                                : "Pattern TBA"}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">

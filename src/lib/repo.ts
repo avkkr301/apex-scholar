@@ -169,6 +169,8 @@ export async function createExam(input: {
   negativeMarks: number;
   passingPercentage: number;
   maxTabSwitches: number;
+  plannedQuestions?: number | null;
+  plannedMarks?: number | null;
   shuffleQuestions: boolean;
   instructions: string[];
   status: ExamStatus;
@@ -176,29 +178,36 @@ export async function createExam(input: {
   visibleOnLanding: boolean;
 }): Promise<Exam> {
   const sb = getSupabaseAdmin();
-  const { data, error } = await sb
-    .from("exams")
-    .insert({
-      code: input.code.toUpperCase(),
-      title: input.title,
-      category: input.category,
-      description: input.description,
-      exam_date: input.examDate,
-      duration_minutes: input.durationMinutes,
-      fee: input.fee,
-      prize_amount: input.prizeAmount,
-      prize_details: input.prizeDetails,
-      negative_marks: input.negativeMarks,
-      passing_percentage: input.passingPercentage,
-      max_tab_switches: input.maxTabSwitches,
-      shuffle_questions: input.shuffleQuestions,
-      instructions: input.instructions,
-      status: input.status,
-      featured: input.featured,
-      visible_on_landing: input.visibleOnLanding,
-    })
-    .select("*")
-    .single();
+  const payload: Record<string, unknown> = {
+    code: input.code.toUpperCase(),
+    title: input.title,
+    category: input.category,
+    description: input.description,
+    exam_date: input.examDate,
+    duration_minutes: input.durationMinutes,
+    fee: input.fee,
+    prize_amount: input.prizeAmount,
+    prize_details: input.prizeDetails,
+    negative_marks: input.negativeMarks,
+    passing_percentage: input.passingPercentage,
+    max_tab_switches: input.maxTabSwitches,
+    planned_questions: input.plannedQuestions ?? null,
+    planned_marks: input.plannedMarks ?? null,
+    shuffle_questions: input.shuffleQuestions,
+    instructions: input.instructions,
+    status: input.status,
+    featured: input.featured,
+    visible_on_landing: input.visibleOnLanding,
+  };
+
+  let { data, error } = await sb.from("exams").insert(payload).select("*").single();
+  if (error && (error.message.includes("planned_questions") || error.message.includes("planned_marks"))) {
+    delete payload.planned_questions;
+    delete payload.planned_marks;
+    const retry = await sb.from("exams").insert(payload).select("*").single();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) throw new Error(error.message);
   return mapExam(data);
 }
@@ -221,6 +230,8 @@ export async function updateExam(
   if (patch.negativeMarks !== undefined) row.negative_marks = patch.negativeMarks;
   if (patch.passingPercentage !== undefined) row.passing_percentage = patch.passingPercentage;
   if (patch.maxTabSwitches !== undefined) row.max_tab_switches = patch.maxTabSwitches;
+  if (patch.plannedQuestions !== undefined) row.planned_questions = patch.plannedQuestions;
+  if (patch.plannedMarks !== undefined) row.planned_marks = patch.plannedMarks;
   if (patch.shuffleQuestions !== undefined) row.shuffle_questions = patch.shuffleQuestions;
   if (patch.instructions !== undefined) row.instructions = patch.instructions;
   if (patch.status !== undefined) row.status = patch.status;
@@ -230,12 +241,24 @@ export async function updateExam(
   if (patch.resultsGeneratedAt !== undefined)
     row.results_generated_at = patch.resultsGeneratedAt;
 
-  const { data, error } = await sb
+  let { data, error } = await sb
     .from("exams")
     .update(row)
     .eq("id", id)
     .select("*")
     .maybeSingle();
+  if (error && (error.message.includes("planned_questions") || error.message.includes("planned_marks"))) {
+    delete row.planned_questions;
+    delete row.planned_marks;
+    const retry = await sb
+      .from("exams")
+      .update(row)
+      .eq("id", id)
+      .select("*")
+      .maybeSingle();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) throw new Error(error.message);
   return data ? mapExam(data) : null;
 }

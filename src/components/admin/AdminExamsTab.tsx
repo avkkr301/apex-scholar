@@ -53,6 +53,8 @@ export function AdminExamsTab({
     negativeMarks: 0.25,
     passingPercentage: 40,
     maxTabSwitches: 3,
+    plannedQuestions: "",
+    plannedMarks: "",
     shuffleQuestions: false,
     instructionsText:
       "Fullscreen mode is compulsory.\nSwitching tabs or opening AI/Google triggers immediate strikes.\nNo copy/paste or DevTools allowed.",
@@ -77,6 +79,8 @@ export function AdminExamsTab({
       negativeMarks: 0.25,
       passingPercentage: 40,
       maxTabSwitches: 3,
+      plannedQuestions: "",
+      plannedMarks: "",
       shuffleQuestions: false,
       instructionsText:
         "Fullscreen mode is compulsory.\nSwitching tabs or opening AI/Google triggers immediate strikes.\nNo copy/paste or DevTools allowed.",
@@ -103,6 +107,14 @@ export function AdminExamsTab({
       negativeMarks: exam.negativeMarks,
       passingPercentage: exam.passingPercentage,
       maxTabSwitches: exam.maxTabSwitches,
+      plannedQuestions:
+        exam.plannedQuestions !== null && exam.plannedQuestions !== undefined
+          ? String(exam.plannedQuestions)
+          : "",
+      plannedMarks:
+        exam.plannedMarks !== null && exam.plannedMarks !== undefined
+          ? String(exam.plannedMarks)
+          : "",
       shuffleQuestions: exam.shuffleQuestions,
       instructionsText: exam.instructions.join("\n"),
       status: exam.status,
@@ -130,6 +142,9 @@ export function AdminExamsTab({
         negativeMarks: Number(form.negativeMarks),
         passingPercentage: Number(form.passingPercentage),
         maxTabSwitches: Number(form.maxTabSwitches),
+        plannedQuestions:
+          form.plannedQuestions.trim() !== "" ? Number(form.plannedQuestions) : null,
+        plannedMarks: form.plannedMarks.trim() !== "" ? Number(form.plannedMarks) : null,
         shuffleQuestions: form.shuffleQuestions,
         instructions: form.instructionsText
           .split("\n")
@@ -246,7 +261,20 @@ export function AdminExamsTab({
                     <Trophy className="h-3 w-3" /> Prize: {formatINR(exam.prizeAmount)}
                   </span>
                   <span className="rounded-lg bg-slate-100 px-2 py-1 text-slate-700">
-                    {exam.questionCount} Qs ({exam.totalMarks} Marks)
+                    Uploaded: {exam.questionCount}
+                    {exam.plannedQuestions && exam.plannedQuestions > 0
+                      ? ` / ${exam.plannedQuestions}`
+                      : ""}{" "}
+                    Qs
+                  </span>
+                  <span className="rounded-lg bg-slate-100 px-2 py-1 text-slate-600">
+                    Public:{" "}
+                    {exam.plannedQuestions && exam.plannedQuestions > 0
+                      ? `${exam.plannedQuestions} MCQs`
+                      : "TBA"}
+                    {exam.plannedMarks && exam.plannedMarks > 0
+                      ? ` • ${exam.plannedMarks}m`
+                      : ""}
                   </span>
                   <span className="rounded-lg bg-emerald-50 px-2 py-1 text-emerald-700">
                     {exam.approvedCount}/{exam.registrationCount} Approved
@@ -417,6 +445,27 @@ export function AdminExamsTab({
                   value={String(form.maxTabSwitches)}
                   onChange={(v) => setForm((f) => ({ ...f, maxTabSwitches: Number(v) }))}
                 />
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 rounded-2xl border border-indigo-200 bg-indigo-50/50 p-3.5">
+                <Field
+                  label="Announced MCQs (Visible on Landing Page)"
+                  type="number"
+                  value={form.plannedQuestions}
+                  onChange={(v) => setForm((f) => ({ ...f, plannedQuestions: v }))}
+                  placeholder="e.g. 50 (leave blank for TBA)"
+                />
+                <Field
+                  label="Announced Total Marks (Visible on Landing Page)"
+                  type="number"
+                  value={form.plannedMarks}
+                  onChange={(v) => setForm((f) => ({ ...f, plannedMarks: v }))}
+                  placeholder="e.g. 100 (leave blank for TBA)"
+                />
+                <p className="sm:col-span-2 text-[11px] text-slate-600">
+                  Only these announced numbers appear publicly. Actual uploaded questions stay
+                  private so you can add questions anytime before the exam starts.
+                </p>
               </div>
 
               <Field
