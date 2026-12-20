@@ -129,6 +129,48 @@ export async function getUserByEmail(email: string): Promise<SafeUser | null> {
   return data ? mapProfile(data) : null;
 }
 
+export async function updateUserProfile(
+  userId: string,
+  patch: {
+    name?: string;
+    mobile?: string;
+    dob?: string | null;
+    gender?: string | null;
+    college?: string | null;
+    course?: string | null;
+    branch?: string | null;
+    yearSemester?: string | null;
+    rollNo?: string | null;
+    city?: string | null;
+    state?: string | null;
+  }
+): Promise<SafeUser> {
+  const sb = getSupabaseAdmin();
+  const payload: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+  if (patch.name !== undefined) payload.name = patch.name;
+  if (patch.mobile !== undefined) payload.mobile = patch.mobile;
+  if (patch.dob !== undefined) payload.dob = patch.dob || null;
+  if (patch.gender !== undefined) payload.gender = patch.gender || null;
+  if (patch.college !== undefined) payload.college = patch.college || null;
+  if (patch.course !== undefined) payload.course = patch.course || null;
+  if (patch.branch !== undefined) payload.branch = patch.branch || null;
+  if (patch.yearSemester !== undefined) payload.year_semester = patch.yearSemester || null;
+  if (patch.rollNo !== undefined) payload.roll_no = patch.rollNo || null;
+  if (patch.city !== undefined) payload.city = patch.city || null;
+  if (patch.state !== undefined) payload.state = patch.state || null;
+
+  const { data, error } = await sb
+    .from("profiles")
+    .update(payload)
+    .eq("id", userId)
+    .select("*")
+    .single();
+  if (error) throw new Error(error.message);
+  return mapProfile(data);
+}
+
 export async function listUsers(): Promise<SafeUser[]> {
   const sb = getSupabaseAdmin();
   const { data, error } = await sb

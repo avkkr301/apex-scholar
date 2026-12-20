@@ -112,7 +112,7 @@ export default function UnifiedLoginPage() {
             <p>
               New student?{" "}
               <Link href="/register" className="font-bold text-[#2B4EFF] hover:underline">
-                Register for an Exam
+                Create Student Account
               </Link>
             </p>
             <p>

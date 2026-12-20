@@ -1,29 +1,37 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
+  ArrowRight,
   Award,
+  BookOpen,
   Calendar,
   CheckCircle2,
+  ClipboardList,
   Clock,
-  GraduationCap,
+  ExternalLink,
+  History,
+  LayoutDashboard,
   Loader2,
-  Lock,
   LogOut,
+  Menu,
   Play,
-  Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
+  Target,
   Trophy,
   Upload,
+  UserCircle2,
   X,
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { UpiPaymentPanel, type PaymentQrData } from "@/components/UpiPaymentPanel";
 import { ResultReviewCard } from "@/components/ResultReviewCard";
+import { ProfileTab, getProfileCompletion } from "@/components/student/ProfileTab";
 import {
   formatDateTime,
   formatINR,
@@ -63,6 +71,15 @@ interface DashboardReg {
   payment: PaymentQrData | null;
 }
 
+interface DashboardResult extends ExamResult {
+  examTitle: string;
+  examCode: string;
+  examDate: string;
+  prizeAmount: number;
+  topperName: string | null;
+  topperScore: number | null;
+}
+
 interface DashboardData {
   user: SafeUser;
   settings: {
@@ -73,83 +90,270 @@ interface DashboardData {
   };
   registrations: DashboardReg[];
   approvedExams: DashboardReg[];
-  results: (ExamResult & {
-    examTitle: string;
-    examCode: string;
-    examDate: string;
-    prizeAmount: number;
-    topperName: string | null;
-    topperScore: number | null;
-  })[];
+  results: DashboardResult[];
   availableExams: (Exam & { questionCount: number; totalMarks: number })[];
 }
 
-export default function StudentDashboardPage() {
+type TabId = "overview" | "exams" | "applied" | "history" | "profile";
+
+type ExamCatalogFilter = "ALL" | "OPEN" | "LIVE" | "UPCOMING" | "APPLIED" | "COMPLETED";
+type AppliedFilter = "ALL" | "APPROVED" | "ACTION_NEEDED" | "PENDING_APPROVAL" | "REJECTED";
+
+function getAttemptStatusMeta(status: AttemptStatus): { label: string; cls: string } {
+  switch (status) {
+    case "SUBMITTED":
+      return { label: "Submitted", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" };
+    case "AUTO_SUBMITTED_TIME":
+      return {
+        label: "Auto-Submitted (Time Up)",
+        cls: "bg-amber-50 text-amber-700 border-amber-200",
+      };
+    case "AUTO_SUBMITTED_CHEAT":
+      return {
+        label: "Terminated (Proctoring)",
+        cls: "bg-rose-50 text-rose-700 border-rose-200",
+      };
+    case "IN_PROGRESS":
+    default:
+      return { label: "In Progress", cls: "bg-indigo-50 text-[#2B4EFF] border-indigo-200" };
+  }
+}
+
+function getInitials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+function StudentDashboardContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialTabParam = searchParams.get("tab") as TabId | null;
+  const applyExamIdParam = searchParams.get("apply") ?? "";
+
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"exams" | "payments" | "results" | "more">("exams");
+  const [refreshing, setRefreshing] = useState(false);
+  const [activeTab, setActiveTab] = useState<TabId>(
+    initialTabParam &&
+      ["overview", "exams", "applied", "history", "profile"].includes(initialTabParam)
+      ? initialTabParam
+      : "overview"
+  );
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [examSearch, setExamSearch] = useState("");
+  const [examFilter, setExamFilter] = useState<ExamCatalogFilter>("ALL");
+  const [appliedFilter, setAppliedFilter] = useState<AppliedFilter>("ALL");
+  const [scorecardExamId, setScorecardExamId] = useState<string>("ALL");
+
   const [uploadTarget, setUploadTarget] = useState<DashboardReg | null>(null);
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const autoAppliedRef = useRef(false);
 
-  const loadDashboard = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/student/dashboard", { cache: "no-store" });
-      if (res.status === 401) {
-        router.push("/login");
-        return;
-      }
-      const json: DashboardData = await res.json();
-      if (json.user?.role === "admin") {
-        router.push("/admin");
-        return;
-      }
-      setData(json);
-    } catch {
-      // ignore
-    } finally {
-      setLoading(false);
+  const fetchDashboardData = useCallback(async (): Promise<DashboardData | null> => {
+    const res = await fetch("/api/student/dashboard", { cache: "no-store" });
+    if (res.status === 401) {
+      router.push("/login");
+      return null;
     }
+    const json: DashboardData = await res.json();
+    if (json.user?.role === "admin") {
+      router.push("/admin");
+      return null;
+    }
+    return json;
   }, [router]);
 
+  const loadDashboard = useCallback(
+    async (silent = false) => {
+      if (silent) setRefreshing(true);
+      else setLoading(true);
+      try {
+        const json = await fetchDashboardData();
+        if (json) setData(json);
+      } catch {
+        setToast({ type: "error", text: "Could not refresh dashboard. Please try again." });
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [fetchDashboardData]
+  );
+
   useEffect(() => {
-    loadDashboard();
-  }, [loadDashboard]);
+    let active = true;
+    fetchDashboardData()
+      .then((json) => {
+        if (active && json) setData(json);
+      })
+      .catch(() => {
+        if (active) setToast({ type: "error", text: "Failed to load dashboard data." });
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [fetchDashboardData]);
+
+  const handleApplyExam = useCallback(
+    async (examId: string) => {
+      setEnrollingId(examId);
+      setToast(null);
+      try {
+        const res = await fetch("/api/student/register-exam", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ examId }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          setToast({ type: "error", text: json.error ?? "Could not apply for exam." });
+          return;
+        }
+        const refreshed = await fetchDashboardData();
+        if (refreshed) {
+          setData(refreshed);
+          const createdReg = refreshed.registrations.find(
+            (r) => r.id === json.registration?.id
+          );
+          if (createdReg && createdReg.payment) {
+            setUploadTarget(createdReg);
+          }
+        }
+        setToast({
+          type: "success",
+          text: `Applied successfully! Reg. No.: ${json.registration.regNo}. Complete UPI payment to confirm your seat.`,
+        });
+      } catch {
+        setToast({ type: "error", text: "Network error while applying for exam." });
+      } finally {
+        setEnrollingId(null);
+      }
+    },
+    [fetchDashboardData]
+  );
+
+  // If redirected from landing page with ?apply=<examId>, jump to All Exams and focus it once
+  useEffect(() => {
+    if (!data || !applyExamIdParam || autoAppliedRef.current) return;
+    autoAppliedRef.current = true;
+    const isAlreadyApplied = data.registrations.some((r) => r.examId === applyExamIdParam);
+    if (isAlreadyApplied) {
+      queueMicrotask(() => setActiveTab("applied"));
+      return;
+    }
+    const openMatch = data.availableExams.find((e) => e.id === applyExamIdParam);
+    if (openMatch) {
+      queueMicrotask(() => {
+        setActiveTab("exams");
+        setExamSearch(openMatch.code);
+      });
+    }
+  }, [data, applyExamIdParam]);
 
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/");
   };
 
-  const handleEnrollAnother = async (examId: string) => {
-    setEnrollingId(examId);
-    try {
-      const res = await fetch("/api/student/register-exam", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ examId }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setToast(json.error ?? "Could not register for exam.");
-        return;
-      }
-      setToast(`Registered! Your Reg. No. is ${json.registration.regNo}. Please upload UPI payment proof.`);
-      await loadDashboard();
-      setActiveTab("payments");
-    } finally {
-      setEnrollingId(null);
-    }
+  const navigateTab = (tab: TabId) => {
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
+
+  const jumpToScorecard = (examId: string) => {
+    setScorecardExamId(examId);
+    navigateTab("history");
+  };
+
+  // Derived collections & analytics
+  const allCatalogExams = useMemo(() => {
+    if (!data) return [];
+    const list: { exam: Exam & { questionCount: number; totalMarks: number }; reg?: DashboardReg }[] =
+      [];
+
+    for (const exam of data.availableExams) {
+      list.push({ exam });
+    }
+    for (const reg of data.registrations) {
+      if (reg.exam && reg.exam.status !== "ARCHIVED") {
+        list.push({ exam: reg.exam, reg });
+      }
+    }
+
+    const rankOrder: Record<string, number> = {
+      LIVE: 0,
+      UPCOMING: 1,
+      COMPLETED: 2,
+      ARCHIVED: 3,
+    };
+
+    return list.sort((a, b) => {
+      const diff = (rankOrder[a.exam.status] ?? 9) - (rankOrder[b.exam.status] ?? 9);
+      if (diff !== 0) return diff;
+      return new Date(a.exam.examDate).getTime() - new Date(b.exam.examDate).getTime();
+    });
+  }, [data]);
+
+  const filteredCatalogExams = useMemo(() => {
+    const q = examSearch.trim().toLowerCase();
+    return allCatalogExams.filter(({ exam, reg }) => {
+      if (examFilter === "OPEN" && reg) return false;
+      if (examFilter === "APPLIED" && !reg) return false;
+      if (examFilter === "LIVE" && exam.status !== "LIVE") return false;
+      if (examFilter === "UPCOMING" && exam.status !== "UPCOMING") return false;
+      if (examFilter === "COMPLETED" && exam.status !== "COMPLETED") return false;
+      if (q) {
+        const hay = `${exam.title} ${exam.code} ${exam.category} ${exam.description}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allCatalogExams, examFilter, examSearch]);
+
+  const filteredApplied = useMemo(() => {
+    if (!data) return [];
+    return data.registrations.filter((r) => {
+      if (appliedFilter === "APPROVED") return r.status === "APPROVED";
+      if (appliedFilter === "ACTION_NEEDED")
+        return r.status === "AWAITING_SCREENSHOT" || r.status === "REJECTED";
+      if (appliedFilter === "PENDING_APPROVAL") return r.status === "PENDING_APPROVAL";
+      if (appliedFilter === "REJECTED") return r.status === "REJECTED";
+      return true;
+    });
+  }, [data, appliedFilter]);
+
+  const attemptHistory = useMemo(() => {
+    if (!data) return [];
+    return data.registrations
+      .filter((r) => r.attempt && r.exam)
+      .sort(
+        (a, b) =>
+          new Date(b.attempt!.startedAt).getTime() - new Date(a.attempt!.startedAt).getTime()
+      );
+  }, [data]);
+
+  const filteredResults = useMemo(() => {
+    if (!data) return [];
+    if (scorecardExamId === "ALL") return data.results;
+    return data.results.filter((r) => r.examId === scorecardExamId);
+  }, [data, scorecardExamId]);
 
   if (loading && !data) {
     return (
       <div className="min-h-screen bg-[#F7F8FC]">
         <Navbar />
-        <div className="flex h-[65vh] items-center justify-center gap-2 text-sm font-semibold text-slate-600">
-          <Loader2 className="h-5 w-5 animate-spin text-[#2B4EFF]" />
+        <div className="flex h-[70vh] flex-col items-center justify-center gap-3 text-sm font-semibold text-slate-600">
+          <Loader2 className="h-6 w-6 animate-spin text-[#2B4EFF]" />
           Loading your student dashboard...
         </div>
       </div>
@@ -161,418 +365,1207 @@ export default function StudentDashboardPage() {
   const actionNeededCount = data.registrations.filter(
     (r) => r.status === "AWAITING_SCREENSHOT" || r.status === "REJECTED"
   ).length;
+  const pendingApprovalCount = data.registrations.filter(
+    (r) => r.status === "PENDING_APPROVAL"
+  ).length;
+  const liveReadyExams = data.approvedExams.filter(
+    (r) =>
+      r.exam?.status === "LIVE" &&
+      (!r.attempt || r.attempt.status === "IN_PROGRESS")
+  );
+  const completedAttemptsCount = attemptHistory.filter(
+    (r) => r.attempt?.status !== "IN_PROGRESS"
+  ).length;
+  const bestRank =
+    data.results.length > 0 ? Math.min(...data.results.map((r) => r.rank)) : null;
+  const avgAccuracy =
+    data.results.length > 0
+      ? Math.round(
+          data.results.reduce((sum, r) => sum + r.accuracy, 0) / data.results.length
+        )
+      : null;
+  const avgPercentage =
+    data.results.length > 0
+      ? Math.round(
+          data.results.reduce((sum, r) => sum + r.percentage, 0) / data.results.length
+        )
+      : null;
+  const qualifiedCount = data.results.filter((r) => r.passed).length;
+  const profileCompletion = getProfileCompletion(data.user);
+
+  const navItems: {
+    id: TabId;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number | string;
+    badgeTone?: "blue" | "amber" | "emerald";
+  }[] = [
+    { id: "overview", label: "Overview", icon: LayoutDashboard },
+    {
+      id: "exams",
+      label: "All Exams",
+      icon: BookOpen,
+      badge: data.availableExams.length > 0 ? data.availableExams.length : undefined,
+      badgeTone: "blue",
+    },
+    {
+      id: "applied",
+      label: "Applied Exams",
+      icon: ClipboardList,
+      badge: actionNeededCount > 0 ? actionNeededCount : data.registrations.length || undefined,
+      badgeTone: actionNeededCount > 0 ? "amber" : "emerald",
+    },
+    {
+      id: "history",
+      label: "History & Scorecards",
+      icon: History,
+      badge: data.results.length > 0 ? data.results.length : undefined,
+      badgeTone: "emerald",
+    },
+    {
+      id: "profile",
+      label: "My Profile",
+      icon: UserCircle2,
+      badge: profileCompletion.percent < 100 ? `${profileCompletion.percent}%` : undefined,
+      badgeTone: "amber",
+    },
+  ];
+
+  const badgeClass = (tone?: "blue" | "amber" | "emerald") => {
+    if (tone === "amber") return "bg-amber-100 text-amber-800";
+    if (tone === "emerald") return "bg-emerald-100 text-emerald-700";
+    return "bg-indigo-100 text-[#2B4EFF]";
+  };
 
   return (
-    <div className="min-h-screen bg-[#F7F8FC]">
+    <div className="min-h-screen bg-[#F4F6FB]">
       <Navbar siteName={data.settings.siteName} />
 
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        {/* Student Header Card */}
-        <div className="overflow-hidden rounded-3xl bg-[#0B1221] p-6 text-white shadow-lg sm:p-8">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex items-start gap-4">
-              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#2B4EFF] to-[#1E38CC] text-white">
-                <GraduationCap className="h-7 w-7" />
+      <div className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8">
+        {/* Mobile Header Bar */}
+        <div className="mb-4 flex items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm lg:hidden">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#2B4EFF] to-[#4F46E5] text-xs font-extrabold text-white">
+              {getInitials(data.user.name) || "S"}
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-extrabold text-[#0B1221]">
+                {data.user.name}
+              </p>
+              <p className="truncate text-[11px] text-slate-500">
+                {navItems.find((n) => n.id === activeTab)?.label}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => loadDashboard(true)}
+              aria-label="Refresh dashboard"
+              className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Toggle dashboard menu"
+              className="rounded-xl bg-[#0B1221] p-2 text-white"
+            >
+              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Nav Drawer */}
+        {mobileMenuOpen && (
+          <div className="mb-4 rounded-2xl border border-slate-200 bg-white p-3 shadow-lg lg:hidden">
+            <nav className="space-y-1">
+              {navItems.map((item) => {
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigateTab(item.id)}
+                    className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-bold transition ${
+                      active
+                        ? "bg-[#2B4EFF] text-white"
+                        : "text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <item.icon className="h-4 w-4" />
+                      {item.label}
+                    </span>
+                    {item.badge !== undefined && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                          active ? "bg-white/20 text-white" : badgeClass(item.badgeTone)
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="mt-2 flex w-full items-center gap-2.5 rounded-xl border-t border-slate-100 px-3.5 pt-3 pb-2 text-sm font-bold text-rose-600 hover:bg-rose-50"
+              >
+                <LogOut className="h-4 w-4" />
+                Sign Out
+              </button>
+            </nav>
+          </div>
+        )}
+
+        <div className="flex gap-6 lg:items-start">
+          {/* Desktop Persistent Sidebar */}
+          <aside className="sticky top-22 hidden w-68 shrink-0 flex-col rounded-3xl border border-slate-200 bg-white p-4 shadow-sm lg:flex">
+            {/* Profile mini-card */}
+            <div className="rounded-2xl bg-gradient-to-br from-[#060B18] to-[#13214A] p-4 text-white">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#2B4EFF] to-[#6366F1] text-sm font-extrabold text-white shadow-sm">
+                  {getInitials(data.user.name) || "S"}
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-extrabold">{data.user.name}</p>
+                  <p className="truncate text-[11px] text-slate-300">{data.user.email}</p>
+                </div>
               </div>
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-amber-400">
-                  Student Portal
-                </p>
-                <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
-                  Welcome, {data.user.name}
-                </h1>
-                <p className="mt-1 text-xs text-slate-300">
-                  {data.user.college} • {data.user.course} ({data.user.branch}) • Roll:{" "}
-                  <span className="font-mono text-white">{data.user.rollNo}</span>
-                </p>
+              <div className="mt-3.5">
+                <div className="flex items-center justify-between text-[10px] font-bold text-slate-300">
+                  <span>Profile Completion</span>
+                  <span className="text-amber-300">{profileCompletion.percent}%</span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                  <div
+                    className={`h-full rounded-full ${
+                      profileCompletion.percent === 100 ? "bg-emerald-400" : "bg-amber-400"
+                    }`}
+                    style={{ width: `${profileCompletion.percent}%` }}
+                  />
+                </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <nav className="mt-4 space-y-1">
+              {navItems.map((item) => {
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigateTab(item.id)}
+                    className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-bold transition ${
+                      active
+                        ? "bg-[#2B4EFF] text-white shadow-sm shadow-[#2B4EFF]/25"
+                        : "text-slate-600 hover:bg-slate-100 hover:text-[#0B1221]"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <item.icon className="h-4 w-4 shrink-0" />
+                      {item.label}
+                    </span>
+                    {item.badge !== undefined && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                          active ? "bg-white/20 text-white" : badgeClass(item.badgeTone)
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="mt-4 space-y-2 border-t border-slate-100 pt-4">
               <button
                 type="button"
-                onClick={loadDashboard}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-white hover:bg-white/10"
+                onClick={() => loadDashboard(true)}
+                disabled={refreshing}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
               >
-                <RefreshCw className="h-3.5 w-3.5" /> Refresh
+                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+                {refreshing ? "Refreshing..." : "Refresh Data"}
               </button>
               <button
                 type="button"
                 onClick={handleLogout}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/30 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/25"
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-100 bg-rose-50/70 px-3 py-2 text-xs font-bold text-rose-600 transition hover:bg-rose-100"
               >
-                <LogOut className="h-3.5 w-3.5" /> Logout
+                <LogOut className="h-3.5 w-3.5" />
+                Sign Out
               </button>
             </div>
-          </div>
+          </aside>
 
-          <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5">
-              <p className="text-[11px] text-slate-400">Approved Exams</p>
-              <p className="mt-1 text-2xl font-extrabold text-emerald-400">
-                {data.approvedExams.length}
-              </p>
-            </div>
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5">
-              <p className="text-[11px] text-slate-400">Published Results</p>
-              <p className="mt-1 text-2xl font-extrabold text-amber-400">{data.results.length}</p>
-            </div>
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5">
-              <p className="text-[11px] text-slate-400">Total Registrations</p>
-              <p className="mt-1 text-2xl font-extrabold text-white">{data.registrations.length}</p>
-            </div>
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5">
-              <p className="text-[11px] text-slate-400">Action Needed</p>
-              <p
-                className={`mt-1 text-2xl font-extrabold ${
-                  actionNeededCount > 0 ? "text-rose-400" : "text-slate-300"
+          {/* Main Content Area */}
+          <main className="min-w-0 flex-1 space-y-6">
+            {/* Global Toast */}
+            {toast && (
+              <div
+                className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-semibold shadow-sm ${
+                  toast.type === "error"
+                    ? "border-rose-200 bg-rose-50 text-rose-700"
+                    : "border-emerald-200 bg-emerald-50 text-emerald-800"
                 }`}
               >
-                {actionNeededCount}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {toast && (
-          <div className="mt-5 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
-            <span>{toast}</span>
-            <button type="button" onClick={() => setToast(null)}>
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        )}
-
-        {actionNeededCount > 0 && (
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-3.5 text-sm text-amber-900">
-            <div className="flex items-center gap-2.5 font-semibold">
-              <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600" />
-              <span>
-                You have {actionNeededCount} registration(s) awaiting screenshot upload or
-                re-upload after rejection.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveTab("payments")}
-              className="rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700"
-            >
-              Upload Screenshot Now
-            </button>
-          </div>
-        )}
-
-        {/* Navigation Tabs */}
-        <div className="mt-6 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
-          {[
-            { id: "exams", label: `My Approved Exams (${data.approvedExams.length})`, icon: ShieldCheck },
-            { id: "payments", label: `Payments & Status (${data.registrations.length})`, icon: Upload },
-            { id: "results", label: `Permanent Results (${data.results.length})`, icon: Award },
-            {
-              id: "more",
-              label:
-                data.registrations.length === 0
-                  ? `Register for Exam (${data.availableExams.length})`
-                  : `Add Another Exam (${data.availableExams.length})`,
-              icon: Plus,
-            },
-          ].map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id as typeof activeTab)}
-                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition ${
-                  active
-                    ? "bg-[#2B4EFF] text-white shadow-sm"
-                    : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
-                }`}
-              >
-                <tab.icon className="h-3.5 w-3.5" />
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* TAB 1: ONLY APPROVED UPCOMING / LIVE EXAMS */}
-        {activeTab === "exams" && (
-          <section className="mt-6">
-            {data.approvedExams.length === 0 ? (
-              <div className="rounded-3xl border border-slate-200 bg-white p-10 text-center">
-                <Lock className="mx-auto h-10 w-10 text-slate-300" />
-                <h2 className="mt-3 text-lg font-extrabold text-[#0B1221]">
-                  {data.registrations.length === 0
-                    ? "Register for an Exam to Get Started"
-                    : "No Approved Exams Yet"}
-                </h2>
-                <p className="mx-auto mt-1.5 max-w-md text-xs text-slate-500">
-                  {data.registrations.length === 0 ? (
-                    <>
-                      Choosing an exam is optional at signup, but{" "}
-                      <strong>exam registration and approved UPI payment are required</strong> to
-                      take part in any exam.
-                    </>
+                <span className="flex items-center gap-2">
+                  {toast.type === "error" ? (
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
                   ) : (
-                    <>
-                      Upcoming exams appear here{" "}
-                      <strong>only after admin approves your UPI payment screenshot</strong>. Check
-                      your Payments & Status tab to upload or track verification.
-                    </>
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
                   )}
-                </p>
+                  {toast.text}
+                </span>
                 <button
                   type="button"
-                  onClick={() =>
-                    setActiveTab(data.registrations.length === 0 ? "more" : "payments")
-                  }
-                  className="mt-5 rounded-xl bg-[#2B4EFF] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#1E38CC]"
+                  onClick={() => setToast(null)}
+                  className="rounded-lg p-1 hover:bg-black/5"
                 >
-                  {data.registrations.length === 0 ? "Browse & Register for Exam" : "Check Payment Status"}
+                  <X className="h-4 w-4" />
                 </button>
               </div>
-            ) : (
-              <div className="grid gap-5 md:grid-cols-2">
-                {data.approvedExams.map((reg) => {
-                  const exam = reg.exam!;
-                  const examMeta = getExamStatusMeta(exam.status);
-                  const attempted = reg.attempt && reg.attempt.status !== "IN_PROGRESS";
-                  const inProgress = reg.attempt && reg.attempt.status === "IN_PROGRESS";
-
-                  return (
-                    <div
-                      key={reg.id}
-                      className="flex flex-col justify-between rounded-3xl border border-emerald-200 bg-white p-6 shadow-sm"
-                    >
-                      <div>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
-                            <CheckCircle2 className="h-3.5 w-3.5" /> Payment Approved
-                          </span>
-                          <span
-                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${examMeta.bg} ${examMeta.text} ${examMeta.border}`}
-                          >
-                            {examMeta.label}
-                          </span>
-                        </div>
-
-                        <p className="mt-3 font-mono text-xs font-bold text-[#2B4EFF]">
-                          Reg No: {reg.regNo}
-                        </p>
-                        <h3 className="mt-1 text-xl font-extrabold text-[#0B1221]">{exam.title}</h3>
-
-                        <div className="mt-4 grid grid-cols-2 gap-2.5 text-xs text-slate-600">
-                          <div className="flex items-center gap-1.5">
-                            <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                            <span>{formatDateTime(exam.examDate)}</span>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <Clock className="h-3.5 w-3.5 text-slate-400" />
-                            <span>{exam.durationMinutes} min timer</span>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <Trophy className="h-3.5 w-3.5 text-amber-500" />
-                            <span className="font-bold text-amber-700">
-                              Topper: {formatINR(exam.prizeAmount)}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <ShieldCheck className="h-3.5 w-3.5 text-rose-500" />
-                            <span>Max {exam.maxTabSwitches} tab strikes</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="mt-6 border-t border-slate-100 pt-4">
-                        {reg.resultAvailable ? (
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab("results")}
-                            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 py-3 text-sm font-bold text-white hover:bg-amber-600"
-                          >
-                            <Trophy className="h-4 w-4" /> View Published Result & Rank
-                          </button>
-                        ) : attempted ? (
-                          <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center text-xs font-semibold text-slate-700">
-                            Exam Submitted ({reg.attempt!.status.replaceAll("_", " ")}). Waiting for
-                            admin to publish official results.
-                          </div>
-                        ) : inProgress ? (
-                          <Link
-                            href={`/exam/${exam.id}`}
-                            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-sm font-bold text-white hover:bg-emerald-700"
-                          >
-                            <Play className="h-4 w-4" /> Resume Live Exam
-                          </Link>
-                        ) : exam.status === "LIVE" ? (
-                          <Link
-                            href={`/exam/${exam.id}`}
-                            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#2B4EFF] py-3 text-sm font-bold text-white shadow-sm hover:bg-[#1E38CC]"
-                          >
-                            <Play className="h-4 w-4" /> Launch Proctored Fullscreen Exam
-                          </Link>
-                        ) : exam.status === "UPCOMING" ? (
-                          <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-center text-xs font-semibold text-indigo-800">
-                            Confirmed & Approved! Button unlocks automatically when admin sets exam LIVE.
-                          </div>
-                        ) : (
-                          <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center text-xs font-semibold text-slate-500">
-                            Exam closed.
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
             )}
-          </section>
-        )}
 
-        {/* TAB 2: ALL REGISTRATIONS & PAYMENT SCREENSHOT UPLOAD / RE-UPLOAD */}
-        {activeTab === "payments" && (
-          <section className="mt-6 space-y-4">
-            {data.registrations.map((reg) => {
-              const meta = getRegistrationStatusMeta(reg.status);
-              const needsUpload =
-                reg.status === "AWAITING_SCREENSHOT" || reg.status === "REJECTED";
-              return (
-                <div
-                  key={reg.id}
-                  className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-sm font-extrabold text-[#2B4EFF]">
-                          {reg.regNo}
-                        </span>
-                        <span
-                          className={`rounded-full border px-2.5 py-0.5 text-xs font-bold ${meta.bg} ${meta.text} ${meta.border}`}
-                        >
-                          {meta.label}
-                        </span>
-                      </div>
-                      <h3 className="mt-1 text-base font-extrabold text-[#0B1221]">
-                        {reg.exam?.title ?? "Exam"}
-                      </h3>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        Fee: <strong>{formatINR(reg.feeAmount)}</strong>
-                        {reg.utrNumber && (
-                          <span className="ml-2 font-mono">• UTR: {reg.utrNumber}</span>
-                        )}
+            {/* ============ TAB 1: OVERVIEW ============ */}
+            {activeTab === "overview" && (
+              <div className="space-y-6">
+                {/* Welcome Hero */}
+                <section className="relative overflow-hidden rounded-3xl bg-[#060B18] p-6 text-white shadow-sm sm:p-8">
+                  <div className="hero-grid-bg pointer-events-none absolute inset-0 opacity-60" />
+                  <div className="pointer-events-none absolute -top-24 right-0 h-64 w-64 rounded-full bg-[#2B4EFF]/35 blur-3xl" />
+                  <div className="pointer-events-none absolute -bottom-24 left-1/3 h-48 w-48 rounded-full bg-amber-500/20 blur-3xl" />
+
+                  <div className="relative flex flex-wrap items-center justify-between gap-6">
+                    <div className="max-w-xl">
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[11px] font-bold text-amber-300">
+                        <Trophy className="h-3.5 w-3.5" /> Student Portal
+                      </span>
+                      <h1 className="mt-3 text-2xl font-extrabold tracking-tight sm:text-3xl">
+                        Welcome back, {data.user.name.split(" ")[0]}!
+                      </h1>
+                      <p className="mt-1.5 text-sm text-slate-300">
+                        {data.user.college
+                          ? `${data.user.college}${data.user.course ? ` • ${data.user.course}` : ""}${data.user.branch ? ` (${data.user.branch})` : ""}`
+                          : "Complete your academic profile, explore competitive exams, and track your scorecards all in one place."}
                       </p>
-                      {reg.rejectionReason && (
-                        <p className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
-                          Admin Note: {reg.rejectionReason}
+                    </div>
+                    <div className="flex flex-wrap gap-3">
+                      <button
+                        type="button"
+                        onClick={() => navigateTab("exams")}
+                        className="inline-flex items-center gap-2 rounded-xl bg-[#2B4EFF] px-5 py-3 text-xs font-extrabold text-white shadow-lg shadow-[#2B4EFF]/30 transition hover:bg-[#1E38CC]"
+                      >
+                        <BookOpen className="h-4 w-4" /> Browse All Exams
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigateTab("profile")}
+                        className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-5 py-3 text-xs font-bold text-white transition hover:bg-white/20"
+                      >
+                        <UserCircle2 className="h-4 w-4" /> Manage Profile
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Live exam launch alert */}
+                {liveReadyExams.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-emerald-300 bg-emerald-50 px-5 py-4">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                        <Play className="h-5 w-5" />
+                      </span>
+                      <div>
+                        <p className="text-sm font-extrabold text-emerald-900">
+                          {liveReadyExams[0].attempt?.status === "IN_PROGRESS"
+                            ? `Resume Live Exam: ${liveReadyExams[0].exam!.title}`
+                            : `Exam Is LIVE Now: ${liveReadyExams[0].exam!.title}`}
                         </p>
-                      )}
+                        <p className="text-xs text-emerald-700">
+                          Reg. No. {liveReadyExams[0].regNo} •{" "}
+                          {liveReadyExams[0].exam!.durationMinutes} min proctored session
+                        </p>
+                      </div>
                     </div>
+                    <Link
+                      href={`/exam/${liveReadyExams[0].examId}`}
+                      className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      {liveReadyExams[0].attempt?.status === "IN_PROGRESS"
+                        ? "Resume Exam"
+                        : "Launch Exam Now"}
+                    </Link>
+                  </div>
+                )}
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      {reg.screenshotFilename && (
-                        <a
-                          href={`/api/uploads/${encodeURIComponent(reg.screenshotFilename)}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                        >
-                          View Receipt
-                        </a>
-                      )}
-                      {needsUpload && (
-                        <button
-                          type="button"
-                          onClick={() => setUploadTarget(reg)}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-4 py-2 text-xs font-bold text-white hover:bg-[#1E38CC]"
-                        >
-                          <Upload className="h-3.5 w-3.5" />
-                          {reg.status === "REJECTED"
-                            ? "Re-upload Screenshot"
-                            : "Pay & Upload Screenshot"}
-                        </button>
-                      )}
+                {/* Action-needed banners */}
+                {actionNeededCount > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4 text-sm text-amber-900">
+                    <div className="flex items-center gap-2.5 font-semibold">
+                      <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600" />
+                      <span>
+                        You have <strong>{actionNeededCount}</strong> applied exam
+                        {actionNeededCount > 1 ? "s" : ""} needing UPI payment screenshot upload
+                        or re-upload.
+                      </span>
                     </div>
-                  </div>
-                </div>
-              );
-            })}
-          </section>
-        )}
-
-        {/* TAB 3: PERMANENT RESULTS & FULL ANSWER KEY REVIEW */}
-        {activeTab === "results" && (
-          <section className="mt-6 space-y-6">
-            {data.results.length === 0 ? (
-              <div className="rounded-3xl border border-slate-200 bg-white p-10 text-center">
-                <Trophy className="mx-auto h-10 w-10 text-slate-300" />
-                <h2 className="mt-3 text-lg font-extrabold text-[#0B1221]">
-                  No Published Results Yet
-                </h2>
-                <p className="mx-auto mt-1.5 max-w-md text-xs text-slate-500">
-                  Once you finish an exam and the admin publishes the results, your score, rank,
-                  correct/wrong stats, and complete question-by-question answer review will stay
-                  saved permanently here.
-                </p>
-              </div>
-            ) : (
-              data.results.map((res) => (
-                <ResultReviewCard key={res.id} result={res} />
-              ))
-            )}
-          </section>
-        )}
-
-        {/* TAB 4: REGISTER FOR ADDITIONAL UPCOMING EXAMS */}
-        {activeTab === "more" && (
-          <section className="mt-6 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-            {data.availableExams.length === 0 ? (
-              <div className="col-span-full rounded-3xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-                You are already registered for all available upcoming exams!
-              </div>
-            ) : (
-              data.availableExams.map((exam) => (
-                <div
-                  key={exam.id}
-                  className="flex flex-col justify-between rounded-3xl border border-slate-200 bg-white p-6 shadow-sm"
-                >
-                  <div>
-                    <span className="font-mono text-xs font-bold text-[#2B4EFF]">{exam.code}</span>
-                    <h3 className="mt-1 text-lg font-extrabold text-[#0B1221]">{exam.title}</h3>
-                    <p className="mt-1.5 text-xs text-slate-500">
-                      {formatDateTime(exam.examDate)} • {exam.durationMinutes} min
-                      {exam.questionCount > 0 ? ` • ${exam.questionCount} MCQs` : ""}
-                    </p>
-                    <p className="mt-3 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700">
-                      <Trophy className="h-3.5 w-3.5" /> Topper Prize: {formatINR(exam.prizeAmount)}
-                    </p>
-                  </div>
-                  <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
-                    <span className="text-lg font-extrabold text-[#0B1221]">
-                      {formatINR(exam.fee)}
-                    </span>
                     <button
                       type="button"
-                      disabled={enrollingId === exam.id}
-                      onClick={() => handleEnrollAnother(exam.id)}
-                      className="rounded-xl bg-[#2B4EFF] px-4 py-2 text-xs font-bold text-white hover:bg-[#1E38CC] disabled:opacity-50"
+                      onClick={() => {
+                        setAppliedFilter("ACTION_NEEDED");
+                        navigateTab("applied");
+                      }}
+                      className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700"
                     >
-                      {enrollingId === exam.id ? "Enrolling..." : "Register Now"}
+                      Upload Payment Proof
                     </button>
                   </div>
-                </div>
-              ))
-            )}
-          </section>
-        )}
-      </main>
+                )}
 
-      {/* UPLOAD / RE-UPLOAD MODAL */}
+                {profileCompletion.percent < 100 && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/70 px-5 py-3.5">
+                    <div className="flex items-center gap-2.5 text-xs font-semibold text-indigo-900">
+                      <UserCircle2 className="h-5 w-5 shrink-0 text-[#2B4EFF]" />
+                      <span>
+                        Your profile is <strong>{profileCompletion.percent}% complete</strong>. Add
+                        your college, course, and roll number for merit certificates.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigateTab("profile")}
+                      className="rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-[#2B4EFF] shadow-sm ring-1 ring-indigo-200 hover:bg-indigo-50"
+                    >
+                      Complete Profile
+                    </button>
+                  </div>
+                )}
+
+                {/* KPI Grid */}
+                <section className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
+                  <StatCard label="Applied Exams" value={data.registrations.length} tone="slate" />
+                  <StatCard
+                    label="Approved / Ready"
+                    value={data.approvedExams.length}
+                    tone="emerald"
+                  />
+                  <StatCard
+                    label="Pending Review"
+                    value={pendingApprovalCount}
+                    tone="blue"
+                  />
+                  <StatCard
+                    label="Action Needed"
+                    value={actionNeededCount}
+                    tone={actionNeededCount > 0 ? "amber" : "slate"}
+                  />
+                  <StatCard
+                    label="Best Rank"
+                    value={bestRank !== null ? `#${bestRank}` : "—"}
+                    tone="amber"
+                  />
+                  <StatCard
+                    label="Avg Accuracy"
+                    value={avgAccuracy !== null ? `${avgAccuracy}%` : "—"}
+                    tone="blue"
+                  />
+                </section>
+
+                {/* Two-column quick overview */}
+                <div className="grid gap-6 xl:grid-cols-12">
+                  {/* Upcoming / Open Exams */}
+                  <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm xl:col-span-7">
+                    <div className="mb-4 flex items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-extrabold text-[#0B1221]">
+                          Explore Open Exams
+                        </h2>
+                        <p className="text-xs text-slate-500">
+                          Apply directly from your dashboard and pay via UPI QR.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => navigateTab("exams")}
+                        className="inline-flex items-center gap-1 text-xs font-bold text-[#2B4EFF] hover:underline"
+                      >
+                        View all <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {data.availableExams.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
+                        You have already applied to all currently open exams.
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {data.availableExams.slice(0, 3).map((exam) => {
+                          const meta = getExamStatusMeta(exam.status);
+                          return (
+                            <div
+                              key={exam.id}
+                              className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 p-4 transition hover:border-indigo-200 hover:bg-indigo-50/20"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-mono text-[11px] font-bold text-[#2B4EFF]">
+                                    {exam.code}
+                                  </span>
+                                  <span
+                                    className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${meta.bg} ${meta.text} ${meta.border}`}
+                                  >
+                                    {meta.label}
+                                  </span>
+                                  <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
+                                    Prize: {formatINR(exam.prizeAmount)}
+                                  </span>
+                                </div>
+                                <p className="mt-1 truncate text-sm font-extrabold text-[#0B1221]">
+                                  {exam.title}
+                                </p>
+                                <p className="mt-0.5 text-xs text-slate-500">
+                                  {formatDateTime(exam.examDate)} • {exam.durationMinutes} min
+                                  {exam.questionCount > 0 ? ` • ${exam.questionCount} MCQs` : ""}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-3">
+                                <span className="text-base font-extrabold text-[#0B1221]">
+                                  {formatINR(exam.fee)}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={enrollingId === exam.id}
+                                  onClick={() => handleApplyExam(exam.id)}
+                                  className="rounded-xl bg-[#2B4EFF] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#1E38CC] disabled:opacity-50"
+                                >
+                                  {enrollingId === exam.id ? "Applying..." : "Apply Now"}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+
+                  {/* Recent Scorecards */}
+                  <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm xl:col-span-5">
+                    <div className="mb-4 flex items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-extrabold text-[#0B1221]">
+                          Recent Scorecards
+                        </h2>
+                        <p className="text-xs text-slate-500">
+                          Your latest published exam results.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => navigateTab("history")}
+                        className="inline-flex items-center gap-1 text-xs font-bold text-[#2B4EFF] hover:underline"
+                      >
+                        All history <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {data.results.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center">
+                        <Award className="mx-auto h-8 w-8 text-slate-300" />
+                        <p className="mt-2 text-xs font-semibold text-slate-600">
+                          No published scorecards yet
+                        </p>
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          Complete an exam and your rank card & answer key will stay saved here.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {data.results.slice(0, 3).map((res) => (
+                          <button
+                            key={res.id}
+                            type="button"
+                            onClick={() => jumpToScorecard(res.examId)}
+                            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 p-4 text-left transition hover:border-indigo-200 hover:bg-indigo-50/30"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-mono text-[10px] font-bold text-[#2B4EFF]">
+                                {res.examCode}
+                              </span>
+                              <p className="truncate text-sm font-extrabold text-[#0B1221]">
+                                {res.examTitle}
+                              </p>
+                              <p className="mt-0.5 text-xs text-slate-500">
+                                Score: <strong>{res.score}/{res.totalMarks}</strong> • Accuracy:{" "}
+                                <strong>{res.accuracy}%</strong>
+                              </p>
+                            </div>
+                            <div className="shrink-0 rounded-xl bg-amber-50 px-3 py-1.5 text-center ring-1 ring-amber-200">
+                              <p className="text-[10px] font-bold uppercase text-amber-700">Rank</p>
+                              <p className="text-base font-extrabold leading-tight text-amber-800">
+                                #{res.rank}
+                              </p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
+              </div>
+            )}
+
+            {/* ============ TAB 2: ALL EXAMS CATALOG ============ */}
+            {activeTab === "exams" && (
+              <div className="space-y-5">
+                <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <h1 className="text-xl font-extrabold text-[#0B1221]">
+                        All Competitive Exams
+                      </h1>
+                      <p className="mt-1 text-xs text-slate-500">
+                        Browse every available exam, apply in one click, and complete UPI payment
+                        whenever ready.
+                      </p>
+                    </div>
+                    <div className="relative w-full sm:w-72">
+                      <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={examSearch}
+                        onChange={(e) => setExamSearch(e.target.value)}
+                        placeholder="Search exam name, code, category..."
+                        className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-3.5 text-xs outline-none focus:border-[#2B4EFF] focus:ring-2 focus:ring-[#2B4EFF]/20"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {(
+                      [
+                        { id: "ALL", label: `All (${allCatalogExams.length})` },
+                        { id: "OPEN", label: `Open to Apply (${data.availableExams.length})` },
+                        { id: "LIVE", label: "Live Now" },
+                        { id: "UPCOMING", label: "Upcoming" },
+                        { id: "APPLIED", label: `Applied (${data.registrations.length})` },
+                        { id: "COMPLETED", label: "Completed" },
+                      ] as { id: ExamCatalogFilter; label: string }[]
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setExamFilter(f.id)}
+                        className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+                          examFilter === f.id
+                            ? "bg-[#0B1221] text-white"
+                            : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {filteredCatalogExams.length === 0 ? (
+                  <div className="rounded-3xl border border-dashed border-slate-300 bg-white p-12 text-center">
+                    <BookOpen className="mx-auto h-10 w-10 text-slate-300" />
+                    <p className="mt-3 text-sm font-bold text-[#0B1221]">
+                      No exams match your filter
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Try clearing the search query or selecting a different status filter.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid gap-5 md:grid-cols-2">
+                    {filteredCatalogExams.map(({ exam, reg }) => {
+                      const examMeta = getExamStatusMeta(exam.status);
+                      const regMeta = reg ? getRegistrationStatusMeta(reg.status) : null;
+                      const needsUpload =
+                        reg &&
+                        (reg.status === "AWAITING_SCREENSHOT" || reg.status === "REJECTED");
+                      const isLiveReady =
+                        reg &&
+                        reg.status === "APPROVED" &&
+                        exam.status === "LIVE" &&
+                        (!reg.attempt || reg.attempt.status === "IN_PROGRESS");
+
+                      return (
+                        <article
+                          key={exam.id}
+                          className="flex flex-col justify-between rounded-3xl border border-slate-200 bg-white p-6 shadow-sm transition hover:border-indigo-200"
+                        >
+                          <div>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="rounded-md bg-indigo-50 px-2 py-0.5 font-mono text-[11px] font-bold text-[#2B4EFF]">
+                                  {exam.code}
+                                </span>
+                                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                                  {exam.category}
+                                </span>
+                              </div>
+                              <span
+                                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${examMeta.bg} ${examMeta.text} ${examMeta.border}`}
+                              >
+                                {examMeta.label}
+                              </span>
+                            </div>
+
+                            <h2 className="mt-3 text-lg font-extrabold text-[#0B1221]">
+                              {exam.title}
+                            </h2>
+                            <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-500">
+                              {exam.description}
+                            </p>
+
+                            <div className="mt-4 grid grid-cols-2 gap-2.5 rounded-2xl bg-slate-50 p-3.5 text-xs text-slate-600">
+                              <div className="flex items-center gap-1.5">
+                                <Calendar className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                <span className="truncate">{formatDateTime(exam.examDate)}</span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <Clock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                <span>{exam.durationMinutes} min duration</span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <Trophy className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                                <span className="font-bold text-amber-700">
+                                  Prize: {formatINR(exam.prizeAmount)}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <Target className="h-3.5 w-3.5 shrink-0 text-[#2B4EFF]" />
+                                <span>
+                                  {exam.questionCount > 0
+                                    ? `${exam.questionCount} MCQs`
+                                    : "MCQ Pattern"}
+                                  {exam.negativeMarks > 0
+                                    ? ` • -${exam.negativeMarks} neg`
+                                    : " • No neg"}
+                                </span>
+                              </div>
+                            </div>
+
+                            {reg && regMeta && (
+                              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                                <span
+                                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${regMeta.bg} ${regMeta.text} ${regMeta.border}`}
+                                >
+                                  Applied: {regMeta.label}
+                                </span>
+                                <span className="font-mono text-[11px] text-slate-500">
+                                  {reg.regNo}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                            <div>
+                              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                Registration Fee
+                              </p>
+                              <p className="text-xl font-extrabold text-[#0B1221]">
+                                {formatINR(reg ? reg.feeAmount : exam.fee)}
+                              </p>
+                            </div>
+
+                            {!reg ? (
+                              exam.status === "COMPLETED" ? (
+                                <span className="rounded-xl bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-500">
+                                  Registration Closed
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={enrollingId === exam.id}
+                                  onClick={() => handleApplyExam(exam.id)}
+                                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-5 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#1E38CC] disabled:opacity-50"
+                                >
+                                  {enrollingId === exam.id ? (
+                                    <>
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" /> Applying...
+                                    </>
+                                  ) : (
+                                    <>
+                                      Apply Now <ArrowRight className="h-3.5 w-3.5" />
+                                    </>
+                                  )}
+                                </button>
+                              )
+                            ) : reg.resultAvailable ? (
+                              <button
+                                type="button"
+                                onClick={() => jumpToScorecard(exam.id)}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-amber-600"
+                              >
+                                <Trophy className="h-3.5 w-3.5" /> View Scorecard
+                              </button>
+                            ) : isLiveReady ? (
+                              <Link
+                                href={`/exam/${exam.id}`}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700"
+                              >
+                                <Play className="h-3.5 w-3.5" />
+                                {reg.attempt?.status === "IN_PROGRESS"
+                                  ? "Resume Exam"
+                                  : "Launch Exam"}
+                              </Link>
+                            ) : needsUpload && reg.payment ? (
+                              <button
+                                type="button"
+                                onClick={() => setUploadTarget(reg)}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-amber-700"
+                              >
+                                <Upload className="h-3.5 w-3.5" />
+                                {reg.status === "REJECTED" ? "Re-upload Proof" : "Pay & Upload"}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => navigateTab("applied")}
+                                className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                              >
+                                View Application
+                              </button>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ============ TAB 3: APPLIED EXAMS ============ */}
+            {activeTab === "applied" && (
+              <div className="space-y-5">
+                <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <h1 className="text-xl font-extrabold text-[#0B1221]">
+                        My Applied Exams
+                      </h1>
+                      <p className="mt-1 text-xs text-slate-500">
+                        Track verification status, upload payment proof, and launch approved live
+                        exams.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigateTab("exams")}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#1E38CC]"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" /> Apply to More Exams
+                    </button>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {(
+                      [
+                        { id: "ALL", label: `All (${data.registrations.length})` },
+                        { id: "APPROVED", label: `Approved (${data.approvedExams.length})` },
+                        { id: "ACTION_NEEDED", label: `Action Needed (${actionNeededCount})` },
+                        {
+                          id: "PENDING_APPROVAL",
+                          label: `Pending Review (${pendingApprovalCount})`,
+                        },
+                        {
+                          id: "REJECTED",
+                          label: `Rejected (${data.registrations.filter((r) => r.status === "REJECTED").length})`,
+                        },
+                      ] as { id: AppliedFilter; label: string }[]
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setAppliedFilter(f.id)}
+                        className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+                          appliedFilter === f.id
+                            ? "bg-[#0B1221] text-white"
+                            : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {filteredApplied.length === 0 ? (
+                  <div className="rounded-3xl border border-dashed border-slate-300 bg-white p-12 text-center">
+                    <ClipboardList className="mx-auto h-10 w-10 text-slate-300" />
+                    <h2 className="mt-3 text-base font-extrabold text-[#0B1221]">
+                      {data.registrations.length === 0
+                        ? "You haven't applied to any exams yet"
+                        : "No applications match this filter"}
+                    </h2>
+                    <p className="mx-auto mt-1 max-w-md text-xs text-slate-500">
+                      {data.registrations.length === 0
+                        ? "Browse open competitive exams, apply in one click, and complete UPI payment to reserve your seat."
+                        : "Try switching the status filter above to see your other applications."}
+                    </p>
+                    {data.registrations.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => navigateTab("exams")}
+                        className="mt-5 rounded-xl bg-[#2B4EFF] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#1E38CC]"
+                      >
+                        Browse All Exams
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {filteredApplied.map((reg) => {
+                      const regMeta = getRegistrationStatusMeta(reg.status);
+                      const examMeta = reg.exam ? getExamStatusMeta(reg.exam.status) : null;
+                      const needsUpload =
+                        reg.status === "AWAITING_SCREENSHOT" || reg.status === "REJECTED";
+                      const attempted = reg.attempt && reg.attempt.status !== "IN_PROGRESS";
+                      const inProgress = reg.attempt?.status === "IN_PROGRESS";
+                      const attemptMeta = reg.attempt
+                        ? getAttemptStatusMeta(reg.attempt.status)
+                        : null;
+
+                      return (
+                        <div
+                          key={reg.id}
+                          className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-4">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="rounded-md bg-indigo-50 px-2 py-0.5 font-mono text-xs font-extrabold text-[#2B4EFF]">
+                                  {reg.regNo}
+                                </span>
+                                <span
+                                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${regMeta.bg} ${regMeta.text} ${regMeta.border}`}
+                                >
+                                  {regMeta.label}
+                                </span>
+                                {examMeta && (
+                                  <span
+                                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${examMeta.bg} ${examMeta.text} ${examMeta.border}`}
+                                  >
+                                    {examMeta.label}
+                                  </span>
+                                )}
+                                {attemptMeta && (
+                                  <span
+                                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${attemptMeta.cls}`}
+                                  >
+                                    {attemptMeta.label}
+                                  </span>
+                                )}
+                              </div>
+
+                              <h2 className="mt-2.5 text-lg font-extrabold text-[#0B1221]">
+                                {reg.exam?.title ?? "Competitive Exam"}
+                              </h2>
+
+                              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+                                <span>
+                                  Fee: <strong className="text-slate-800">{formatINR(reg.feeAmount)}</strong>
+                                </span>
+                                <span>Applied: {formatDateTime(reg.createdAt)}</span>
+                                {reg.exam && (
+                                  <span>
+                                    Exam Date: {formatDateTime(reg.exam.examDate)} •{" "}
+                                    {reg.exam.durationMinutes} min
+                                  </span>
+                                )}
+                                {reg.utrNumber && (
+                                  <span className="font-mono">UTR: {reg.utrNumber}</span>
+                                )}
+                              </div>
+
+                              {reg.rejectionReason && (
+                                <p className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
+                                  Admin Note: {reg.rejectionReason}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              {reg.screenshotFilename && (
+                                <a
+                                  href={`/api/uploads/${reg.screenshotFilename}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                                >
+                                  <ExternalLink className="h-3.5 w-3.5" /> View Proof
+                                </a>
+                              )}
+
+                              {needsUpload && reg.payment && (
+                                <button
+                                  type="button"
+                                  onClick={() => setUploadTarget(reg)}
+                                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-4 py-2 text-xs font-bold text-white hover:bg-[#1E38CC]"
+                                >
+                                  <Upload className="h-3.5 w-3.5" />
+                                  {reg.status === "REJECTED"
+                                    ? "Re-upload Screenshot"
+                                    : "Pay & Upload Screenshot"}
+                                </button>
+                              )}
+
+                              {reg.resultAvailable && reg.exam && (
+                                <button
+                                  type="button"
+                                  onClick={() => jumpToScorecard(reg.exam!.id)}
+                                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-white hover:bg-amber-600"
+                                >
+                                  <Trophy className="h-3.5 w-3.5" /> View Scorecard
+                                </button>
+                              )}
+
+                              {reg.status === "APPROVED" &&
+                                reg.exam &&
+                                !reg.resultAvailable &&
+                                !attempted &&
+                                (inProgress || reg.exam.status === "LIVE") && (
+                                  <Link
+                                    href={`/exam/${reg.exam.id}`}
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                                  >
+                                    <Play className="h-3.5 w-3.5" />
+                                    {inProgress ? "Resume Exam" : "Launch Proctored Exam"}
+                                  </Link>
+                                )}
+                            </div>
+                          </div>
+
+                          {reg.status === "APPROVED" &&
+                            reg.exam?.status === "UPCOMING" &&
+                            !attempted && (
+                              <div className="mt-4 flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs font-semibold text-indigo-800">
+                                <ShieldCheck className="h-4 w-4 shrink-0 text-[#2B4EFF]" />
+                                Seat confirmed! The Launch Exam button unlocks automatically when
+                                the admin opens this exam LIVE.
+                              </div>
+                            )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ============ TAB 4: HISTORY & EXAM-WISE SCORECARDS ============ */}
+            {activeTab === "history" && (
+              <div className="space-y-6">
+                {/* Performance Summary */}
+                <section className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
+                  <StatCard label="Attempted" value={completedAttemptsCount} tone="slate" />
+                  <StatCard label="Scorecards" value={data.results.length} tone="blue" />
+                  <StatCard label="Qualified" value={qualifiedCount} tone="emerald" />
+                  <StatCard
+                    label="Best Rank"
+                    value={bestRank !== null ? `#${bestRank}` : "—"}
+                    tone="amber"
+                  />
+                  <StatCard
+                    label="Avg Score %"
+                    value={avgPercentage !== null ? `${avgPercentage}%` : "—"}
+                    tone="blue"
+                  />
+                  <StatCard
+                    label="Avg Accuracy"
+                    value={avgAccuracy !== null ? `${avgAccuracy}%` : "—"}
+                    tone="emerald"
+                  />
+                </section>
+
+                {/* Exam-Wise Scorecards */}
+                <section className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <div>
+                      <h1 className="text-xl font-extrabold text-[#0B1221]">
+                        Exam-Wise Scorecards & Answer Keys
+                      </h1>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Permanent rank cards with full question-by-question answer review.
+                      </p>
+                    </div>
+                    {data.results.length > 0 && (
+                      <select
+                        value={scorecardExamId}
+                        onChange={(e) => setScorecardExamId(e.target.value)}
+                        className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-[#0B1221] outline-none focus:border-[#2B4EFF]"
+                      >
+                        <option value="ALL">All Exams ({data.results.length})</option>
+                        {data.results.map((r) => (
+                          <option key={r.id} value={r.examId}>
+                            {r.examCode} — {r.examTitle}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  {filteredResults.length === 0 ? (
+                    <div className="rounded-3xl border border-dashed border-slate-300 bg-white p-12 text-center">
+                      <Trophy className="mx-auto h-10 w-10 text-slate-300" />
+                      <h2 className="mt-3 text-base font-extrabold text-[#0B1221]">
+                        No Published Scorecards Yet
+                      </h2>
+                      <p className="mx-auto mt-1 max-w-md text-xs text-slate-500">
+                        Once you submit an exam and results are published, your detailed
+                        scorecard, rank, accuracy stats, and complete answer key stay permanently
+                        available here.
+                      </p>
+                    </div>
+                  ) : (
+                    filteredResults.map((res) => (
+                      <ResultReviewCard
+                        key={res.id}
+                        result={res}
+                        defaultExpanded={scorecardExamId !== "ALL"}
+                      />
+                    ))
+                  )}
+                </section>
+
+                {/* Complete Attempt History Table */}
+                <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+                  <div className="border-b border-slate-100 px-6 py-5">
+                    <h2 className="text-base font-extrabold text-[#0B1221]">
+                      Complete Exam Attempt History
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Log of every exam you started or submitted, including proctoring status.
+                    </p>
+                  </div>
+
+                  {attemptHistory.length === 0 ? (
+                    <div className="p-10 text-center text-xs text-slate-500">
+                      You have not attempted any exam yet.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          <tr>
+                            <th className="px-6 py-3.5">Exam</th>
+                            <th className="px-4 py-3.5">Reg. No.</th>
+                            <th className="px-4 py-3.5">Started</th>
+                            <th className="px-4 py-3.5">Status</th>
+                            <th className="px-4 py-3.5">Strikes</th>
+                            <th className="px-4 py-3.5">Scorecard</th>
+                            <th className="px-6 py-3.5 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {attemptHistory.map((reg) => {
+                            const att = reg.attempt!;
+                            const attMeta = getAttemptStatusMeta(att.status);
+                            const publishedRes = data.results.find(
+                              (r) => r.examId === reg.examId
+                            );
+                            return (
+                              <tr key={att.id} className="hover:bg-slate-50/70">
+                                <td className="px-6 py-4">
+                                  <p className="font-bold text-[#0B1221]">
+                                    {reg.exam?.title ?? "Exam"}
+                                  </p>
+                                  <p className="font-mono text-[10px] text-[#2B4EFF]">
+                                    {reg.exam?.code}
+                                  </p>
+                                </td>
+                                <td className="px-4 py-4 font-mono text-slate-600">
+                                  {reg.regNo}
+                                </td>
+                                <td className="px-4 py-4 text-slate-600 whitespace-nowrap">
+                                  {formatDateTime(att.startedAt)}
+                                </td>
+                                <td className="px-4 py-4 whitespace-nowrap">
+                                  <span
+                                    className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${attMeta.cls}`}
+                                  >
+                                    {attMeta.label}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-4 font-semibold text-slate-700">
+                                  {att.tabSwitchCount}
+                                  {reg.exam ? ` / ${reg.exam.maxTabSwitches}` : ""}
+                                </td>
+                                <td className="px-4 py-4 whitespace-nowrap">
+                                  {publishedRes ? (
+                                    <span className="font-bold text-emerald-700">
+                                      Rank #{publishedRes.rank} ({publishedRes.score}/
+                                      {publishedRes.totalMarks})
+                                    </span>
+                                  ) : att.status === "IN_PROGRESS" ? (
+                                    <span className="text-indigo-600 font-semibold">Live</span>
+                                  ) : (
+                                    <span className="text-slate-400">Pending publish</span>
+                                  )}
+                                </td>
+                                <td className="px-6 py-4 text-right whitespace-nowrap">
+                                  {publishedRes ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setScorecardExamId(reg.examId)}
+                                      className="font-bold text-[#2B4EFF] hover:underline"
+                                    >
+                                      Open Scorecard
+                                    </button>
+                                  ) : att.status === "IN_PROGRESS" && reg.exam ? (
+                                    <Link
+                                      href={`/exam/${reg.exam.id}`}
+                                      className="font-bold text-emerald-600 hover:underline"
+                                    >
+                                      Resume
+                                    </Link>
+                                  ) : (
+                                    <span className="text-slate-400">—</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
+
+            {/* ============ TAB 5: MY PROFILE ============ */}
+            {activeTab === "profile" && (
+              <ProfileTab
+                user={data.user}
+                onUpdated={(updatedUser) =>
+                  setData((prev) => (prev ? { ...prev, user: updatedUser } : prev))
+                }
+              />
+            )}
+          </main>
+        </div>
+      </div>
+
+      {/* UPI PAYMENT / RE-UPLOAD MODAL */}
       {uploadTarget && uploadTarget.payment && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/70 p-4 backdrop-blur-sm">
           <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
-            <div className="mb-5 flex items-center justify-between">
+            <div className="mb-5 flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-extrabold text-[#0B1221]">
                   {uploadTarget.status === "REJECTED"
@@ -600,13 +1593,61 @@ export default function StudentDashboardPage() {
               rejectionReason={uploadTarget.rejectionReason}
               onSuccess={() => {
                 setUploadTarget(null);
-                setToast("Screenshot submitted! Admin will verify and approve your exam shortly.");
-                loadDashboard();
+                setToast({
+                  type: "success",
+                  text: "Screenshot submitted! Admin will verify and approve your exam shortly.",
+                });
+                loadDashboard(true);
+                setActiveTab("applied");
+              }}
+              onUploadLater={() => {
+                setUploadTarget(null);
+                setActiveTab("applied");
               }}
             />
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+function StatCard({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: number | string;
+  tone: "slate" | "emerald" | "blue" | "amber";
+}) {
+  const valueTone =
+    tone === "emerald"
+      ? "text-emerald-600"
+      : tone === "blue"
+        ? "text-[#2B4EFF]"
+        : tone === "amber"
+          ? "text-amber-600"
+          : "text-[#0B1221]";
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <p className="text-[11px] font-bold text-slate-500">{label}</p>
+      <p className={`mt-1 text-2xl font-extrabold tracking-tight ${valueTone}`}>{value}</p>
+    </div>
+  );
+}
+
+export default function StudentDashboardPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-[#F7F8FC] text-sm font-semibold text-slate-600">
+          Loading student dashboard...
+        </div>
+      }
+    >
+      <StudentDashboardContent />
+    </Suspense>
   );
 }
