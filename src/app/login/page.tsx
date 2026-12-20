@@ -1,17 +1,28 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { GraduationCap, Loader2, LogIn } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 
-export default function StudentLoginPage() {
+export default function UnifiedLoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // If already logged in, auto-redirect based on role
+  useEffect(() => {
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.user?.role === "admin") router.replace("/admin");
+        else if (d.user?.role === "student") router.replace("/dashboard");
+      })
+      .catch(() => {});
+  }, [router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,10 +61,10 @@ export default function StudentLoginPage() {
             <GraduationCap className="h-6 w-6" />
           </div>
           <h1 className="mt-4 text-center text-2xl font-extrabold text-[#0B1221]">
-            Student Login
+            Sign In
           </h1>
           <p className="mt-1 text-center text-xs text-slate-500">
-            Access approved exams, upload payment screenshots, and view permanent results.
+            Use your email and password — you&apos;ll be redirected to your dashboard automatically.
           </p>
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
@@ -64,7 +75,7 @@ export default function StudentLoginPage() {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="student@college.edu"
+                placeholder="you@example.com"
                 className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#2B4EFF] focus:ring-2 focus:ring-[#2B4EFF]/20"
               />
             </div>
@@ -93,7 +104,7 @@ export default function StudentLoginPage() {
               className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#2B4EFF] py-3 text-sm font-bold text-white transition hover:bg-[#1E38CC] disabled:opacity-50"
             >
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
-              Sign In to Dashboard
+              Sign In
             </button>
           </form>
 

@@ -446,22 +446,26 @@ export function AdminSettingsTab({
 
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">Contact Email</label>
+              <label className="mb-1 block text-xs font-bold text-slate-700">
+                Contact Email <span className="font-normal text-slate-400">(Optional)</span>
+              </label>
               <input
                 type="email"
-                required
                 value={form.contactEmail}
                 onChange={(e) => setForm((f) => ({ ...f, contactEmail: e.target.value }))}
+                placeholder="Optional"
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">Contact Phone</label>
+              <label className="mb-1 block text-xs font-bold text-slate-700">
+                Contact Phone <span className="font-normal text-slate-400">(Optional)</span>
+              </label>
               <input
                 type="text"
-                required
                 value={form.contactPhone}
                 onChange={(e) => setForm((f) => ({ ...f, contactPhone: e.target.value }))}
+                placeholder="Optional"
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
               />
             </div>

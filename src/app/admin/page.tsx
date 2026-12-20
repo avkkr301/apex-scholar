@@ -78,7 +78,7 @@ export default function AdminPortalPage() {
     try {
       const res = await fetch("/api/admin/overview", { cache: "no-store" });
       if (res.status === 401 || res.status === 403) {
-        router.push("/admin/login");
+        router.push("/login");
         return;
       }
       const json: AdminOverviewData = await res.json();

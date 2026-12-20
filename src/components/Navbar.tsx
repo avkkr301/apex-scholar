@@ -59,14 +59,14 @@ export function Navbar({ siteName = "Apex Scholar Arena", transparent = false }:
           <Link href="/#exams" className={linkClass}>
             Upcoming Exams
           </Link>
-          <Link href="/#how-it-works" className={linkClass}>
-            How It Works
+          <Link href="/#prizes" className={linkClass}>
+            Prizes & Rewards
           </Link>
           <Link href="/#rules" className={linkClass}>
-            Anti-Cheat Rules
+            Fair Play Rules
           </Link>
           <Link href="/status" className={linkClass}>
-            Re-upload Screenshot
+            Track / Re-upload
           </Link>
           <Link
             href="/admin"
@@ -99,7 +99,7 @@ export function Navbar({ siteName = "Apex Scholar Arena", transparent = false }:
                     : "text-slate-700 hover:bg-slate-100"
                 }`}
               >
-                Student Login
+                Login
               </Link>
               <Link
                 href="/register"
@@ -135,14 +135,14 @@ export function Navbar({ siteName = "Apex Scholar Arena", transparent = false }:
             <Link href="/#exams" onClick={() => setMobileOpen(false)} className="text-sm font-medium">
               Upcoming Exams
             </Link>
-            <Link href="/#how-it-works" onClick={() => setMobileOpen(false)} className="text-sm font-medium">
-              How It Works
+            <Link href="/#prizes" onClick={() => setMobileOpen(false)} className="text-sm font-medium">
+              Prizes & Rewards
             </Link>
             <Link href="/#rules" onClick={() => setMobileOpen(false)} className="text-sm font-medium">
-              Anti-Cheat Rules
+              Fair Play Rules
             </Link>
             <Link href="/status" onClick={() => setMobileOpen(false)} className="text-sm font-medium">
-              Re-upload Screenshot / Status
+              Track / Re-upload Screenshot
             </Link>
             <Link href="/admin" onClick={() => setMobileOpen(false)} className="text-sm font-medium">
               Admin Portal
