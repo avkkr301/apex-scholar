@@ -268,7 +268,14 @@ export default function StudentDashboardPage() {
             { id: "exams", label: `My Approved Exams (${data.approvedExams.length})`, icon: ShieldCheck },
             { id: "payments", label: `Payments & Status (${data.registrations.length})`, icon: Upload },
             { id: "results", label: `Permanent Results (${data.results.length})`, icon: Award },
-            { id: "more", label: `Add Another Exam (${data.availableExams.length})`, icon: Plus },
+            {
+              id: "more",
+              label:
+                data.registrations.length === 0
+                  ? `Register for Exam (${data.availableExams.length})`
+                  : `Add Another Exam (${data.availableExams.length})`,
+              icon: Plus,
+            },
           ].map((tab) => {
             const active = activeTab === tab.id;
             return (
@@ -296,18 +303,33 @@ export default function StudentDashboardPage() {
               <div className="rounded-3xl border border-slate-200 bg-white p-10 text-center">
                 <Lock className="mx-auto h-10 w-10 text-slate-300" />
                 <h2 className="mt-3 text-lg font-extrabold text-[#0B1221]">
-                  No Approved Exams Yet
+                  {data.registrations.length === 0
+                    ? "Register for an Exam to Get Started"
+                    : "No Approved Exams Yet"}
                 </h2>
                 <p className="mx-auto mt-1.5 max-w-md text-xs text-slate-500">
-                  Upcoming exams appear here <strong>only after admin approves your UPI payment screenshot</strong>.
-                  Check your Payments & Status tab to upload or track verification.
+                  {data.registrations.length === 0 ? (
+                    <>
+                      Choosing an exam is optional at signup, but{" "}
+                      <strong>exam registration and approved UPI payment are required</strong> to
+                      take part in any exam.
+                    </>
+                  ) : (
+                    <>
+                      Upcoming exams appear here{" "}
+                      <strong>only after admin approves your UPI payment screenshot</strong>. Check
+                      your Payments & Status tab to upload or track verification.
+                    </>
+                  )}
                 </p>
                 <button
                   type="button"
-                  onClick={() => setActiveTab("payments")}
+                  onClick={() =>
+                    setActiveTab(data.registrations.length === 0 ? "more" : "payments")
+                  }
                   className="mt-5 rounded-xl bg-[#2B4EFF] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#1E38CC]"
                 >
-                  Check Payment Status
+                  {data.registrations.length === 0 ? "Browse & Register for Exam" : "Check Payment Status"}
                 </button>
               </div>
             ) : (

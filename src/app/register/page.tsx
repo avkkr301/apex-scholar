@@ -23,7 +23,9 @@ function RegisterContent() {
 
   const [exams, setExams] = useState<PublicExam[]>([]);
   const [loadingExams, setLoadingExams] = useState(true);
-  const [step, setStep] = useState<"form" | "payment" | "submitted" | "later">("form");
+  const [step, setStep] = useState<"form" | "payment" | "submitted" | "later" | "account_created">(
+    "form"
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,9 +62,7 @@ function RegisterContent() {
         setForm((prev) => ({
           ...prev,
           examId:
-            prev.examId && list.some((e) => e.id === prev.examId)
-              ? prev.examId
-              : list[0]?.id ?? "",
+            prev.examId && list.some((e) => e.id === prev.examId) ? prev.examId : "",
         }));
       })
       .catch(() => {})
@@ -86,13 +86,17 @@ function RegisterContent() {
         setError(data.error ?? "Please check your details and try again.");
         return;
       }
-      setRegResult({
-        registrationId: data.registration.id,
-        regNo: data.registration.regNo,
-        examTitle: data.exam.title,
-        payment: data.payment,
-      });
-      setStep("payment");
+      if (data.registration && data.exam && data.payment) {
+        setRegResult({
+          registrationId: data.registration.id,
+          regNo: data.registration.regNo,
+          examTitle: data.exam.title,
+          payment: data.payment,
+        });
+        setStep("payment");
+      } else {
+        setStep("account_created");
+      }
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch {
       setError("Network error. Please try again.");
@@ -127,47 +131,49 @@ function RegisterContent() {
         </div>
 
         {/* Step Indicator */}
-        <div className="mb-8 grid grid-cols-3 gap-3">
-          {[
-            { id: "form", num: 1, label: "Student & Exam Details" },
-            { id: "payment", num: 2, label: "Pay via UPI QR & Upload" },
-            { id: "submitted", num: 3, label: "Admin Verification" },
-          ].map((s) => {
-            const active =
-              (s.id === "form" && step === "form") ||
-              (s.id === "payment" && step === "payment") ||
-              (s.id === "submitted" && (step === "submitted" || step === "later"));
-            const done =
-              (s.id === "form" && step !== "form") ||
-              (s.id === "payment" && (step === "submitted" || step === "later"));
+        {step !== "account_created" && (
+          <div className="mb-8 grid grid-cols-3 gap-3">
+            {[
+              { id: "form", num: 1, label: "Student & Exam Details" },
+              { id: "payment", num: 2, label: "Pay via UPI QR & Upload" },
+              { id: "submitted", num: 3, label: "Admin Verification" },
+            ].map((s) => {
+              const active =
+                (s.id === "form" && step === "form") ||
+                (s.id === "payment" && step === "payment") ||
+                (s.id === "submitted" && (step === "submitted" || step === "later"));
+              const done =
+                (s.id === "form" && step !== "form") ||
+                (s.id === "payment" && (step === "submitted" || step === "later"));
 
-            return (
-              <div
-                key={s.id}
-                className={`flex items-center gap-2.5 rounded-2xl border px-3.5 py-3 text-xs font-bold ${
-                  active
-                    ? "border-[#2B4EFF] bg-indigo-50 text-[#2B4EFF]"
-                    : done
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-slate-200 bg-white text-slate-400"
-                }`}
-              >
-                <span
-                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold ${
+              return (
+                <div
+                  key={s.id}
+                  className={`flex items-center gap-2.5 rounded-2xl border px-3.5 py-3 text-xs font-bold ${
                     active
-                      ? "bg-[#2B4EFF] text-white"
+                      ? "border-[#2B4EFF] bg-indigo-50 text-[#2B4EFF]"
                       : done
-                        ? "bg-emerald-600 text-white"
-                        : "bg-slate-100 text-slate-500"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                        : "border-slate-200 bg-white text-slate-400"
                   }`}
                 >
-                  {done ? "✓" : s.num}
-                </span>
-                <span className="truncate">{s.label}</span>
-              </div>
-            );
-          })}
-        </div>
+                  <span
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold ${
+                      active
+                        ? "bg-[#2B4EFF] text-white"
+                        : done
+                          ? "bg-emerald-600 text-white"
+                          : "bg-slate-100 text-slate-500"
+                    }`}
+                  >
+                    {done ? "✓" : s.num}
+                  </span>
+                  <span className="truncate">{s.label}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* STEP 1: FULL COLLEGE STUDENT FORM */}
         {step === "form" && (
@@ -184,19 +190,38 @@ function RegisterContent() {
                   College Student Registration Form
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Fill all academic and contact details carefully. Your Registration No. will be generated next.
+                  Fill all academic and contact details carefully. Choosing an exam is optional — you can add one anytime later.
                 </p>
               </div>
             </div>
 
-            {/* Select Competitive Exam */}
+            {/* Select Competitive Exam (Optional) */}
             <div className="mt-6">
-              <label className="mb-2 block text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                1. Choose Competitive Exam <span className="text-rose-500">*</span>
-              </label>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                  1. Choose Competitive Exam{" "}
+                  <span className="font-semibold normal-case text-slate-400">(Optional)</span>
+                </label>
+                {form.examId && (
+                  <button
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, examId: "" }))}
+                    className="text-xs font-bold text-[#2B4EFF] hover:underline"
+                  >
+                    Clear selection (register later)
+                  </button>
+                )}
+              </div>
+              <p className="mb-3 text-xs text-slate-500">
+                Select an exam to proceed straight to UPI payment, or leave unselected to create your student account now.
+              </p>
               {loadingExams ? (
                 <div className="flex items-center gap-2 rounded-xl border border-slate-200 p-4 text-xs text-slate-500">
                   <Loader2 className="h-4 w-4 animate-spin" /> Loading upcoming exams...
+                </div>
+              ) : exams.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">
+                  No exams are open right now. You can still create your student account and register when new exams are announced.
                 </div>
               ) : (
                 <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
@@ -206,7 +231,13 @@ function RegisterContent() {
                       <button
                         type="button"
                         key={exam.id}
-                        onClick={() => setForm((f) => ({ ...f, examId: exam.id }))}
+                        aria-pressed={selected}
+                        onClick={() =>
+                          setForm((f) => ({
+                            ...f,
+                            examId: f.examId === exam.id ? "" : exam.id,
+                          }))
+                        }
                         className={`rounded-2xl border p-4 text-left transition ${
                           selected
                             ? "border-[#2B4EFF] bg-indigo-50/70 ring-2 ring-[#2B4EFF]/20"
@@ -389,29 +420,65 @@ function RegisterContent() {
 
             <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-6">
               <div>
-                <p className="text-xs text-slate-500">Selected Exam Fee</p>
+                <p className="text-xs text-slate-500">
+                  {selectedExam ? "Selected Exam Fee" : "Selected Exam"}
+                </p>
                 <p className="text-2xl font-extrabold text-[#0B1221]">
-                  {selectedExam ? formatINR(selectedExam.fee) : "—"}
+                  {selectedExam ? formatINR(selectedExam.fee) : "None (Optional)"}
                 </p>
               </div>
               <button
                 type="submit"
-                disabled={submitting || !form.examId}
+                disabled={submitting}
                 className="inline-flex items-center gap-2 rounded-xl bg-[#2B4EFF] px-6 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#1E38CC] disabled:opacity-50"
               >
                 {submitting ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin" /> Generating Reg. No. & UPI QR...
+                    <Loader2 className="h-4 w-4 animate-spin" />{" "}
+                    {selectedExam
+                      ? "Generating Reg. No. & UPI QR..."
+                      : "Creating Student Account..."}
                   </>
                 ) : (
                   <>
-                    Proceed to UPI QR Payment
+                    {selectedExam ? "Proceed to UPI QR Payment" : "Create Student Account"}
                     <ArrowRight className="h-4 w-4" />
                   </>
                 )}
               </button>
             </div>
           </form>
+        )}
+
+        {/* ACCOUNT CREATED WITHOUT EXAM */}
+        {step === "account_created" && (
+          <div className="rounded-3xl border border-emerald-200 bg-white p-8 text-center shadow-sm sm:p-12">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
+              <CheckCircle2 className="h-9 w-9" />
+            </div>
+            <h2 className="mt-5 text-2xl font-extrabold text-[#0B1221]">
+              Student Account Created!
+            </h2>
+            <p className="mx-auto mt-2 max-w-lg text-sm text-slate-600">
+              Your account is ready and you are signed in. Whenever you are ready, open your
+              Student Dashboard to choose an exam and complete UPI fee payment.
+            </p>
+            <div className="mt-8 flex flex-wrap justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => router.push("/dashboard")}
+                className="rounded-xl bg-[#2B4EFF] px-6 py-3 text-sm font-bold text-white hover:bg-[#1E38CC]"
+              >
+                Go to My Student Dashboard
+              </button>
+              <Link
+                href="/"
+                className="rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Browse Upcoming Exams
+              </Link>
+            </div>
+          </div>
         )}
 
         {/* STEP 2: UPI QR PAYMENT + CONFIRM + SCREENSHOT UPLOAD */}

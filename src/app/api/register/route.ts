@@ -26,7 +26,7 @@ const registerSchema = z.object({
   rollNo: z.string().trim().min(1, "College Roll/Enrollment No. is required"),
   city: z.string().trim().min(2, "City is required"),
   state: z.string().trim().min(2, "State is required"),
-  examId: z.string().trim().min(1, "Please select an exam"),
+  examId: z.string().trim().optional().default(""),
 });
 
 export async function POST(req: Request) {
@@ -41,8 +41,8 @@ export async function POST(req: Request) {
     }
 
     const data = parsed.data;
-    const exam = await getExamById(data.examId);
-    if (!exam || exam.status === "ARCHIVED") {
+    const exam = data.examId ? await getExamById(data.examId) : null;
+    if (data.examId && (!exam || exam.status === "ARCHIVED")) {
       return NextResponse.json(
         { error: "Selected exam is not available for registration." },
         { status: 404 }
@@ -110,9 +110,6 @@ export async function POST(req: Request) {
     );
 
     const profile = await getUserById(userId);
-    const settings = await getSettings();
-    const feeAmount = resolveUpiAmount(settings, exam.fee);
-    const registration = await createRegistration(userId, exam.id, feeAmount);
 
     await setSessionCookie(
       {
@@ -123,6 +120,22 @@ export async function POST(req: Request) {
       },
       isHttpsRequest(req)
     );
+
+    if (!exam) {
+      return jsonNoStore(
+        {
+          user: profile,
+          registration: null,
+          exam: null,
+          payment: null,
+        },
+        { status: 201 }
+      );
+    }
+
+    const settings = await getSettings();
+    const feeAmount = resolveUpiAmount(settings, exam.fee);
+    const registration = await createRegistration(userId, exam.id, feeAmount);
 
     const note = `${settings.upiNotePrefix} ${registration.regNo}`;
     const qrDataUrl = await generateUpiQrDataUrl({
