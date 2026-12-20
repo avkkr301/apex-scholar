@@ -7,19 +7,29 @@ export interface UpiPaymentParams {
   note?: string;
 }
 
+/**
+ * Builds an NPCI-compliant UPI URI.
+ * IMPORTANT: Do NOT use URLSearchParams for `pa` because it encodes `@` as `%40`,
+ * which strict UPI apps (PhonePe, Paytm, BHIM, GPay) reject as "Invalid QR / UPI ID".
+ */
 export function buildUpiUri({ upiId, payeeName, amount, note }: UpiPaymentParams): string {
-  const params = new URLSearchParams();
-  params.set("pa", upiId.trim());
-  params.set("pn", payeeName.trim());
+  const cleanPa = upiId.trim().replace(/\s+/g, "");
+  const cleanPn = payeeName.trim().slice(0, 80);
+  const parts: string[] = [
+    `pa=${cleanPa}`,
+    `pn=${encodeURIComponent(cleanPn)}`,
+  ];
   if (typeof amount === "number" && amount > 0) {
-    params.set("am", amount.toFixed(2));
+    parts.push(`am=${amount.toFixed(2)}`);
   }
-  params.set("cu", "INR");
+  parts.push("cu=INR");
   if (note && note.trim()) {
-    params.set("tn", note.trim().slice(0, 60));
+    const safeNote = note.trim().replace(/[^a-zA-Z0-9 ._\-]/g, "").slice(0, 50);
+    if (safeNote) {
+      parts.push(`tn=${encodeURIComponent(safeNote)}`);
+    }
   }
-  // Standard NPCI format preserves readable characters without turning spaces into '+'
-  return `upi://pay?${params.toString().replace(/\+/g, "%20")}`;
+  return `upi://pay?${parts.join("&")}`;
 }
 
 const qrCache = new Map<string, string>();
@@ -32,10 +42,10 @@ export async function generateUpiQrDataUrl(params: UpiPaymentParams): Promise<st
 
   const dataUrl = await QRCode.toDataURL(uri, {
     errorCorrectionLevel: "M",
-    margin: 2,
-    width: 360,
+    margin: 4,
+    width: 400,
     color: {
-      dark: "#0B1221",
+      dark: "#000000",
       light: "#FFFFFF",
     },
   });
