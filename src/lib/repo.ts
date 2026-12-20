@@ -51,14 +51,7 @@ const DEFAULT_SETTINGS: SiteSettings = {
   updatedAt: new Date().toISOString(),
 };
 
-let cachedSettings: { value: SiteSettings; expiresAt: number } | null = null;
-const SETTINGS_TTL_MS = 30_000;
-
 export async function getSettings(): Promise<SiteSettings> {
-  const now = Date.now();
-  if (cachedSettings && cachedSettings.expiresAt > now) {
-    return cachedSettings.value;
-  }
   const sb = getSupabaseAdmin();
   const { data, error } = await sb
     .from("site_settings")
@@ -66,9 +59,7 @@ export async function getSettings(): Promise<SiteSettings> {
     .eq("id", 1)
     .maybeSingle();
   if (error) throw new Error(error.message);
-  const value = data ? mapSettings(data) : DEFAULT_SETTINGS;
-  cachedSettings = { value, expiresAt: now + SETTINGS_TTL_MS };
-  return value;
+  return data ? mapSettings(data) : DEFAULT_SETTINGS;
 }
 
 export async function updateSettings(patch: Partial<SiteSettings>): Promise<SiteSettings> {
@@ -109,19 +100,15 @@ export async function updateSettings(patch: Partial<SiteSettings>): Promise<Site
         .select("*")
         .single();
       if (retry.error) throw new Error(retry.error.message);
-      const fallbackSettings: SiteSettings = {
+      return {
         ...mapSettings(retry.data),
         upiAmountMode: patch.upiAmountMode ?? "EXAM_AUTO",
         upiCustomAmount: patch.upiCustomAmount ?? 0,
       };
-      cachedSettings = { value: fallbackSettings, expiresAt: Date.now() + SETTINGS_TTL_MS };
-      return fallbackSettings;
     }
     throw new Error(error.message);
   }
-  const updated = mapSettings(data);
-  cachedSettings = { value: updated, expiresAt: Date.now() + SETTINGS_TTL_MS };
-  return updated;
+  return mapSettings(data);
 }
 
 export async function getUserById(id: string): Promise<SafeUser | null> {

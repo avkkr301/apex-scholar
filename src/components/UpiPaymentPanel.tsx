@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import {
   CheckCircle2,
   Copy,
   Download,
   ImagePlus,
   Loader2,
+  RefreshCw,
   ShieldCheck,
   Smartphone,
   Upload,
@@ -41,6 +42,8 @@ export function UpiPaymentPanel({
   onSuccess,
   onUploadLater,
 }: UpiPaymentPanelProps) {
+  const [livePayment, setLivePayment] = useState<PaymentQrData>(payment);
+  const [refreshingQr, setRefreshingQr] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [utrNumber, setUtrNumber] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -49,6 +52,32 @@ export function UpiPaymentPanel({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const fetchLatestQr = useCallback(async () => {
+    setRefreshingQr(true);
+    try {
+      const qs = lookupCredentials
+        ? `?regNo=${encodeURIComponent(lookupCredentials.regNo)}&contact=${encodeURIComponent(lookupCredentials.contact)}`
+        : "";
+      const res = await fetch(`/api/registrations/${registrationId}/qr${qs}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json.payment?.qrDataUrl) {
+        setLivePayment(json.payment as PaymentQrData);
+      }
+    } catch {
+      // keep existing QR fallback if transient network issue
+    } finally {
+      setRefreshingQr(false);
+    }
+  }, [lookupCredentials, registrationId]);
+
+  // Always pull fresh UPI QR from live Supabase settings when panel opens
+  useEffect(() => {
+    fetchLatestQr();
+  }, [fetchLatestQr]);
 
   const handleCopyRegNo = async () => {
     try {
@@ -62,8 +91,8 @@ export function UpiPaymentPanel({
 
   const handleDownloadQr = () => {
     const a = document.createElement("a");
-    a.href = payment.qrDataUrl;
-    a.download = `${payment.upiPayeeName.replace(/[^a-zA-Z0-9]/g, "_")}_${regNo}_QR.png`;
+    a.href = livePayment.qrDataUrl;
+    a.download = `${livePayment.upiPayeeName.replace(/[^a-zA-Z0-9]/g, "_")}_${regNo}_QR.png`;
     a.click();
   };
 
@@ -146,20 +175,27 @@ export function UpiPaymentPanel({
             GPay • PhonePe • Paytm • BHIM
           </div>
 
-          <p className="text-sm font-bold text-[#0B1221]">{payment.upiPayeeName}</p>
+          <p className="text-sm font-bold text-[#0B1221]">{livePayment.upiPayeeName}</p>
           <p className="mt-0.5 text-xs text-slate-500">{examTitle}</p>
 
-          <div className="mx-auto my-4 inline-block rounded-2xl border-2 border-slate-200 bg-white p-3 shadow-sm">
+          <div className="relative mx-auto my-4 inline-block rounded-2xl border-2 border-slate-200 bg-white p-3 shadow-sm">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={payment.qrDataUrl}
-              alt={`UPI QR code for ${payment.upiPayeeName}`}
-              className="h-52 w-52 sm:h-56 sm:w-56"
+              src={livePayment.qrDataUrl}
+              alt={`UPI QR code for ${livePayment.upiPayeeName}`}
+              className={`h-52 w-52 transition-opacity sm:h-56 sm:w-56 ${
+                refreshingQr ? "opacity-40" : "opacity-100"
+              }`}
             />
+            {refreshingQr && (
+              <div className="absolute inset-0 flex items-center justify-center rounded-2xl bg-white/60">
+                <Loader2 className="h-6 w-6 animate-spin text-[#2B4EFF]" />
+              </div>
+            )}
           </div>
 
           <div className="text-3xl font-extrabold tracking-tight text-[#0B1221]">
-            {formatINR(payment.amount)}
+            {formatINR(livePayment.amount)}
           </div>
           <p className="mt-1 text-xs font-medium text-slate-500">Exact Exam Registration Fee</p>
 
@@ -169,7 +205,7 @@ export function UpiPaymentPanel({
                 Payee Name
               </p>
               <p className="truncate text-sm font-extrabold text-[#0B1221]">
-                {payment.upiPayeeName}
+                {livePayment.upiPayeeName}
               </p>
             </div>
 
@@ -191,14 +227,26 @@ export function UpiPaymentPanel({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleDownloadQr}
-            className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#2B4EFF] bg-white px-4 py-2.5 text-xs font-bold text-[#2B4EFF] transition hover:bg-indigo-50"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Save QR Image (Scan in Any UPI App)
-          </button>
+          <div className="mt-4 flex gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadQr}
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-[#2B4EFF] bg-white px-4 py-2.5 text-xs font-bold text-[#2B4EFF] transition hover:bg-indigo-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Save QR Image
+            </button>
+            <button
+              type="button"
+              disabled={refreshingQr}
+              onClick={fetchLatestQr}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+              title="Fetch latest QR"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshingQr ? "animate-spin" : ""}`} />
+              Refresh
+            </button>
+          </div>
         </div>
 
         {/* Right: Confirm Payment + Share Screenshot */}
@@ -209,7 +257,7 @@ export function UpiPaymentPanel({
                 Confirm Payment & Upload Screenshot
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                After paying {formatINR(payment.amount)} to <strong>{payment.upiPayeeName}</strong>,
+                After paying {formatINR(livePayment.amount)} to <strong>{livePayment.upiPayeeName}</strong>,
                 tick the confirmation below and upload your screenshot so the admin can verify and
                 approve your Registration No. (<span className="font-mono font-semibold">{regNo}</span>).
               </p>
@@ -223,7 +271,7 @@ export function UpiPaymentPanel({
                 className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#2B4EFF] focus:ring-[#2B4EFF]"
               />
               <span className="text-sm font-semibold text-[#0B1221]">
-                I confirm that I have paid {formatINR(payment.amount)} via UPI (GPay / PhonePe / Paytm / BHIM).
+                I confirm that I have paid {formatINR(livePayment.amount)} via UPI (GPay / PhonePe / Paytm / BHIM).
               </span>
             </label>
 
