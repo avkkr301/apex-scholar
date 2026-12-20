@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { SafeUser } from "@/lib/types";
 import { formatDateOnly } from "@/lib/format";
+import { getMissingProfileFields } from "@/lib/profile";
 
 interface ProfileTabProps {
   user: SafeUser;
@@ -23,26 +24,8 @@ export function getProfileCompletion(user: SafeUser): {
   total: number;
   percent: number;
 } {
-  const fields = [
-    user.name,
-    user.mobile,
-    user.dob,
-    user.gender,
-    user.college,
-    user.course,
-    user.branch,
-    user.yearSemester,
-    user.rollNo,
-    user.city,
-    user.state,
-  ];
-  const completed = fields.filter((v) => Boolean(v && String(v).trim())).length;
-  const total = fields.length;
-  return {
-    completed,
-    total,
-    percent: Math.round((completed / total) * 100),
-  };
+  const { completed, total, percent } = getMissingProfileFields(user);
+  return { completed, total, percent };
 }
 
 function toDateInputValue(raw?: string): string {

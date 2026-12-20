@@ -32,6 +32,8 @@ import { Navbar, clearAuthCache } from "@/components/Navbar";
 import { UpiPaymentPanel, type PaymentQrData } from "@/components/UpiPaymentPanel";
 import { ResultReviewCard } from "@/components/ResultReviewCard";
 import { ProfileTab, getProfileCompletion } from "@/components/student/ProfileTab";
+import { ProfileGateModal } from "@/components/student/ProfileGateModal";
+import { getMissingProfileFields } from "@/lib/profile";
 import {
   formatDateTime,
   formatINR,
@@ -151,9 +153,12 @@ function StudentDashboardContent() {
   const [scorecardExamId, setScorecardExamId] = useState<string>("ALL");
 
   const [uploadTarget, setUploadTarget] = useState<DashboardReg | null>(null);
+  const [profileGateOpen, setProfileGateOpen] = useState(false);
+  const [pendingApplyExamId, setPendingApplyExamId] = useState<string | null>(null);
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const autoAppliedRef = useRef(false);
+  const autoPromptedProfileRef = useRef(false);
 
   const fetchDashboardData = useCallback(async (): Promise<DashboardData | null> => {
     const res = await fetch("/api/student/dashboard", { cache: "no-store" });
@@ -207,7 +212,14 @@ function StudentDashboardContent() {
   }, [fetchDashboardData]);
 
   const handleApplyExam = useCallback(
-    async (examId: string) => {
+    async (examId: string, userOverride?: SafeUser) => {
+      const activeUser = userOverride ?? data?.user;
+      if (activeUser && !getMissingProfileFields(activeUser).isComplete) {
+        setPendingApplyExamId(examId);
+        setProfileGateOpen(true);
+        return;
+      }
+
       setEnrollingId(examId);
       setToast(null);
       try {
@@ -218,6 +230,10 @@ function StudentDashboardContent() {
         });
         const json = await res.json();
         if (!res.ok) {
+          if (json.code === "PROFILE_INCOMPLETE") {
+            setPendingApplyExamId(examId);
+            setProfileGateOpen(true);
+          }
           setToast({ type: "error", text: json.error ?? "Could not apply for exam." });
           return;
         }
@@ -241,8 +257,17 @@ function StudentDashboardContent() {
         setEnrollingId(null);
       }
     },
-    [fetchDashboardData]
+    [data?.user, fetchDashboardData]
   );
+
+  // Auto-open profile completion popup once when a student lands with an incomplete profile
+  useEffect(() => {
+    if (!data || autoPromptedProfileRef.current) return;
+    if (!getMissingProfileFields(data.user).isComplete) {
+      autoPromptedProfileRef.current = true;
+      queueMicrotask(() => setProfileGateOpen(true));
+    }
+  }, [data]);
 
   // If redirected from landing page with ?apply=<examId>, jump to All Exams and focus it once
   useEffect(() => {
@@ -749,10 +774,13 @@ function StudentDashboardContent() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => navigateTab("profile")}
-                      className="rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-[#2B4EFF] shadow-sm ring-1 ring-indigo-200 hover:bg-indigo-50"
+                      onClick={() => {
+                        setPendingApplyExamId(null);
+                        setProfileGateOpen(true);
+                      }}
+                      className="rounded-xl bg-[#2B4EFF] px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#1E38CC]"
                     >
-                      Complete Profile
+                      Complete Profile Now
                     </button>
                   </div>
                 )}
@@ -1567,6 +1595,36 @@ function StudentDashboardContent() {
           </main>
         </div>
       </div>
+
+      {/* COMPLETE PROFILE GATE MODAL */}
+      {profileGateOpen && data && (
+        <ProfileGateModal
+          user={data.user}
+          targetExamTitle={
+            pendingApplyExamId
+              ? data.availableExams.find((e) => e.id === pendingApplyExamId)?.title ?? null
+              : null
+          }
+          onClose={() => {
+            setProfileGateOpen(false);
+            setPendingApplyExamId(null);
+          }}
+          onSaved={(updatedUser) => {
+            setData((prev) => (prev ? { ...prev, user: updatedUser } : prev));
+            setProfileGateOpen(false);
+            const examToApply = pendingApplyExamId;
+            setPendingApplyExamId(null);
+            if (examToApply) {
+              handleApplyExam(examToApply, updatedUser);
+            } else {
+              setToast({
+                type: "success",
+                text: "Profile completed and saved! You can now apply for any exam.",
+              });
+            }
+          }}
+        />
+      )}
 
       {/* UPI PAYMENT / RE-UPLOAD MODAL */}
       {uploadTarget && uploadTarget.payment && (

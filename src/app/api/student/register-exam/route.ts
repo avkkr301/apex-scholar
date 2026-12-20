@@ -4,8 +4,10 @@ import {
   createRegistration,
   getExamById,
   getSettings,
+  getUserById,
   listRegistrations,
 } from "@/lib/repo";
+import { getMissingProfileFields } from "@/lib/profile";
 import { requireAuth, jsonNoStore } from "@/lib/auth-guards";
 import { generateUpiQrDataUrl, resolveUpiAmount } from "@/lib/upi";
 
@@ -24,6 +26,23 @@ export async function POST(req: Request) {
   }
 
   try {
+    const user = await getUserById(session.userId);
+    if (!user) {
+      return NextResponse.json({ error: "User not found." }, { status: 404 });
+    }
+
+    const profileCheck = getMissingProfileFields(user);
+    if (!profileCheck.isComplete) {
+      return NextResponse.json(
+        {
+          error: `Please complete your profile before applying for an exam (missing: ${profileCheck.missing.slice(0, 3).join(", ")}${profileCheck.missing.length > 3 ? ` +${profileCheck.missing.length - 3} more` : ""}).`,
+          code: "PROFILE_INCOMPLETE",
+          missingFields: profileCheck.missing,
+        },
+        { status: 400 }
+      );
+    }
+
     const exam = await getExamById(parsed.data.examId);
     if (!exam || exam.status === "ARCHIVED") {
       return NextResponse.json({ error: "Exam not found." }, { status: 404 });
