@@ -27,6 +27,8 @@ export function AdminQuestionsTab({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkJson, setBulkJson] = useState("");
+  const [importingBulk, setImportingBulk] = useState(false);
+  const [deletingQId, setDeletingQId] = useState<string | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [reuseOpen, setReuseOpen] = useState(false);
@@ -143,22 +145,34 @@ export function AdminQuestionsTab({
 
   const handleDelete = async (qId: string) => {
     if (!confirm("Delete this question?")) return;
-    await fetch(`/api/admin/exams/${selectedExamId}/questions/${qId}`, {
-      method: "DELETE",
-    });
-    loadQuestions(selectedExamId);
-    onChanged();
+    setDeletingQId(qId);
+    try {
+      await fetch(`/api/admin/exams/${selectedExamId}/questions/${qId}`, {
+        method: "DELETE",
+      });
+      await loadQuestions(selectedExamId);
+      onChanged();
+    } finally {
+      setDeletingQId(null);
+    }
   };
 
   const handleBulkImport = async () => {
     setError(null);
     setMessage(null);
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(bulkJson);
-      if (!Array.isArray(parsed)) {
-        setError("Bulk JSON must be an array of question objects.");
-        return;
-      }
+      parsed = JSON.parse(bulkJson);
+    } catch {
+      setError("Invalid JSON format. Please check brackets and quotes.");
+      return;
+    }
+    if (!Array.isArray(parsed)) {
+      setError("Bulk JSON must be an array of question objects.");
+      return;
+    }
+    setImportingBulk(true);
+    try {
       const res = await fetch(`/api/admin/exams/${selectedExamId}/questions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -172,10 +186,12 @@ export function AdminQuestionsTab({
       setBulkOpen(false);
       setBulkJson("");
       setMessage(`Imported ${json.addedCount} questions successfully!`);
-      loadQuestions(selectedExamId);
+      await loadQuestions(selectedExamId);
       onChanged();
     } catch {
-      setError("Invalid JSON format. Please check brackets and quotes.");
+      setError("Network error while importing questions.");
+    } finally {
+      setImportingBulk(false);
     }
   };
 
@@ -505,10 +521,15 @@ export function AdminQuestionsTab({
                   </button>
                   <button
                     type="button"
+                    disabled={deletingQId === q.id}
                     onClick={() => handleDelete(q.id)}
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    {deletingQId === q.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-rose-600" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" />
+                    )}
                   </button>
                 </div>
               </div>
@@ -585,10 +606,12 @@ export function AdminQuestionsTab({
               </button>
               <button
                 type="button"
+                disabled={importingBulk}
                 onClick={handleBulkImport}
-                className="rounded-xl bg-[#2B4EFF] px-5 py-2 text-xs font-bold text-white hover:bg-[#1E38CC]"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-5 py-2 text-xs font-bold text-white hover:bg-[#1E38CC] disabled:opacity-60"
               >
-                Import Questions
+                {importingBulk && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {importingBulk ? "Importing..." : "Import Questions"}
               </button>
             </div>
           </div>

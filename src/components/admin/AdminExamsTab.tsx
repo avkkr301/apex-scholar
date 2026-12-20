@@ -38,6 +38,7 @@ export function AdminExamsTab({
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [busyExamId, setBusyExamId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [form, setForm] = useState({
@@ -182,12 +183,17 @@ export function AdminExamsTab({
   };
 
   const quickStatusChange = async (examId: string, status: ExamStatus) => {
-    await fetch(`/api/admin/exams/${examId}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-    onChanged();
+    setBusyExamId(examId);
+    try {
+      await fetch(`/api/admin/exams/${examId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      onChanged();
+    } finally {
+      setBusyExamId(null);
+    }
   };
 
   const handleDelete = async (examId: string, title: string, questionCount: number) => {
@@ -198,8 +204,13 @@ export function AdminExamsTab({
     if (!confirm(`Delete exam "${title}" and all its questions, registrations, and results?${tip}`)) {
       return;
     }
-    await fetch(`/api/admin/exams/${examId}`, { method: "DELETE" });
-    onChanged();
+    setBusyExamId(examId);
+    try {
+      await fetch(`/api/admin/exams/${examId}`, { method: "DELETE" });
+      onChanged();
+    } finally {
+      setBusyExamId(null);
+    }
   };
 
   return (
@@ -246,9 +257,10 @@ export function AdminExamsTab({
                     )}
                   </div>
                   <select
+                    disabled={busyExamId === exam.id}
                     value={exam.status}
                     onChange={(e) => quickStatusChange(exam.id, e.target.value as ExamStatus)}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-700"
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-700 disabled:opacity-50"
                     aria-label="Change exam status"
                   >
                     <option value="UPCOMING">UPCOMING</option>
@@ -321,11 +333,16 @@ export function AdminExamsTab({
                 </button>
                 <button
                   type="button"
+                  disabled={busyExamId === exam.id}
                   onClick={() => handleDelete(exam.id, exam.title, exam.questionCount)}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
                   title="Delete Exam"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  {busyExamId === exam.id ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-rose-600" />
+                  ) : (
+                    <Trash2 className="h-4 w-4" />
+                  )}
                 </button>
               </div>
             </div>

@@ -15,6 +15,29 @@ html {
   scroll-behavior: smooth;
 }
 
+/* Tactile click feedback across every interactive control */
+button:not(:disabled),
+a[href],
+select:not(:disabled),
+[role="button"] {
+  cursor: pointer;
+}
+
+button:disabled,
+select:disabled {
+  cursor: not-allowed;
+}
+
+button:not(:disabled) {
+  transition-property: transform, background-color, border-color, color, box-shadow, opacity;
+  transition-duration: 120ms;
+  transition-timing-function: ease-out;
+}
+
+button:not(:disabled):active {
+  transform: scale(0.97);
+}
+
 .hero-grid-bg {
   background-image:
     linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),

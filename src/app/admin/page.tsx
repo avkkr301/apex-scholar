@@ -85,6 +85,7 @@ export default function AdminPortalPage() {
   const [rejectModal, setRejectModal] = useState<AdminRegRow | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [actionBusy, setActionBusy] = useState<string | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -106,9 +107,16 @@ export default function AdminPortalPage() {
   }, [loadData]);
 
   const handleLogout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
-    clearAuthCache();
-    router.push("/");
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+      clearAuthCache();
+      router.replace("/");
+      router.refresh();
+    } catch {
+      setLoggingOut(false);
+    }
   };
 
   const moderateRegistration = async (
@@ -212,17 +220,25 @@ export default function AdminPortalPage() {
             </Link>
             <button
               type="button"
+              disabled={loading}
               onClick={loadData}
-              className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-60"
             >
-              <RefreshCw className="h-3.5 w-3.5" /> Refresh
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              {loading ? "Refreshing..." : "Refresh"}
             </button>
             <button
               type="button"
+              disabled={loggingOut}
               onClick={handleLogout}
-              className="inline-flex items-center gap-1 rounded-xl bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/30"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/30 disabled:opacity-60"
             >
-              <LogOut className="h-3.5 w-3.5" /> Logout
+              {loggingOut ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <LogOut className="h-3.5 w-3.5" />
+              )}
+              {loggingOut ? "Signing Out..." : "Sign Out"}
             </button>
           </div>
         </div>
@@ -533,9 +549,12 @@ export default function AdminPortalPage() {
                                     type="button"
                                     disabled={actionBusy === reg.id}
                                     onClick={() => moderateRegistration(reg.id, "APPROVED")}
-                                    className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
                                   >
-                                    Approve
+                                    {actionBusy === reg.id && (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    )}
+                                    {actionBusy === reg.id ? "Approving..." : "Approve"}
                                   </button>
                                 )}
                                 {reg.status !== "REJECTED" && (
@@ -697,9 +716,10 @@ export default function AdminPortalPage() {
                 type="button"
                 disabled={actionBusy === rejectModal.id}
                 onClick={() => moderateRegistration(rejectModal.id, "REJECTED", rejectReason.trim())}
-                className="rounded-xl bg-rose-600 px-5 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-5 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-60"
               >
-                Confirm Reject
+                {actionBusy === rejectModal.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {actionBusy === rejectModal.id ? "Rejecting..." : "Confirm Reject"}
               </button>
             </div>
           </div>

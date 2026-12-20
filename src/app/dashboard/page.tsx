@@ -156,6 +156,7 @@ function StudentDashboardContent() {
   const [profileGateOpen, setProfileGateOpen] = useState(false);
   const [pendingApplyExamId, setPendingApplyExamId] = useState<string | null>(null);
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const autoAppliedRef = useRef(false);
   const autoPromptedProfileRef = useRef(false);
@@ -288,9 +289,17 @@ function StudentDashboardContent() {
   }, [data, applyExamIdParam]);
 
   const handleLogout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
-    clearAuthCache();
-    router.push("/");
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+      clearAuthCache();
+      router.replace("/");
+      router.refresh();
+    } catch {
+      setLoggingOut(false);
+      setToast({ type: "error", text: "Could not sign out. Please try again." });
+    }
   };
 
   const navigateTab = (tab: TabId) => {
@@ -544,11 +553,16 @@ function StudentDashboardContent() {
               })}
               <button
                 type="button"
+                disabled={loggingOut}
                 onClick={handleLogout}
-                className="mt-2 flex w-full items-center gap-2.5 rounded-xl border-t border-slate-100 px-3.5 pt-3 pb-2 text-sm font-bold text-rose-600 hover:bg-rose-50"
+                className="mt-2 flex w-full items-center gap-2.5 rounded-xl border-t border-slate-100 px-3.5 pt-3 pb-2 text-sm font-bold text-rose-600 hover:bg-rose-50 disabled:opacity-60"
               >
-                <LogOut className="h-4 w-4" />
-                Sign Out
+                {loggingOut ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <LogOut className="h-4 w-4" />
+                )}
+                {loggingOut ? "Signing Out..." : "Sign Out"}
               </button>
             </nav>
           </div>
@@ -628,11 +642,16 @@ function StudentDashboardContent() {
               </button>
               <button
                 type="button"
+                disabled={loggingOut}
                 onClick={handleLogout}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-100 bg-rose-50/70 px-3 py-2 text-xs font-bold text-rose-600 transition hover:bg-rose-100"
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-100 bg-rose-50/70 px-3 py-2 text-xs font-bold text-rose-600 transition hover:bg-rose-100 disabled:opacity-60"
               >
-                <LogOut className="h-3.5 w-3.5" />
-                Sign Out
+                {loggingOut ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <LogOut className="h-3.5 w-3.5" />
+                )}
+                {loggingOut ? "Signing Out..." : "Sign Out"}
               </button>
             </div>
           </aside>
