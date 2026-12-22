@@ -15,6 +15,7 @@ import {
   Loader2,
   LogOut,
   QrCode,
+  Radio,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -25,6 +26,7 @@ import {
 } from "lucide-react";
 import { AdminExamsTab, type AdminExamRow } from "@/components/admin/AdminExamsTab";
 import { AdminQuestionsTab } from "@/components/admin/AdminQuestionsTab";
+import { AdminProctorTab } from "@/components/admin/AdminProctorTab";
 import { AdminResultsTab } from "@/components/admin/AdminResultsTab";
 import { AdminSettingsTab } from "@/components/admin/AdminSettingsTab";
 import { AdminStudentsTab, type AdminStudentRow } from "@/components/admin/AdminStudentsTab";
@@ -68,6 +70,7 @@ type AdminTab =
   | "payments"
   | "exams"
   | "questions"
+  | "proctor"
   | "results"
   | "settings";
 
@@ -187,6 +190,7 @@ export default function AdminPortalPage() {
     },
     { id: "exams", label: "Exams Manager", icon: BookOpenCheck },
     { id: "questions", label: "Questions Bank", icon: FileQuestion },
+    { id: "proctor", label: "Live Proctor", icon: Radio },
     { id: "results", label: "Results & Publish", icon: Award },
     { id: "settings", label: "UPI QR & Settings", icon: QrCode },
   ];
@@ -606,6 +610,9 @@ export default function AdminPortalPage() {
             onChanged={loadData}
           />
         )}
+
+        {/* TAB: LIVE PROCTOR */}
+        {tab === "proctor" && <AdminProctorTab exams={data.exams} />}
 
         {/* TAB: RESULTS & PUBLISH */}
         {tab === "results" && (

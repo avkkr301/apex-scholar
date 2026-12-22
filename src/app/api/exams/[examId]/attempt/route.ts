@@ -1,10 +1,17 @@
+import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/supabase";
-import { getAttempt, getExamById, listQuestions, listRegistrations } from "@/lib/repo";
+import {
+  getAttempt,
+  getExamById,
+  getUserById,
+  listQuestions,
+  listRegistrations,
+} from "@/lib/repo";
 import { requireAuth, jsonNoStore } from "@/lib/auth-guards";
 import { mapAttempt } from "@/lib/mappers";
-import type { AttemptStatus, SafeQuestion, ViolationType } from "@/lib/types";
+import type { AttemptStatus, OptionKey, SafeQuestion, ViolationType } from "@/lib/types";
 
 function shuffle<T>(arr: T[]): T[] {
   const copy = [...arr];
@@ -13,6 +20,27 @@ function shuffle<T>(arr: T[]): T[] {
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
   return copy;
+}
+
+const OPTION_KEYS: OptionKey[] = ["A", "B", "C", "D"];
+
+/**
+ * Deterministic option permutation per (attemptId, questionId) so students see
+ * consistent shuffled options even after a page reload, while two different
+ * students get different A/B/C/D layouts.
+ */
+function getOptionOrderForQuestion(
+  seed: string,
+  shuffleEnabled: boolean
+): OptionKey[] {
+  if (!shuffleEnabled) return [...OPTION_KEYS];
+  const hash = crypto.createHash("sha256").update(seed).digest();
+  const arr = [...OPTION_KEYS];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = hash[i] % (i + 1);
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
 }
 
 export async function GET(
@@ -24,7 +52,10 @@ export async function GET(
 
   const { examId } = await context.params;
   try {
-    const exam = await getExamById(examId);
+    const [exam, profile] = await Promise.all([
+      getExamById(examId),
+      getUserById(session.userId),
+    ]);
     if (!exam) return NextResponse.json({ error: "Exam not found." }, { status: 404 });
 
     const regs = await listRegistrations({ userId: session.userId, examId });
@@ -121,7 +152,17 @@ export async function GET(
         createdAt: q.createdAt,
       }));
 
+    // Build deterministic per-student option ordering map (keys = questionId, values = original OptionKey order)
+    const optionOrders: Record<string, OptionKey[]> = {};
+    for (const q of orderedSafeQuestions) {
+      optionOrders[q.id] = getOptionOrderForQuestion(
+        `${attempt.id}:${q.id}`,
+        exam.shuffleQuestions
+      );
+    }
+
     return jsonNoStore({
+      studentName: profile?.name ?? session.name,
       exam: {
         id: exam.id,
         code: exam.code,
@@ -131,6 +172,7 @@ export async function GET(
         prizeAmount: exam.prizeAmount,
         negativeMarks: exam.negativeMarks,
         maxTabSwitches: exam.maxTabSwitches,
+        shuffleQuestions: exam.shuffleQuestions,
         instructions: exam.instructions,
         status: exam.status,
         resultsPublished: exam.resultsPublished,
@@ -148,6 +190,7 @@ export async function GET(
         violationCount: attempt.violations.length,
       },
       questions: orderedSafeQuestions,
+      optionOrders,
       serverNow: nowIso,
     });
   } catch (err) {
@@ -165,9 +208,17 @@ const actionSchema = z.discriminatedUnion("action", [
     option: z.enum(["A", "B", "C", "D"]).nullable(),
   }),
   z.object({
+    action: z.literal("sync_batch"),
+    answers: z.record(z.string(), z.enum(["A", "B", "C", "D"]).nullable()),
+    markedForReview: z.array(z.string()).optional(),
+  }),
+  z.object({
     action: z.literal("toggle_review"),
     questionId: z.string().min(1),
     marked: z.boolean(),
+  }),
+  z.object({
+    action: z.literal("heartbeat"),
   }),
   z.object({
     action: z.literal("log_violation"),
@@ -187,6 +238,8 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("submit"),
     reason: z.enum(["MANUAL", "TIME_UP", "CHEAT"]).optional(),
+    answers: z.record(z.string(), z.enum(["A", "B", "C", "D"]).nullable()).optional(),
+    markedForReview: z.array(z.string()).optional(),
   }),
 ]);
 
@@ -237,6 +290,8 @@ export async function POST(
         autoSubmitted: true,
         status: "AUTO_SUBMITTED_TIME",
         submittedAt: attempt.expiresAt,
+        expiresAt: attempt.expiresAt,
+        serverNow: nowIso,
         tabSwitchCount: attempt.tabSwitchCount,
         maxTabSwitches: exam.maxTabSwitches,
       });
@@ -248,12 +303,25 @@ export async function POST(
         autoSubmitted: true,
         status: attempt.status,
         submittedAt: attempt.submittedAt,
+        expiresAt: attempt.expiresAt,
+        serverNow: nowIso,
         tabSwitchCount: attempt.tabSwitchCount,
         maxTabSwitches: exam.maxTabSwitches,
       });
     }
 
     const payload = parsed.data;
+
+    if (payload.action === "heartbeat") {
+      return jsonNoStore({
+        ok: true,
+        status: attempt.status,
+        expiresAt: attempt.expiresAt,
+        serverNow: nowIso,
+        tabSwitchCount: attempt.tabSwitchCount,
+        maxTabSwitches: exam.maxTabSwitches,
+      });
+    }
 
     if (payload.action === "save_answer") {
       if (attempt.questionOrder.includes(payload.questionId)) {
@@ -263,7 +331,33 @@ export async function POST(
           .update({ answers: nextAnswers })
           .eq("id", attempt.id);
       }
-      return jsonNoStore({ ok: true, status: attempt.status });
+      return jsonNoStore({
+        ok: true,
+        status: attempt.status,
+        expiresAt: attempt.expiresAt,
+        serverNow: nowIso,
+      });
+    }
+
+    if (payload.action === "sync_batch") {
+      const allowed = new Set(attempt.questionOrder);
+      const nextAnswers = { ...attempt.answers };
+      for (const [qId, opt] of Object.entries(payload.answers)) {
+        if (allowed.has(qId)) nextAnswers[qId] = opt;
+      }
+      const updatePayload: Record<string, unknown> = { answers: nextAnswers };
+      if (payload.markedForReview) {
+        updatePayload.marked_for_review = payload.markedForReview.filter((id) =>
+          allowed.has(id)
+        );
+      }
+      await sb.from("exam_attempts").update(updatePayload).eq("id", attempt.id);
+      return jsonNoStore({
+        ok: true,
+        status: attempt.status,
+        expiresAt: attempt.expiresAt,
+        serverNow: nowIso,
+      });
     }
 
     if (payload.action === "toggle_review") {
@@ -324,10 +418,25 @@ export async function POST(
           : payload.reason === "CHEAT"
             ? "AUTO_SUBMITTED_CHEAT"
             : "SUBMITTED";
-      await sb
-        .from("exam_attempts")
-        .update({ status: nextStatus, submitted_at: nowIso })
-        .eq("id", attempt.id);
+      const updateRow: Record<string, unknown> = {
+        status: nextStatus,
+        submitted_at: nowIso,
+      };
+      if (payload.answers) {
+        const allowed = new Set(attempt.questionOrder);
+        const merged = { ...attempt.answers };
+        for (const [qId, opt] of Object.entries(payload.answers)) {
+          if (allowed.has(qId)) merged[qId] = opt;
+        }
+        updateRow.answers = merged;
+      }
+      if (payload.markedForReview) {
+        const allowed = new Set(attempt.questionOrder);
+        updateRow.marked_for_review = payload.markedForReview.filter((id) =>
+          allowed.has(id)
+        );
+      }
+      await sb.from("exam_attempts").update(updateRow).eq("id", attempt.id);
       return jsonNoStore({
         ok: true,
         autoSubmitted: payload.reason !== "MANUAL",

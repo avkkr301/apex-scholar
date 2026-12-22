@@ -1,27 +1,38 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   AlertTriangle,
+  Calculator,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   Flag,
+  Keyboard,
   Loader2,
   Lock,
   Maximize2,
+  Moon,
   Send,
   ShieldAlert,
   ShieldCheck,
+  Sun,
   Trophy,
+  Volume2,
+  VolumeX,
+  Wifi,
+  WifiOff,
 } from "lucide-react";
-import { formatDuration, formatINR } from "@/lib/format";
+import { ExamWatermark } from "@/components/exam/ExamWatermark";
+import { ScratchpadCalcDrawer } from "@/components/exam/ScratchpadCalcDrawer";
+import { formatDuration, formatINR, formatTimeTaken } from "@/lib/format";
 import type { AttemptStatus, OptionKey, SafeQuestion, ViolationType } from "@/lib/types";
 
 interface ExamSessionPayload {
+  studentName?: string;
   exam: {
     id: string;
     code: string;
@@ -31,6 +42,7 @@ interface ExamSessionPayload {
     prizeAmount: number;
     negativeMarks: number;
     maxTabSwitches: number;
+    shuffleQuestions?: boolean;
     instructions: string[];
     status: string;
     resultsPublished: boolean;
@@ -48,10 +60,72 @@ interface ExamSessionPayload {
     violationCount: number;
   };
   questions: SafeQuestion[];
+  optionOrders?: Record<string, OptionKey[]>;
   serverNow: string;
 }
 
-const OPTION_KEYS: OptionKey[] = ["A", "B", "C", "D"];
+const DISPLAY_LABELS: OptionKey[] = ["A", "B", "C", "D"];
+const GRACE_SECONDS = 4;
+
+type PaletteFilter = "all" | "unanswered" | "marked";
+type SyncState = "saved" | "syncing" | "offline";
+
+function playChime(freq: number, durationMs = 220) {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = freq;
+    gain.gain.value = 0.08;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + durationMs / 1000);
+    osc.stop(ctx.currentTime + durationMs / 1000);
+  } catch {
+    // Audio playback may be restricted by browser autoplay policy
+  }
+}
+
+function renderFormattedText(text: string, darkMode: boolean) {
+  if (!text.includes("`")) return text;
+  const parts = text.split(/(```[\s\S]*?```|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("```") && part.endsWith("```")) {
+      const code = part.slice(3, -3).replace(/^[a-zA-Z]+\n/, "");
+      return (
+        <pre
+          key={idx}
+          className={`my-3 overflow-x-auto rounded-xl border p-3.5 font-mono text-xs leading-relaxed ${
+            darkMode
+              ? "border-slate-700 bg-slate-950 text-emerald-300"
+              : "border-slate-200 bg-slate-900 text-emerald-300"
+          }`}
+        >
+          {code}
+        </pre>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`")) {
+      return (
+        <code
+          key={idx}
+          className={`rounded-md px-1.5 py-0.5 font-mono text-[0.9em] ${
+            darkMode ? "bg-slate-800 text-amber-300" : "bg-slate-100 text-[#2B4EFF]"
+          }`}
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
 
 export default function ExamArenaPage() {
   const params = useParams<{ examId: string }>();
@@ -66,37 +140,185 @@ export default function ExamArenaPage() {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, OptionKey | null>>({});
   const [marked, setMarked] = useState<Set<string>>(new Set());
+  const [visited, setVisited] = useState<Set<string>>(new Set());
+  const [paletteFilter, setPaletteFilter] = useState<PaletteFilter>("all");
   const [remainingSeconds, setRemainingSeconds] = useState(0);
   const [strikes, setStrikes] = useState(0);
   const [warningModal, setWarningModal] = useState<{ title: string; message: string } | null>(
     null
   );
+  const [graceAlert, setGraceAlert] = useState<{
+    reason: string;
+    type: ViolationType;
+    secondsLeft: number;
+  } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [syncState, setSyncState] = useState<SyncState>("saved");
+  const [pendingQueueCount, setPendingQueueCount] = useState(0);
+  const [isOnline, setIsOnline] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [finishedStatus, setFinishedStatus] = useState<AttemptStatus | null>(null);
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
+
+  // Comfort & productivity state
+  const [fontScale, setFontScale] = useState<0 | 1 | 2>(1);
+  const [darkMode, setDarkMode] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [timerToast, setTimerToast] = useState<string | null>(null);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [pingMs, setPingMs] = useState<number | null>(null);
+  const [fsSupported, setFsSupported] = useState(true);
+  const [screenOk, setScreenOk] = useState(true);
+  const [questionTimes, setQuestionTimes] = useState<Record<string, number>>({});
 
   const clockOffsetRef = useRef(0);
   const lastViolationAtRef = useRef(0);
   const activeRef = useRef(false);
   const finishedRef = useRef(false);
   const expiresAtMsRef = useRef(0);
+  const pendingAnswersRef = useRef<Record<string, OptionKey | null>>({});
+  const answersRef = useRef<Record<string, OptionKey | null>>({});
+  const markedRef = useRef<Set<string>>(new Set());
+  const graceIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const gracePendingRef = useRef<{ type: ViolationType; detail: string } | null>(null);
+  const warned5MinRef = useRef(false);
+  const warned1MinRef = useRef(false);
+  const questionEnterRef = useRef<number>(0);
+
+  useEffect(() => {
+    answersRef.current = answers;
+  }, [answers]);
+
+  useEffect(() => {
+    markedRef.current = marked;
+  }, [marked]);
+
+  // Pre-flight system check
+  useEffect(() => {
+    setFsSupported(Boolean(document.documentElement.requestFullscreen));
+    setScreenOk(window.innerWidth >= 640);
+    setIsOnline(navigator.onLine);
+  }, []);
+
+  // Track time spent per question (saved locally for post-exam self-analysis)
+  useEffect(() => {
+    if (!started || finishedStatus || !data) return;
+    const currentQId = data.questions[currentIndex]?.id;
+    if (!currentQId) return;
+
+    setVisited((prev) => {
+      if (prev.has(currentQId)) return prev;
+      const next = new Set(prev);
+      next.add(currentQId);
+      return next;
+    });
+
+    questionEnterRef.current = Date.now();
+    return () => {
+      const elapsed = Math.floor((Date.now() - questionEnterRef.current) / 1000);
+      if (elapsed > 0) {
+        setQuestionTimes((prev) => {
+          const next = { ...prev, [currentQId]: (prev[currentQId] ?? 0) + elapsed };
+          try {
+            localStorage.setItem(`exam_time_${examId}`, JSON.stringify(next));
+          } catch {
+            // ignore
+          }
+          return next;
+        });
+      }
+    };
+  }, [currentIndex, started, finishedStatus, data, examId]);
+
+  const flushPendingAnswers = useCallback(async () => {
+    const queued = { ...pendingAnswersRef.current };
+    const keys = Object.keys(queued);
+    if (keys.length === 0) {
+      setSyncState(navigator.onLine ? "saved" : "offline");
+      return true;
+    }
+
+    setSyncState("syncing");
+    try {
+      const res = await fetch(`/api/exams/${examId}/attempt`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "sync_batch",
+          answers: queued,
+          markedForReview: Array.from(markedRef.current),
+        }),
+      });
+      if (!res.ok) throw new Error("Sync failed");
+      const json = await res.json();
+      if (json.expiresAt) {
+        expiresAtMsRef.current = new Date(json.expiresAt).getTime();
+      }
+      if (json.autoSubmitted) {
+        finishedRef.current = true;
+        activeRef.current = false;
+        setFinishedStatus(json.status ?? "AUTO_SUBMITTED_TIME");
+        return false;
+      }
+      // Clear only the keys whose values still match what we flushed
+      for (const k of keys) {
+        if (pendingAnswersRef.current[k] === queued[k]) {
+          delete pendingAnswersRef.current[k];
+        }
+      }
+      const left = Object.keys(pendingAnswersRef.current).length;
+      setPendingQueueCount(left);
+      setSyncState(left === 0 ? "saved" : "syncing");
+      try {
+        if (data?.attempt.id) {
+          if (left === 0) localStorage.removeItem(`exam_queue_${data.attempt.id}`);
+          else
+            localStorage.setItem(
+              `exam_queue_${data.attempt.id}`,
+              JSON.stringify(pendingAnswersRef.current)
+            );
+        }
+      } catch {
+        // ignore
+      }
+      return true;
+    } catch {
+      setSyncState("offline");
+      return false;
+    }
+  }, [data?.attempt.id, examId]);
 
   const submitExam = useCallback(
     async (reason: "MANUAL" | "TIME_UP" | "CHEAT") => {
       if (finishedRef.current) return;
       finishedRef.current = true;
       activeRef.current = false;
+      if (graceIntervalRef.current) {
+        clearInterval(graceIntervalRef.current);
+        graceIntervalRef.current = null;
+      }
+      setGraceAlert(null);
       setSubmitting(true);
       try {
         const res = await fetch(`/api/exams/${examId}/attempt`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "submit", reason }),
+          keepalive: true,
+          body: JSON.stringify({
+            action: "submit",
+            reason,
+            answers: answersRef.current,
+            markedForReview: Array.from(markedRef.current),
+          }),
         });
         const json = await res.json();
         setFinishedStatus(json.status ?? "SUBMITTED");
+        try {
+          if (data?.attempt.id) localStorage.removeItem(`exam_queue_${data.attempt.id}`);
+        } catch {
+          // ignore
+        }
         if (document.fullscreenElement) {
           document.exitFullscreen().catch(() => {});
         }
@@ -107,15 +329,14 @@ export default function ExamArenaPage() {
         setConfirmSubmitOpen(false);
       }
     },
-    [examId]
+    [data?.attempt.id, examId]
   );
 
   const reportViolation = useCallback(
     async (type: ViolationType, detail: string, countsAsStrike = true) => {
       if (!activeRef.current || finishedRef.current) return;
-      // Debounce rapid duplicate blur+visibilitychange firing together (1.2s window)
       const now = Date.now();
-      if (countsAsStrike && now - lastViolationAtRef.current < 1200) return;
+      if (countsAsStrike && now - lastViolationAtRef.current < 1500) return;
       if (countsAsStrike) lastViolationAtRef.current = now;
 
       try {
@@ -132,6 +353,7 @@ export default function ExamArenaPage() {
           finishedRef.current = true;
           activeRef.current = false;
           setWarningModal(null);
+          setGraceAlert(null);
           setFinishedStatus("AUTO_SUBMITTED_CHEAT");
           if (document.fullscreenElement) {
             document.exitFullscreen().catch(() => {});
@@ -139,6 +361,7 @@ export default function ExamArenaPage() {
           return;
         }
         if (countsAsStrike) {
+          if (soundEnabled) playChime(320, 260);
           const max = json.maxTabSwitches ?? data?.exam.maxTabSwitches ?? 3;
           setWarningModal({
             title: `Anti-Cheat Violation Warning (${json.tabSwitchCount}/${max})`,
@@ -146,16 +369,52 @@ export default function ExamArenaPage() {
           });
         }
       } catch {
-        // ignore network hiccup during violation ping
+        // ignore transient network error during violation ping
       }
     },
-    [data?.exam.maxTabSwitches, examId]
+    [data?.exam.maxTabSwitches, examId, soundEnabled]
   );
 
-  // Load exam session
+  const cancelGracePeriod = useCallback(() => {
+    if (graceIntervalRef.current) {
+      clearInterval(graceIntervalRef.current);
+      graceIntervalRef.current = null;
+    }
+    gracePendingRef.current = null;
+    setGraceAlert(null);
+  }, []);
+
+  const triggerGraceOrViolation = useCallback(
+    (type: ViolationType, detail: string) => {
+      if (!activeRef.current || finishedRef.current) return;
+      if (graceIntervalRef.current) return; // already counting down
+
+      gracePendingRef.current = { type, detail };
+      let left = GRACE_SECONDS;
+      setGraceAlert({ reason: detail, type, secondsLeft: left });
+
+      graceIntervalRef.current = setInterval(() => {
+        left -= 1;
+        if (left <= 0) {
+          const pending = gracePendingRef.current;
+          cancelGracePeriod();
+          if (pending) {
+            reportViolation(pending.type, pending.detail, true);
+          }
+        } else {
+          setGraceAlert((prev) => (prev ? { ...prev, secondsLeft: left } : null));
+        }
+      }, 1000);
+    },
+    [cancelGracePeriod, reportViolation]
+  );
+
+  // Load exam session & measure latency
   useEffect(() => {
+    const startPing = performance.now();
     fetch(`/api/exams/${examId}/attempt`, { cache: "no-store" })
       .then(async (res) => {
+        setPingMs(Math.round(performance.now() - startPing));
         if (res.status === 401) {
           router.push("/login");
           return null;
@@ -170,7 +429,26 @@ export default function ExamArenaPage() {
       .then((payload) => {
         if (!payload) return;
         setData(payload);
-        setAnswers(payload.attempt.answers ?? {});
+
+        // Restore any offline queued answers from localStorage
+        let mergedAnswers = { ...(payload.attempt.answers ?? {}) };
+        try {
+          const savedQueue = localStorage.getItem(`exam_queue_${payload.attempt.id}`);
+          if (savedQueue) {
+            const parsed = JSON.parse(savedQueue) as Record<string, OptionKey | null>;
+            mergedAnswers = { ...mergedAnswers, ...parsed };
+            pendingAnswersRef.current = { ...parsed };
+            setPendingQueueCount(Object.keys(parsed).length);
+          }
+          const savedTimes = localStorage.getItem(`exam_time_${examId}`);
+          if (savedTimes) {
+            setQuestionTimes(JSON.parse(savedTimes));
+          }
+        } catch {
+          // ignore
+        }
+
+        setAnswers(mergedAnswers);
         setMarked(new Set(payload.attempt.markedForReview ?? []));
         setStrikes(payload.attempt.tabSwitchCount ?? 0);
 
@@ -190,40 +468,164 @@ export default function ExamArenaPage() {
       .finally(() => setLoading(false));
   }, [examId, router]);
 
-  // Countdown timer synced to server clock
+  // Network online/offline listeners + auto-retry queue flush
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      flushPendingAnswers();
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+      setSyncState("offline");
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, [flushPendingAnswers]);
+
+  // Periodic retry flush + Live Server Heartbeat (picks up admin +5m or force-submit!)
+  useEffect(() => {
+    if (!started || finishedStatus) return;
+    const id = setInterval(async () => {
+      if (Object.keys(pendingAnswersRef.current).length > 0 && navigator.onLine) {
+        await flushPendingAnswers();
+        return;
+      }
+      try {
+        const res = await fetch(`/api/exams/${examId}/attempt`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "heartbeat" }),
+        });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (json.serverNow) {
+          clockOffsetRef.current = new Date(json.serverNow).getTime() - Date.now();
+        }
+        if (json.expiresAt) {
+          const nextExp = new Date(json.expiresAt).getTime();
+          if (nextExp - expiresAtMsRef.current > 30_000) {
+            setTimerToast("Admin granted you extra time! Your timer has been extended.");
+            setTimeout(() => setTimerToast(null), 5000);
+          }
+          expiresAtMsRef.current = nextExp;
+        }
+        if (typeof json.tabSwitchCount === "number") {
+          setStrikes(json.tabSwitchCount);
+        }
+        if (json.status && json.status !== "IN_PROGRESS") {
+          finishedRef.current = true;
+          activeRef.current = false;
+          setFinishedStatus(json.status);
+          if (document.fullscreenElement) {
+            document.exitFullscreen().catch(() => {});
+          }
+        }
+      } catch {
+        // silent offline tolerance
+      }
+    }, 15_000);
+    return () => clearInterval(id);
+  }, [started, finishedStatus, examId, flushPendingAnswers]);
+
+  // Countdown timer synced to server clock + gentle 5m / 1m alerts
   useEffect(() => {
     if (!started || finishedStatus) return;
     const timer = setInterval(() => {
       const nowServer = Date.now() + clockOffsetRef.current;
       const secs = Math.max(0, Math.floor((expiresAtMsRef.current - nowServer) / 1000));
       setRemainingSeconds(secs);
+
+      if (secs <= 300 && secs > 290 && !warned5MinRef.current) {
+        warned5MinRef.current = true;
+        setTimerToast("5 minutes remaining — review your unanswered questions.");
+        if (soundEnabled) playChime(660, 200);
+        setTimeout(() => setTimerToast(null), 5000);
+      }
+      if (secs <= 60 && secs > 50 && !warned1MinRef.current) {
+        warned1MinRef.current = true;
+        setTimerToast("Final 1 minute remaining! Exam will auto-submit at 00:00.");
+        if (soundEnabled) playChime(880, 300);
+        setTimeout(() => setTimerToast(null), 6000);
+      }
       if (secs <= 0 && !finishedRef.current) {
         submitExam("TIME_UP");
       }
     }, 500);
     return () => clearInterval(timer);
-  }, [started, finishedStatus, submitExam]);
+  }, [started, finishedStatus, soundEnabled, submitExam]);
 
-  // STRICT ANTI-CHEAT LISTENERS
+  const selectAnswer = useCallback(
+    async (questionId: string, option: OptionKey | null) => {
+      setAnswers((prev) => ({ ...prev, [questionId]: option }));
+      pendingAnswersRef.current[questionId] = option;
+      setPendingQueueCount(Object.keys(pendingAnswersRef.current).length);
+      try {
+        if (data?.attempt.id) {
+          localStorage.setItem(
+            `exam_queue_${data.attempt.id}`,
+            JSON.stringify(pendingAnswersRef.current)
+          );
+        }
+      } catch {
+        // ignore
+      }
+      await flushPendingAnswers();
+    },
+    [data?.attempt.id, flushPendingAnswers]
+  );
+
+  const toggleReview = useCallback(
+    async (questionId: string) => {
+      const nextMarked = !markedRef.current.has(questionId);
+      setMarked((prev) => {
+        const copy = new Set(prev);
+        if (nextMarked) copy.add(questionId);
+        else copy.delete(questionId);
+        return copy;
+      });
+      fetch(`/api/exams/${examId}/attempt`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "toggle_review", questionId, marked: nextMarked }),
+      }).catch(() => {});
+    },
+    [examId]
+  );
+
+  // STRICT ANTI-CHEAT + GRACE WINDOW + KEYBOARD SHORTCUTS
   useEffect(() => {
-    if (!started || finishedStatus) return;
+    if (!started || finishedStatus || !data) return;
     activeRef.current = true;
 
     const handleVisibility = () => {
       if (document.hidden) {
-        reportViolation("TAB_SWITCH", "You switched away from the exam tab", true);
+        triggerGraceOrViolation("TAB_SWITCH", "You switched away from the exam tab");
+      } else {
+        cancelGracePeriod();
       }
     };
 
     const handleBlur = () => {
-      reportViolation("WINDOW_BLUR", "Exam window lost focus (Alt+Tab / other app)", true);
+      triggerGraceOrViolation("WINDOW_BLUR", "Exam window lost focus (other app / notification)");
+    };
+
+    const handleFocus = () => {
+      if (!document.hidden && (!fsSupported || document.fullscreenElement)) {
+        cancelGracePeriod();
+      }
     };
 
     const handleFullscreenChange = () => {
       const fs = Boolean(document.fullscreenElement);
       setIsFullscreen(fs);
       if (!fs && activeRef.current && !finishedRef.current) {
-        reportViolation("FULLSCREEN_EXIT", "You exited fullscreen mode", true);
+        triggerGraceOrViolation("FULLSCREEN_EXIT", "You exited fullscreen mode");
+      } else if (fs && !document.hidden) {
+        cancelGracePeriod();
       }
     };
 
@@ -233,21 +635,27 @@ export default function ExamArenaPage() {
     };
 
     const handleCopyCutPaste = (e: ClipboardEvent) => {
+      // Allow paste/copy inside student's own scratchpad textarea
+      const target = e.target as HTMLElement | null;
+      if (target?.tagName === "TEXTAREA") return;
       e.preventDefault();
       reportViolation("COPY_PASTE", `Clipboard ${e.type} blocked`, false);
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput = target?.tagName === "TEXTAREA" || target?.tagName === "INPUT";
       const key = e.key.toLowerCase();
       const ctrl = e.ctrlKey || e.metaKey;
 
       const blockedCombo =
         e.key === "F12" ||
         e.key === "PrintScreen" ||
-        (ctrl && ["c", "v", "x", "u", "s", "p", "a", "f", "t", "n", "w", "l", "k"].includes(key)) ||
+        (ctrl &&
+          ["c", "v", "x", "u", "s", "p", "a", "f", "t", "n", "w", "l", "k"].includes(key)) ||
         (ctrl && e.shiftKey && ["i", "j", "c", "k", "s"].includes(key));
 
-      if (blockedCombo) {
+      if (blockedCombo && !(inInput && ["c", "v", "x", "a"].includes(key))) {
         e.preventDefault();
         e.stopPropagation();
         reportViolation(
@@ -255,12 +663,35 @@ export default function ExamArenaPage() {
           `Blocked keyboard shortcut (${e.ctrlKey ? "Ctrl+" : ""}${e.shiftKey ? "Shift+" : ""}${e.key})`,
           e.key === "F12" || (ctrl && e.shiftKey && ["i", "j", "c"].includes(key))
         );
+        return;
+      }
+
+      // Keyboard navigation & quick answer shortcuts (disabled when typing in scratchpad)
+      if (inInput || ctrl || e.altKey || confirmSubmitOpen || warningModal) return;
+      const currentQ = data.questions[currentIndex];
+      if (!currentQ) return;
+      const optOrder = data.optionOrders?.[currentQ.id] ?? DISPLAY_LABELS;
+
+      if (["a", "b", "c", "d"].includes(key)) {
+        const idx = "abcd".indexOf(key);
+        const canonical = optOrder[idx];
+        if (canonical) selectAnswer(currentQ.id, canonical);
+      } else if (["1", "2", "3", "4"].includes(key)) {
+        const canonical = optOrder[Number(key) - 1];
+        if (canonical) selectAnswer(currentQ.id, canonical);
+      } else if (e.key === "ArrowRight" || key === "n") {
+        setCurrentIndex((i) => Math.min(data.questions.length - 1, i + 1));
+      } else if (e.key === "ArrowLeft" || key === "p") {
+        setCurrentIndex((i) => Math.max(0, i - 1));
+      } else if (key === "m") {
+        toggleReview(currentQ.id);
+      } else if (key === "c") {
+        selectAnswer(currentQ.id, null);
       }
     };
 
     const handleResize = () => {
       if (!activeRef.current || finishedRef.current) return;
-      // Split-screen detection (e.g., side-by-side AI chat window)
       if (window.innerWidth < screen.availWidth * 0.72 && window.innerHeight > 300) {
         reportViolation(
           "SPLIT_SCREEN",
@@ -268,11 +699,14 @@ export default function ExamArenaPage() {
           false
         );
       }
-      // Basic DevTools open heuristic
       const widthGap = window.outerWidth - window.innerWidth;
       const heightGap = window.outerHeight - window.innerHeight;
       if (widthGap > 240 || heightGap > 240) {
-        reportViolation("DEVTOOLS_DETECTED", "Possible browser developer tools panel detected", true);
+        reportViolation(
+          "DEVTOOLS_DETECTED",
+          "Possible browser developer tools panel detected",
+          true
+        );
       }
     };
 
@@ -285,6 +719,7 @@ export default function ExamArenaPage() {
 
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("blur", handleBlur);
+    window.addEventListener("focus", handleFocus);
     document.addEventListener("fullscreenchange", handleFullscreenChange);
     document.addEventListener("contextmenu", handleContextMenu);
     document.addEventListener("copy", handleCopyCutPaste);
@@ -296,8 +731,10 @@ export default function ExamArenaPage() {
 
     return () => {
       activeRef.current = false;
+      cancelGracePeriod();
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("blur", handleBlur);
+      window.removeEventListener("focus", handleFocus);
       document.removeEventListener("fullscreenchange", handleFullscreenChange);
       document.removeEventListener("contextmenu", handleContextMenu);
       document.removeEventListener("copy", handleCopyCutPaste);
@@ -307,14 +744,26 @@ export default function ExamArenaPage() {
       window.removeEventListener("resize", handleResize);
       window.removeEventListener("beforeunload", handleBeforeUnload);
     };
-  }, [started, finishedStatus, reportViolation]);
+  }, [
+    started,
+    finishedStatus,
+    data,
+    currentIndex,
+    confirmSubmitOpen,
+    warningModal,
+    fsSupported,
+    reportViolation,
+    triggerGraceOrViolation,
+    cancelGracePeriod,
+    selectAnswer,
+    toggleReview,
+  ]);
 
   const enterFullscreenAndStart = async () => {
     try {
       await document.documentElement.requestFullscreen();
       setIsFullscreen(true);
     } catch {
-      // Allow starting even if headless/restricted browser refuses fullscreen API, while still showing fullscreen indicator
       setIsFullscreen(false);
     }
     setStarted(true);
@@ -327,42 +776,20 @@ export default function ExamArenaPage() {
     } catch {
       // ignore
     }
+    cancelGracePeriod();
     setWarningModal(null);
   };
 
-  const selectAnswer = async (questionId: string, option: OptionKey | null) => {
-    setAnswers((prev) => ({ ...prev, [questionId]: option }));
-    setSaving(true);
-    try {
-      const res = await fetch(`/api/exams/${examId}/attempt`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "save_answer", questionId, option }),
-      });
-      const json = await res.json();
-      if (json.autoSubmitted) {
-        finishedRef.current = true;
-        setFinishedStatus(json.status ?? "AUTO_SUBMITTED_TIME");
-      }
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const toggleReview = async (questionId: string) => {
-    const nextMarked = !marked.has(questionId);
-    setMarked((prev) => {
-      const copy = new Set(prev);
-      if (nextMarked) copy.add(questionId);
-      else copy.delete(questionId);
-      return copy;
-    });
-    fetch(`/api/exams/${examId}/attempt`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "toggle_review", questionId, marked: nextMarked }),
-    }).catch(() => {});
-  };
+  const totalQuestions = data?.questions.length ?? 0;
+  const answeredCount = useMemo(
+    () => Object.values(answers).filter(Boolean).length,
+    [answers]
+  );
+  const unansweredCount = Math.max(0, totalQuestions - answeredCount);
+  const firstUnansweredIndex = useMemo(() => {
+    if (!data) return -1;
+    return data.questions.findIndex((q) => !answers[q.id]);
+  }, [data, answers]);
 
   if (loading) {
     return (
@@ -393,6 +820,12 @@ export default function ExamArenaPage() {
 
   // FINISHED / SUBMITTED SCREEN
   if (finishedStatus) {
+    const trackedTimes = Object.entries(questionTimes).filter(([, s]) => s > 0);
+    const slowest = trackedTimes.sort((a, b) => b[1] - a[1])[0];
+    const slowestNum = slowest
+      ? data.questions.findIndex((q) => q.id === slowest[0]) + 1
+      : null;
+
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F7F8FC] p-6">
         <div className="max-w-lg rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-lg">
@@ -417,18 +850,39 @@ export default function ExamArenaPage() {
           <p className="mt-2 text-sm text-slate-600">
             {finishedStatus === "AUTO_SUBMITTED_CHEAT"
               ? "Multiple anti-cheat violations were logged and recorded for admin review. Your saved answers were submitted automatically."
-              : `Your answers for ${data.exam.title} have been securely recorded. Once the admin generates and publishes results, your rank, score, and full answer key review will appear permanently on your dashboard.`}
+              : `Your answers for ${data.exam.title} have been securely recorded. Once the admin publishes results, your rank, score, downloadable certificate, and full answer key will appear on your dashboard.`}
           </p>
 
-          <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50 px-5 py-3 text-xs text-slate-600">
-            Registration No.:{" "}
+          <div className="mt-5 grid grid-cols-3 gap-2.5 text-xs">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+              <p className="text-emerald-700 font-semibold">Answered</p>
+              <p className="mt-0.5 text-lg font-extrabold text-emerald-800">{answeredCount}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <p className="text-slate-500 font-semibold">Unanswered</p>
+              <p className="mt-0.5 text-lg font-extrabold text-slate-700">{unansweredCount}</p>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+              <p className="text-amber-700 font-semibold">Marked</p>
+              <p className="mt-0.5 text-lg font-extrabold text-amber-800">{marked.size}</p>
+            </div>
+          </div>
+
+          {slowest && slowestNum && slowestNum > 0 && (
+            <p className="mt-3 text-[11px] text-slate-500">
+              Longest time spent: <strong>Q{slowestNum}</strong> ({formatTimeTaken(slowest[1])})
+            </p>
+          )}
+
+          <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 px-5 py-3 text-xs text-slate-600">
+            Reg. No.:{" "}
             <strong className="font-mono text-[#2B4EFF]">{data.attempt.regNo}</strong> • Status:{" "}
             <strong className="font-mono">{finishedStatus}</strong>
           </div>
 
           <Link
             href="/dashboard"
-            className="mt-7 inline-block rounded-xl bg-[#2B4EFF] px-6 py-3 text-sm font-bold text-white hover:bg-[#1E38CC]"
+            className="mt-6 inline-block rounded-xl bg-[#2B4EFF] px-6 py-3 text-sm font-bold text-white hover:bg-[#1E38CC]"
           >
             Return to Student Dashboard
           </Link>
@@ -437,7 +891,7 @@ export default function ExamArenaPage() {
     );
   }
 
-  // PRE-EXAM STRICT BRIEFING SCREEN
+  // PRE-EXAM PRE-FLIGHT SYSTEM CHECK & BRIEFING
   if (!started) {
     return (
       <div className="min-h-screen bg-[#0B1221] p-4 text-white sm:p-8">
@@ -474,9 +928,56 @@ export default function ExamArenaPage() {
             </div>
           </div>
 
-          <div className="mt-6 rounded-2xl border border-amber-400/25 bg-amber-500/10 p-5">
+          {/* Pre-flight System Check */}
+          <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-3 text-xs">
+            <div className="flex items-center gap-2.5 rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-2.5">
+              <Wifi className="h-4 w-4 shrink-0 text-emerald-400" />
+              <div>
+                <p className="font-bold text-emerald-200">Connection Ready</p>
+                <p className="text-[11px] text-slate-300">
+                  {pingMs !== null ? `${pingMs}ms latency` : "Online"} • Offline backup ON
+                </p>
+              </div>
+            </div>
+            <div
+              className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 ${
+                fsSupported
+                  ? "border-emerald-400/25 bg-emerald-500/10"
+                  : "border-amber-400/25 bg-amber-500/10"
+              }`}
+            >
+              <Maximize2
+                className={`h-4 w-4 shrink-0 ${fsSupported ? "text-emerald-400" : "text-amber-400"}`}
+              />
+              <div>
+                <p className="font-bold text-white">
+                  {fsSupported ? "Fullscreen Supported" : "Fullscreen Limited"}
+                </p>
+                <p className="text-[11px] text-slate-300">4s grace period on blur</p>
+              </div>
+            </div>
+            <div
+              className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 ${
+                screenOk
+                  ? "border-emerald-400/25 bg-emerald-500/10"
+                  : "border-amber-400/25 bg-amber-500/10"
+              }`}
+            >
+              <ShieldCheck
+                className={`h-4 w-4 shrink-0 ${screenOk ? "text-emerald-400" : "text-amber-400"}`}
+              />
+              <div>
+                <p className="font-bold text-white">
+                  {screenOk ? "Screen Layout Good" : "Small Screen Detected"}
+                </p>
+                <p className="text-[11px] text-slate-300">Built-in Calc & Scratchpad</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-5 rounded-2xl border border-amber-400/25 bg-amber-500/10 p-5">
             <p className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
-              Anti-Cheat Rules (Close ALL other tabs before starting!)
+              Anti-Cheat Rules & Features
             </p>
             <ul className="mt-3 space-y-2 text-xs leading-relaxed text-slate-200">
               {data.exam.instructions.map((rule, i) => (
@@ -485,11 +986,17 @@ export default function ExamArenaPage() {
                   {rule}
                 </li>
               ))}
+              <li className="flex items-start gap-2.5 text-emerald-200">
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                Tip: Use keyboard shortcuts (<strong>A–D</strong> or <strong>1–4</strong> to pick,{" "}
+                <strong>←/→</strong> to navigate, <strong>M</strong> to mark) and the built-in
+                Calculator/Scratchpad so you never need to leave this tab!
+              </li>
               <li className="flex items-start gap-2.5 text-rose-200">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
-                Note: Please close Google, ChatGPT, Gemini, and all background tabs/windows now.
-                Switching tabs or exiting fullscreen triggers immediate violation strikes and
-                auto-submits at {data.exam.maxTabSwitches}/{data.exam.maxTabSwitches}.
+                Accidental notification popups get a <strong>{GRACE_SECONDS}-second grace window</strong>{" "}
+                to return. Staying away logs a strike and auto-submits at{" "}
+                {data.exam.maxTabSwitches}/{data.exam.maxTabSwitches}.
               </li>
             </ul>
           </div>
@@ -503,8 +1010,8 @@ export default function ExamArenaPage() {
             />
             <span>
               I pledge that I have closed all other tabs, AI tools, and search engines. I agree to
-              strict fullscreen monitoring and understand my exam will auto-submit if violations
-              reach {data.exam.maxTabSwitches}.
+              strict fullscreen monitoring, watermarked session display, and automatic submission
+              at {data.exam.maxTabSwitches} strikes.
             </span>
           </label>
 
@@ -513,7 +1020,7 @@ export default function ExamArenaPage() {
               href="/dashboard"
               className="rounded-xl border border-white/15 px-4 py-2.5 text-xs font-semibold text-slate-300 hover:bg-white/10"
             >
-              Cancel & Go Back
+              Cancel &amp; Go Back
             </Link>
             <button
               type="button"
@@ -522,7 +1029,7 @@ export default function ExamArenaPage() {
               className="inline-flex items-center gap-2 rounded-xl bg-[#2B4EFF] px-6 py-3 text-sm font-bold text-white shadow-lg transition hover:bg-[#1E38CC] disabled:opacity-40"
             >
               <Maximize2 className="h-4 w-4" />
-              Enter Fullscreen & Start Timed Exam
+              Enter Fullscreen &amp; Start Timed Exam
             </button>
           </div>
         </div>
@@ -532,46 +1039,117 @@ export default function ExamArenaPage() {
 
   // LIVE PROCTORED EXAM UI
   const currentQ = data.questions[currentIndex];
-  const answeredCount = Object.values(answers).filter(Boolean).length;
+  const optOrder = data.optionOrders?.[currentQ.id] ?? DISPLAY_LABELS;
   const urgent = remainingSeconds <= 120;
+  const qTextSize =
+    fontScale === 0 ? "text-base" : fontScale === 2 ? "text-2xl leading-snug" : "text-lg sm:text-xl";
 
   return (
-    <div className="exam-lockdown min-h-screen bg-[#F4F6FB] flex flex-col">
+    <div
+      className={`exam-lockdown relative min-h-screen flex flex-col transition-colors ${
+        darkMode ? "bg-slate-950 text-slate-100" : "bg-[#F4F6FB] text-[#0B1221]"
+      }`}
+    >
       <div className="exam-print-block p-10 text-center font-bold text-rose-700">
         Printing exam questions is strictly prohibited.
       </div>
 
+      {/* Subtle Dynamic Student Watermark */}
+      <ExamWatermark
+        regNo={data.attempt.regNo}
+        studentName={data.studentName ?? "Student"}
+        darkMode={darkMode}
+      />
+
       {/* Sticky Proctoring Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-[#0B1221] text-white shadow-md">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B1221] text-white shadow-md">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 sm:px-6">
           <div className="min-w-0">
             <p className="truncate text-sm font-extrabold">{data.exam.title}</p>
-            <p className="flex items-center gap-2 text-[11px] text-slate-400">
+            <p className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
               <span className="font-mono">{data.attempt.regNo}</span>
               <span>•</span>
-              <span className="inline-flex items-center gap-1 text-emerald-400">
-                <ShieldCheck className="h-3 w-3" /> Proctored Active
-              </span>
-              {saving && <span className="text-amber-300">Saving...</span>}
+              {syncState === "offline" || !isOnline ? (
+                <span className="inline-flex items-center gap-1 font-bold text-rose-400">
+                  <WifiOff className="h-3 w-3" />
+                  Offline — {pendingQueueCount} Saved Locally
+                </span>
+              ) : syncState === "syncing" ? (
+                <span className="inline-flex items-center gap-1 text-amber-300">
+                  <Loader2 className="h-3 w-3 animate-spin" /> Syncing...
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-emerald-400">
+                  <Wifi className="h-3 w-3" /> All Saved
+                </span>
+              )}
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 sm:gap-3">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {/* Font size toggle */}
+            <div className="hidden items-center rounded-xl border border-white/15 bg-white/5 p-0.5 sm:flex">
+              {(["A-", "A", "A+"] as const).map((label, idx) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => setFontScale(idx as 0 | 1 | 2)}
+                  className={`rounded-lg px-2 py-1 text-[10px] font-bold transition ${
+                    fontScale === idx ? "bg-white text-[#0B1221]" : "text-slate-300 hover:text-white"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setDarkMode((v) => !v)}
+              className="rounded-xl border border-white/15 bg-white/5 p-2 text-slate-200 hover:bg-white/10"
+              title="Toggle Dark/Light Reading Mode"
+            >
+              {darkMode ? <Sun className="h-3.5 w-3.5 text-amber-300" /> : <Moon className="h-3.5 w-3.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((v) => !v)}
+              className="rounded-xl border border-white/15 bg-white/5 p-2 text-slate-200 hover:bg-white/10"
+              title={soundEnabled ? "Mute timer chimes" : "Enable timer chimes"}
+            >
+              {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5 text-rose-400" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setToolsOpen((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
+                toolsOpen
+                  ? "border-indigo-400 bg-[#2B4EFF] text-white"
+                  : "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
+              }`}
+              title="Open Calculator & Rough Scratchpad"
+            >
+              <Calculator className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Tools</span>
+            </button>
+
             {/* Strike Counter */}
             <div
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold ${
+              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-bold ${
                 strikes > 0
                   ? "border-rose-400/50 bg-rose-500/20 text-rose-200"
                   : "border-white/15 bg-white/10 text-slate-200"
               }`}
             >
               <AlertTriangle className="h-3.5 w-3.5" />
-              Strikes: {strikes}/{data.exam.maxTabSwitches}
+              {strikes}/{data.exam.maxTabSwitches}
             </div>
 
             {/* Live Server-Synced Timer */}
             <div
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 font-mono text-sm font-extrabold ${
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-mono text-sm font-extrabold ${
                 urgent
                   ? "bg-rose-600 text-white animate-pulse"
                   : "bg-amber-400 text-[#0B1221]"
@@ -584,7 +1162,7 @@ export default function ExamArenaPage() {
             <button
               type="button"
               onClick={() => setConfirmSubmitOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
             >
               <Send className="h-3.5 w-3.5" />
               Submit
@@ -593,13 +1171,20 @@ export default function ExamArenaPage() {
         </div>
       </header>
 
+      {/* Timer / Admin Extra Time Toast */}
+      {timerToast && (
+        <div className="relative z-30 bg-indigo-600 px-4 py-2 text-center text-xs font-bold text-white">
+          {timerToast}
+        </div>
+      )}
+
       {!isFullscreen && (
-        <div className="bg-amber-500 px-4 py-2 text-center text-xs font-bold text-[#0B1221]">
-          Recommended: Stay in Fullscreen Mode during the exam.{" "}
+        <div className="relative z-30 bg-amber-500 px-4 py-1.5 text-center text-xs font-bold text-[#0B1221]">
+          Stay in Fullscreen Mode during the exam to avoid strikes.{" "}
           <button
             type="button"
             onClick={reenterFullscreen}
-            className="ml-2 rounded-lg bg-[#0B1221] px-2.5 py-1 text-[11px] font-bold text-white"
+            className="ml-2 rounded-lg bg-[#0B1221] px-2.5 py-0.5 text-[11px] font-bold text-white"
           >
             Re-enter Fullscreen
           </button>
@@ -607,15 +1192,25 @@ export default function ExamArenaPage() {
       )}
 
       {/* Main Split Content */}
-      <main className="mx-auto grid w-full max-w-7xl flex-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
+      <main className="relative z-10 mx-auto grid w-full max-w-7xl flex-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
         {/* Left: Question Card */}
         <div className="lg:col-span-8 flex flex-col">
-          <div className="flex-1 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
+          <div
+            className={`flex-1 rounded-3xl border p-6 shadow-sm sm:p-8 ${
+              darkMode
+                ? "border-slate-800 bg-slate-900/95"
+                : "border-slate-200 bg-white/95"
+            }`}
+          >
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 border-b pb-4 ${
+                darkMode ? "border-slate-800" : "border-slate-100"
+              }`}
+            >
               <span className="rounded-lg bg-indigo-50 px-3 py-1 font-mono text-xs font-extrabold text-[#2B4EFF]">
                 Question {currentIndex + 1} of {data.questions.length}
               </span>
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-500">
+              <div className="flex items-center gap-2 text-xs font-bold">
                 <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-emerald-700">
                   +{currentQ.marks} Marks
                 </span>
@@ -627,50 +1222,67 @@ export default function ExamArenaPage() {
               </div>
             </div>
 
-            <h2 className="mt-6 text-lg font-bold leading-relaxed text-[#0B1221] sm:text-xl">
-              {currentQ.text}
-            </h2>
+            <div className={`mt-6 font-bold leading-relaxed ${qTextSize}`}>
+              {renderFormattedText(currentQ.text, darkMode)}
+            </div>
 
             <div className="mt-6 space-y-3">
-              {OPTION_KEYS.map((key) => {
-                const selected = answers[currentQ.id] === key;
+              {optOrder.map((canonicalKey, displayIdx) => {
+                const displayLabel = DISPLAY_LABELS[displayIdx];
+                const selected = answers[currentQ.id] === canonicalKey;
                 return (
                   <button
-                    key={key}
+                    key={canonicalKey}
                     type="button"
-                    onClick={() => selectAnswer(currentQ.id, key)}
+                    onClick={() => selectAnswer(currentQ.id, canonicalKey)}
                     className={`flex w-full items-center gap-3.5 rounded-2xl border p-4 text-left transition ${
                       selected
-                        ? "border-[#2B4EFF] bg-indigo-50/80 ring-2 ring-[#2B4EFF]/20"
-                        : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+                        ? darkMode
+                          ? "border-[#2B4EFF] bg-[#2B4EFF]/20 ring-2 ring-[#2B4EFF]/40"
+                          : "border-[#2B4EFF] bg-indigo-50/80 ring-2 ring-[#2B4EFF]/20"
+                        : darkMode
+                          ? "border-slate-700 bg-slate-800/70 hover:border-slate-500"
+                          : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
                     }`}
                   >
                     <span
                       className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-mono text-sm font-extrabold ${
                         selected
                           ? "bg-[#2B4EFF] text-white"
-                          : "bg-slate-100 text-slate-600"
+                          : darkMode
+                            ? "bg-slate-700 text-slate-200"
+                            : "bg-slate-100 text-slate-600"
                       }`}
                     >
-                      {key}
+                      {displayLabel}
                     </span>
-                    <span className="text-sm font-semibold text-[#0B1221]">
-                      {currentQ.options[key]}
+                    <span
+                      className={`font-semibold ${
+                        fontScale === 2 ? "text-base" : "text-sm"
+                      }`}
+                    >
+                      {renderFormattedText(currentQ.options[canonicalKey], darkMode)}
                     </span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5">
-              <div className="flex items-center gap-2">
+            <div
+              className={`mt-6 flex flex-wrap items-center justify-between gap-3 border-t pt-5 ${
+                darkMode ? "border-slate-800" : "border-slate-100"
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => toggleReview(currentQ.id)}
                   className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
                     marked.has(currentQ.id)
                       ? "border-amber-400 bg-amber-50 text-amber-800"
-                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                      : darkMode
+                        ? "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
                   }`}
                 >
                   <Flag className="h-3.5 w-3.5" />
@@ -679,7 +1291,11 @@ export default function ExamArenaPage() {
                 <button
                   type="button"
                   onClick={() => selectAnswer(currentQ.id, null)}
-                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-50"
+                  className={`rounded-xl border px-3.5 py-2 text-xs font-semibold ${
+                    darkMode
+                      ? "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+                      : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+                  }`}
                 >
                   Clear Choice
                 </button>
@@ -690,7 +1306,11 @@ export default function ExamArenaPage() {
                   type="button"
                   disabled={currentIndex === 0}
                   onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-[#0B1221] hover:bg-slate-50 disabled:opacity-40"
+                  className={`inline-flex items-center gap-1 rounded-xl border px-4 py-2 text-xs font-bold disabled:opacity-40 ${
+                    darkMode
+                      ? "border-slate-700 bg-slate-800 text-white hover:bg-slate-700"
+                      : "border-slate-300 bg-white text-[#0B1221] hover:bg-slate-50"
+                  }`}
                 >
                   <ChevronLeft className="h-4 w-4" /> Prev
                 </button>
@@ -707,24 +1327,88 @@ export default function ExamArenaPage() {
               </div>
             </div>
           </div>
+
+          {/* Toggleable Keyboard Shortcuts Strip */}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-500">
+            <button
+              type="button"
+              onClick={() => setShowShortcuts((v) => !v)}
+              className="inline-flex items-center gap-1 font-semibold hover:text-[#2B4EFF]"
+            >
+              <Keyboard className="h-3.5 w-3.5" />
+              {showShortcuts ? "Hide shortcuts" : "Keyboard shortcuts"}
+            </button>
+            {showShortcuts && (
+              <span className="font-mono text-[10px]">
+                A–D / 1–4 Select • ←/→ Navigate • M Mark • C Clear
+              </span>
+            )}
+          </div>
         </div>
 
-        {/* Right: Question Navigator Palette */}
+        {/* Right: NTA/JEE-Style Question Navigator Palette */}
         <aside className="lg:col-span-4 space-y-4">
-          <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h3 className="text-sm font-extrabold text-[#0B1221]">Question Navigator</h3>
-            <p className="mt-1 text-xs text-slate-500">
-              Answered: <strong>{answeredCount}</strong> / {data.questions.length}
-            </p>
+          <div
+            className={`rounded-3xl border p-5 shadow-sm ${
+              darkMode ? "border-slate-800 bg-slate-900/95" : "border-slate-200 bg-white/95"
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-extrabold">Question Navigator</h3>
+              <span className="font-mono text-xs font-bold text-emerald-600">
+                {answeredCount}/{totalQuestions}
+              </span>
+            </div>
+
+            {/* Filter Chips */}
+            <div className="mt-3 grid grid-cols-3 gap-1.5 text-[10px] font-bold">
+              {(
+                [
+                  ["all", `All (${totalQuestions})`],
+                  ["unanswered", `Left (${unansweredCount})`],
+                  ["marked", `Marked (${marked.size})`],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setPaletteFilter(id)}
+                  className={`rounded-lg py-1.5 transition ${
+                    paletteFilter === id
+                      ? "bg-[#2B4EFF] text-white"
+                      : darkMode
+                        ? "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
 
             <div className="mt-4 grid grid-cols-5 gap-2">
               {data.questions.map((q, idx) => {
                 const isCurrent = idx === currentIndex;
                 const isAnswered = Boolean(answers[q.id]);
                 const isMarked = marked.has(q.id);
-                let cls = "border-slate-200 bg-slate-50 text-slate-600";
-                if (isMarked) cls = "border-amber-400 bg-amber-100 text-amber-900";
-                else if (isAnswered) cls = "border-emerald-400 bg-emerald-100 text-emerald-900";
+                const isVisited = visited.has(q.id);
+
+                if (paletteFilter === "unanswered" && isAnswered) return null;
+                if (paletteFilter === "marked" && !isMarked) return null;
+
+                // NTA-style 5-state color coding
+                let cls = darkMode
+                  ? "border-slate-700 bg-slate-800 text-slate-400"
+                  : "border-slate-200 bg-slate-50 text-slate-500";
+                if (isAnswered && isMarked) {
+                  cls = "border-indigo-400 bg-indigo-100 text-indigo-900 relative";
+                } else if (isMarked) {
+                  cls = "border-amber-400 bg-amber-100 text-amber-900";
+                } else if (isAnswered) {
+                  cls = "border-emerald-400 bg-emerald-100 text-emerald-900";
+                } else if (isVisited) {
+                  cls = "border-rose-300 bg-rose-50 text-rose-700";
+                }
                 if (isCurrent) cls += " ring-2 ring-[#2B4EFF] ring-offset-1";
 
                 return (
@@ -735,27 +1419,36 @@ export default function ExamArenaPage() {
                     className={`h-10 rounded-xl border font-mono text-xs font-bold transition ${cls}`}
                   >
                     {idx + 1}
+                    {isAnswered && isMarked && (
+                      <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    )}
                   </button>
                 );
               })}
             </div>
 
-            <div className="mt-5 grid grid-cols-2 gap-2 border-t border-slate-100 pt-4 text-[11px] text-slate-500">
+            <div className="mt-5 grid grid-cols-2 gap-2 border-t border-slate-200/30 pt-4 text-[11px] text-slate-500">
               <div className="flex items-center gap-2">
-                <span className="h-3 w-3 rounded bg-emerald-200 border border-emerald-400" />
+                <span className="h-3 w-3 rounded border border-emerald-400 bg-emerald-200" />
                 Answered
               </div>
               <div className="flex items-center gap-2">
-                <span className="h-3 w-3 rounded bg-amber-200 border border-amber-400" />
-                Marked Review
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="h-3 w-3 rounded bg-slate-100 border border-slate-300" />
+                <span className="h-3 w-3 rounded border border-rose-300 bg-rose-100" />
                 Not Answered
               </div>
               <div className="flex items-center gap-2">
-                <span className="h-3 w-3 rounded ring-2 ring-[#2B4EFF] bg-white" />
-                Current
+                <span className="h-3 w-3 rounded border border-amber-400 bg-amber-200" />
+                Marked Review
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="h-3 w-3 rounded border border-slate-300 bg-slate-100" />
+                Not Visited
+              </div>
+              <div className="col-span-2 flex items-center gap-2">
+                <span className="relative h-3 w-3 rounded border border-indigo-400 bg-indigo-200">
+                  <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                </span>
+                Answered &amp; Marked for Review
               </div>
             </div>
 
@@ -764,11 +1457,40 @@ export default function ExamArenaPage() {
               onClick={() => setConfirmSubmitOpen(true)}
               className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-xs font-bold text-white hover:bg-emerald-700"
             >
-              <Send className="h-3.5 w-3.5" /> Finish & Submit Exam
+              <Send className="h-3.5 w-3.5" /> Finish &amp; Submit Exam
             </button>
           </div>
         </aside>
       </main>
+
+      {/* BUILT-IN SCRATCHPAD & SAFE CALCULATOR */}
+      <ScratchpadCalcDrawer
+        examId={examId}
+        open={toolsOpen}
+        darkMode={darkMode}
+        onClose={() => setToolsOpen(false)}
+      />
+
+      {/* 4-SECOND GRACE COUNTDOWN OVERLAY (Reduces False Strikes!) */}
+      {graceAlert && !warningModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-amber-950/90 p-6 text-white backdrop-blur-md">
+          <div className="max-w-md rounded-3xl border-2 border-amber-400 bg-[#0B1221] p-8 text-center shadow-2xl">
+            <Clock className="mx-auto h-12 w-12 text-amber-400 animate-pulse" />
+            <h2 className="mt-3 text-xl font-extrabold text-amber-300">
+              Return in {graceAlert.secondsLeft}s to Avoid a Strike!
+            </h2>
+            <p className="mt-2 text-xs text-slate-300">{graceAlert.reason}.</p>
+            <button
+              type="button"
+              onClick={reenterFullscreen}
+              className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 py-3 text-sm font-extrabold text-[#0B1221] hover:bg-amber-300"
+            >
+              <Maximize2 className="h-4 w-4" />
+              I&apos;m Back — Continue Exam
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* STRICT ANTI-CHEAT WARNING OVERLAY */}
       {warningModal && (
@@ -789,17 +1511,56 @@ export default function ExamArenaPage() {
         </div>
       )}
 
-      {/* CONFIRM SUBMIT MODAL */}
+      {/* ENHANCED CONFIRM SUBMIT MODAL */}
       {confirmSubmitOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/80 p-4 backdrop-blur-sm">
-          <div className="max-w-md rounded-3xl bg-white p-7 text-center shadow-2xl">
-            <h2 className="text-xl font-extrabold text-[#0B1221]">Submit Your Exam?</h2>
-            <p className="mt-2 text-sm text-slate-600">
-              You have answered <strong>{answeredCount}</strong> out of{" "}
-              <strong>{data.questions.length}</strong> questions. Once submitted, you cannot change
-              your answers.
+          <div className="w-full max-w-md rounded-3xl bg-white p-7 text-center text-[#0B1221] shadow-2xl">
+            <h2 className="text-xl font-extrabold">Submit Your Exam?</h2>
+            <p className="mt-1.5 text-xs text-slate-500">
+              Review your summary carefully — once submitted, answers cannot be edited.
             </p>
-            <div className="mt-6 flex gap-3">
+
+            <div className="mt-5 grid grid-cols-2 gap-2.5 text-xs">
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                <p className="font-semibold text-emerald-700">Answered</p>
+                <p className="mt-0.5 text-xl font-extrabold text-emerald-800">{answeredCount}</p>
+              </div>
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3">
+                <p className="font-semibold text-rose-700">Unanswered</p>
+                <p className="mt-0.5 text-xl font-extrabold text-rose-700">{unansweredCount}</p>
+              </div>
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                <p className="font-semibold text-amber-700">Marked Review</p>
+                <p className="mt-0.5 text-xl font-extrabold text-amber-800">{marked.size}</p>
+              </div>
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3">
+                <p className="font-semibold text-indigo-700">Time Left</p>
+                <p className="mt-0.5 font-mono text-lg font-extrabold text-[#2B4EFF]">
+                  {formatDuration(remainingSeconds)}
+                </p>
+              </div>
+            </div>
+
+            {pendingQueueCount > 0 && (
+              <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-800">
+                {pendingQueueCount} local answer(s) will be uploaded automatically on submit.
+              </p>
+            )}
+
+            {firstUnansweredIndex >= 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmSubmitOpen(false);
+                  setCurrentIndex(firstUnansweredIndex);
+                }}
+                className="mt-4 w-full rounded-xl border border-indigo-200 bg-indigo-50 py-2 text-xs font-bold text-[#2B4EFF] hover:bg-indigo-100"
+              >
+                Jump to First Unanswered (Q{firstUnansweredIndex + 1})
+              </button>
+            )}
+
+            <div className="mt-5 flex gap-3">
               <button
                 type="button"
                 onClick={() => setConfirmSubmitOpen(false)}
@@ -811,8 +1572,9 @@ export default function ExamArenaPage() {
                 type="button"
                 disabled={submitting}
                 onClick={() => submitExam("MANUAL")}
-                className="flex-1 rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
+                {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 {submitting ? "Submitting..." : "Yes, Submit Now"}
               </button>
             </div>

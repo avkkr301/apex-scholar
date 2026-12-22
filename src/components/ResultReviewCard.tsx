@@ -3,16 +3,28 @@
 import { useState } from "react";
 import {
   Award,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
+  Download,
   MinusCircle,
+  Share2,
   Trophy,
   XCircle,
 } from "lucide-react";
 import type { ExamResult, OptionKey } from "@/lib/types";
 import { formatINR, formatTimeTaken } from "@/lib/format";
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 interface ResultReviewCardProps {
   result: ExamResult & {
@@ -34,7 +46,96 @@ export function ResultReviewCard({
   hideStudentHeader = false,
 }: ResultReviewCardProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
+  const [copiedShare, setCopiedShare] = useState(false);
   const isTopper = result.rank === 1;
+
+  const handleShareSummary = async () => {
+    const line = `I secured Rank #${result.rank}/${result.totalParticipants} (${result.score}/${result.totalMarks}, ${result.accuracy}% accuracy) in ${result.examTitle ?? "Apex Scholar Exam"}! Reg: ${result.regNo}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: result.examTitle ?? "Exam Result", text: line });
+      } else {
+        await navigator.clipboard.writeText(line);
+        setCopiedShare(true);
+        setTimeout(() => setCopiedShare(false), 2000);
+      }
+    } catch {
+      // user canceled share
+    }
+  };
+
+  const handleDownloadCertificate = () => {
+    const win = window.open("", "_blank", "width=1050,height=740");
+    if (!win) return;
+    const title = isTopper
+      ? "CERTIFICATE OF EXCELLENCE — RANK #1 TOPPER"
+      : result.passed
+        ? "CERTIFICATE OF MERIT"
+        : "CERTIFICATE OF PARTICIPATION";
+    const prizeLine = isTopper
+      ? `<p class="prize">Winner of ${escapeHtml(formatINR(result.prizeAmount ?? 10000))} Scholarship Cash Prize</p>`
+      : "";
+    const issueDate = new Date(result.generatedAt).toLocaleDateString("en-IN", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+
+    win.document.write(`<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(result.regNo)} — Certificate</title>
+  <style>
+    @page { size: landscape; margin: 12mm; }
+    body { margin: 0; padding: 24px; background: #f1f5f9; font-family: Georgia, serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; box-sizing: border-box; }
+    .cert { width: 920px; background: #fff; padding: 48px 56px; border: 12px solid #0B1221; outline: 3px solid #F59E0B; outline-offset: -22px; text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,0.12); }
+    .brand { font-family: Arial, sans-serif; font-size: 13px; letter-spacing: 3px; font-weight: 800; color: #2B4EFF; text-transform: uppercase; }
+    h1 { font-size: 28px; color: #0B1221; margin: 14px 0 6px; letter-spacing: 1px; }
+    .sub { font-family: Arial, sans-serif; font-size: 12px; color: #64748b; text-transform: uppercase; letter-spacing: 2px; margin-bottom: 24px; }
+    .name { font-size: 42px; font-weight: bold; color: #0B1221; border-bottom: 2px solid #F59E0B; display: inline-block; padding: 0 28px 8px; margin: 8px 0 10px; }
+    .college { font-family: Arial, sans-serif; font-size: 15px; color: #334155; margin: 4px 0 22px; }
+    .desc { font-family: Arial, sans-serif; font-size: 14px; color: #475569; max-width: 680px; margin: 0 auto 14px; line-height: 1.6; }
+    .exam { font-size: 22px; font-weight: bold; color: #2B4EFF; margin: 6px 0 14px; }
+    .prize { display: inline-block; background: #FEF3C7; color: #92400E; border: 1px solid #F59E0B; font-family: Arial, sans-serif; font-size: 13px; font-weight: 800; padding: 6px 18px; border-radius: 999px; margin-bottom: 18px; }
+    .stats { display: flex; justify-content: center; gap: 28px; font-family: Arial, sans-serif; margin: 22px 0 30px; }
+    .stat { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 12px; padding: 10px 20px; min-width: 110px; }
+    .stat .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: #64748b; font-weight: 700; }
+    .stat .val { font-size: 20px; font-weight: 800; color: #0B1221; margin-top: 2px; }
+    .foot { display: flex; justify-content: space-between; align-items: flex-end; font-family: Arial, sans-serif; font-size: 11px; color: #64748b; border-top: 1px solid #E2E8F0; padding-top: 18px; }
+    .sig { font-weight: 800; color: #0B1221; font-size: 13px; }
+    .print-btn { position: fixed; top: 16px; right: 16px; background: #2B4EFF; color: #fff; border: none; padding: 10px 18px; border-radius: 10px; font-weight: 700; font-family: Arial, sans-serif; cursor: pointer; }
+    @media print { body { background: #fff; padding: 0; } .cert { box-shadow: none; } .print-btn { display: none; } }
+  </style>
+</head>
+<body>
+  <button class="print-btn" onclick="window.print()">Download / Print PDF</button>
+  <div class="cert">
+    <p class="brand">Apex Scholar Arena</p>
+    <h1>${escapeHtml(title)}</h1>
+    <p class="sub">Official Proctored Competitive Examination</p>
+    <p class="desc">This certifies that</p>
+    <div class="name">${escapeHtml(result.studentName)}</div>
+    <p class="college">${escapeHtml(result.college)}${result.course && result.course !== "—" ? " • " + escapeHtml(result.course) : ""}</p>
+    <p class="desc">has successfully participated in the proctored competitive examination</p>
+    <div class="exam">${escapeHtml(result.examTitle ?? "Competitive Exam")}</div>
+    ${prizeLine}
+    <div class="stats">
+      <div class="stat"><div class="lbl">National Rank</div><div class="val">#${result.rank} / ${result.totalParticipants}</div></div>
+      <div class="stat"><div class="lbl">Score</div><div class="val">${result.score} / ${result.totalMarks}</div></div>
+      <div class="stat"><div class="lbl">Accuracy</div><div class="val">${result.accuracy}%</div></div>
+      <div class="stat"><div class="lbl">Time Taken</div><div class="val">${escapeHtml(formatTimeTaken(result.timeTakenSeconds))}</div></div>
+    </div>
+    <div class="foot">
+      <div><div class="sig">${escapeHtml(result.regNo)}</div><div>Registration No.</div></div>
+      <div><div class="sig">${escapeHtml(issueDate)}</div><div>Date Issued</div></div>
+      <div><div class="sig">Apex Scholar Board</div><div>Exam Controller</div></div>
+    </div>
+  </div>
+</body>
+</html>`);
+    win.document.close();
+  };
 
   return (
     <div
@@ -138,11 +239,40 @@ export function ResultReviewCard({
           </div>
         </div>
 
+        {/* Actions Row: Certificate + Share + Answer Review */}
+        {!hideStudentHeader && (
+          <div className="mt-5 flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              onClick={handleDownloadCertificate}
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#0B1221] px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-[#2B4EFF]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Download Certificate (PDF)
+            </button>
+            <button
+              type="button"
+              onClick={handleShareSummary}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+            >
+              {copiedShare ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-600" /> Copied!
+                </>
+              ) : (
+                <>
+                  <Share2 className="h-3.5 w-3.5" /> Share Rank
+                </>
+              )}
+            </button>
+          </div>
+        )}
+
         {/* Toggle Answer Key Review */}
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-bold text-[#0B1221] transition hover:bg-slate-100"
+          className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-bold text-[#0B1221] transition hover:bg-slate-100"
         >
           {expanded ? (
             <>
