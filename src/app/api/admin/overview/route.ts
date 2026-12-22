@@ -46,10 +46,15 @@ export async function GET() {
         const attempts = allAttempts.filter((a) => a.examId === exam.id);
         const submittedAttempts = attempts.filter((a) => a.status !== "IN_PROGRESS");
         const results = allResults.filter((r) => r.examId === exam.id);
+        const uniqueMarks = Array.from(new Set(qs.map((q) => q.marks)));
+        const marksPerQuestion = uniqueMarks.length === 1 ? uniqueMarks[0] : qs[0]?.marks ?? null;
+        const hasMixedMarks = uniqueMarks.length > 1;
         return {
           ...exam,
           questionCount: qs.length,
-          totalMarks: qs.reduce((s, q) => s + q.marks, 0),
+          totalMarks: Number(qs.reduce((s, q) => s + q.marks, 0).toFixed(2)),
+          marksPerQuestion,
+          hasMixedMarks,
           registrationCount: regs.length,
           approvedCount: regs.filter((r) => r.status === "APPROVED").length,
           pendingCount: regs.filter((r) => r.status === "PENDING_APPROVAL").length,

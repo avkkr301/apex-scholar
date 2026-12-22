@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, Copy, Edit3, Loader2, Plus, Search, Trash2, Upload, X } from "lucide-react";
 import type { OptionKey, Question } from "@/lib/types";
 import type { AdminExamRow } from "./AdminExamsTab";
@@ -25,6 +25,10 @@ export function AdminQuestionsTab({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const editingIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    editingIdRef.current = editingId;
+  }, [editingId]);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkJson, setBulkJson] = useState("");
   const [importingBulk, setImportingBulk] = useState(false);
@@ -39,7 +43,12 @@ export function AdminQuestionsTab({
   const [selectedCopyIds, setSelectedCopyIds] = useState<Set<string>>(new Set());
   const [sourceSearch, setSourceSearch] = useState("");
   const [copyMode, setCopyMode] = useState<"append" | "replace">("append");
+  const [copyMarksOverride, setCopyMarksOverride] = useState<string>("1");
   const [copying, setCopying] = useState(false);
+  const [examMarksInput, setExamMarksInput] = useState<number>(1);
+  const [applyingMarks, setApplyingMarks] = useState(false);
+  const [bulkOverrideEnabled, setBulkOverrideEnabled] = useState(true);
+  const [bulkOverrideMarks, setBulkOverrideMarks] = useState<number>(1);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,7 +59,7 @@ export function AdminQuestionsTab({
     C: "",
     D: "",
     correctOption: "A" as OptionKey,
-    marks: 4,
+    marks: 1,
     explanation: "",
   });
 
@@ -64,7 +73,15 @@ export function AdminQuestionsTab({
     try {
       const res = await fetch(`/api/admin/exams/${examId}/questions`, { cache: "no-store" });
       const json = await res.json();
-      setQuestions(json.questions ?? []);
+      const loaded: Question[] = json.questions ?? [];
+      setQuestions(loaded);
+      if (loaded.length > 0) {
+        const currentMark = loaded[0].marks;
+        setExamMarksInput(currentMark);
+        setBulkOverrideMarks(currentMark);
+        setCopyMarksOverride(String(currentMark));
+        setForm((f) => (editingIdRef.current ? f : { ...f, marks: currentMark }));
+      }
     } finally {
       setLoading(false);
     }
@@ -74,7 +91,8 @@ export function AdminQuestionsTab({
     loadQuestions(selectedExamId);
   }, [selectedExamId, loadQuestions]);
 
-  const resetForm = () => {
+  const resetForm = (marksOverride?: number) => {
+    const defaultMark = marksOverride ?? (questions[0]?.marks || examMarksInput || 1);
     setEditingId(null);
     setForm({
       text: "",
@@ -83,7 +101,7 @@ export function AdminQuestionsTab({
       C: "",
       D: "",
       correctOption: "A",
-      marks: 4,
+      marks: defaultMark,
       explanation: "",
     });
   };
@@ -104,7 +122,7 @@ export function AdminQuestionsTab({
           D: form.D.trim(),
         },
         correctOption: form.correctOption,
-        marks: Number(form.marks) || 4,
+        marks: Number(form.marks) > 0 ? Number(form.marks) : examMarksInput || 1,
         explanation: form.explanation.trim() || undefined,
       };
       const url = editingId
@@ -179,7 +197,12 @@ export function AdminQuestionsTab({
       const res = await fetch(`/api/admin/exams/${selectedExamId}/questions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bulk: parsed }),
+        body: JSON.stringify({
+          bulk: parsed,
+          ...(bulkOverrideEnabled && bulkOverrideMarks > 0
+            ? { overrideMarks: Number(bulkOverrideMarks) }
+            : {}),
+        }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -270,12 +293,55 @@ export function AdminQuestionsTab({
     });
   };
 
+  const handleApplyMarksToAll = async (overrideValue?: number) => {
+    const targetMarks = overrideValue ?? examMarksInput;
+    if (!selectedExamId || !Number.isFinite(targetMarks) || targetMarks <= 0) {
+      setError("Enter a valid marks value greater than 0.");
+      return;
+    }
+    setExamMarksInput(targetMarks);
+    setBulkOverrideMarks(targetMarks);
+    setCopyMarksOverride(String(targetMarks));
+    setForm((f) => (editingId ? f : { ...f, marks: targetMarks }));
+
+    if (questions.length === 0) {
+      setMessage(`Default marks set to ${targetMarks} mark${targetMarks === 1 ? "" : "s"}/Q for new questions.`);
+      return;
+    }
+
+    setApplyingMarks(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await fetch(`/api/admin/exams/${selectedExamId}/questions/marks`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ marks: targetMarks }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error ?? "Failed to update marks for all questions.");
+        return;
+      }
+      setMessage(
+        `Updated all ${json.updatedCount} question(s) to ${targetMarks} mark${targetMarks === 1 ? "" : "s"}/Q! New total marks: ${json.totalMarks}.`
+      );
+      await loadQuestions(selectedExamId);
+      onChanged();
+    } catch {
+      setError("Network error while updating marks.");
+    } finally {
+      setApplyingMarks(false);
+    }
+  };
+
   const handleCopyFromPastExam = async () => {
     if (!selectedExamId || !sourceExamId || selectedCopyIds.size === 0) return;
     setCopying(true);
     setError(null);
     setMessage(null);
     try {
+      const parsedCopyMarks = Number(copyMarksOverride);
       const res = await fetch(`/api/admin/exams/${selectedExamId}/questions/copy`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -283,6 +349,9 @@ export function AdminQuestionsTab({
           sourceExamId,
           mode: copyMode,
           questionIds: Array.from(selectedCopyIds),
+          ...(Number.isFinite(parsedCopyMarks) && parsedCopyMarks > 0
+            ? { marksOverride: parsedCopyMarks }
+            : {}),
         }),
       });
       const json = await res.json();
@@ -373,6 +442,62 @@ export function AdminQuestionsTab({
         </div>
       )}
 
+      {/* Exam-Wide Marks per Question Bar */}
+      {selectedExamId && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 shadow-sm">
+          <div>
+            <p className="text-xs font-extrabold text-emerald-950">
+              Marks per Question — Exam-Wide Control
+            </p>
+            <p className="mt-0.5 text-[11px] text-emerald-800/80">
+              {questions.length === 0
+                ? `New questions will default to ${examMarksInput} mark${examMarksInput === 1 ? "" : "s"}/Q.`
+                : new Set(questions.map((q) => q.marks)).size > 1
+                  ? `Currently mixed marks across ${questions.length} questions (${totalMarks} total). Apply a uniform value below.`
+                  : `Currently ${questions[0].marks} mark${questions[0].marks === 1 ? "" : "s"}/Q × ${questions.length} Qs = ${totalMarks} Total Marks.`}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {[1, 2, 4].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                disabled={applyingMarks}
+                onClick={() => handleApplyMarksToAll(preset)}
+                className={`rounded-xl px-3 py-1.5 text-xs font-extrabold transition disabled:opacity-50 ${
+                  examMarksInput === preset
+                    ? "bg-emerald-600 text-white shadow-sm"
+                    : "border border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100"
+                }`}
+              >
+                {preset} {preset === 1 ? "Mark" : "Marks"}
+              </button>
+            ))}
+            <div className="flex items-center gap-1.5">
+              <input
+                type="number"
+                min={0.25}
+                max={100}
+                step="0.25"
+                value={examMarksInput}
+                onChange={(e) => setExamMarksInput(Math.max(0.25, Number(e.target.value) || 0.25))}
+                aria-label="Custom marks per question"
+                className="w-20 rounded-xl border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-extrabold text-[#0B1221] outline-none focus:border-emerald-600"
+              />
+              <button
+                type="button"
+                disabled={applyingMarks}
+                onClick={() => handleApplyMarksToAll()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1221] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                {applyingMarks && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Apply to All
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Add / Edit Question Form */}
       <form
         onSubmit={handleSave}
@@ -385,7 +510,7 @@ export function AdminQuestionsTab({
           {editingId && (
             <button
               type="button"
-              onClick={resetForm}
+              onClick={() => resetForm()}
               className="text-xs font-semibold text-slate-500 hover:text-[#0B1221]"
             >
               Cancel Edit
@@ -451,8 +576,9 @@ export function AdminQuestionsTab({
               <label className="mb-1 block text-xs font-bold text-slate-700">Marks *</label>
               <input
                 type="number"
-                min={1}
-                step="0.5"
+                min={0.25}
+                max={100}
+                step="0.25"
                 required
                 value={form.marks}
                 onChange={(e) => setForm((f) => ({ ...f, marks: Number(e.target.value) }))}
@@ -621,6 +747,27 @@ export function AdminQuestionsTab({
   }
 ]`}
             </pre>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5">
+              <label className="flex items-center gap-2 text-xs font-bold text-emerald-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={bulkOverrideEnabled}
+                  onChange={(e) => setBulkOverrideEnabled(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-emerald-600"
+                />
+                Apply exam marks per question to all imported items:
+              </label>
+              <input
+                type="number"
+                min={0.25}
+                max={100}
+                step="0.25"
+                disabled={!bulkOverrideEnabled}
+                value={bulkOverrideMarks}
+                onChange={(e) => setBulkOverrideMarks(Math.max(0.25, Number(e.target.value) || 0.25))}
+                className="w-20 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-extrabold text-[#0B1221] disabled:opacity-50"
+              />
+            </div>
             <textarea
               rows={8}
               value={bulkJson}
@@ -723,6 +870,38 @@ export function AdminQuestionsTab({
                     Replace Existing
                   </button>
                 </div>
+              </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3.5 py-2">
+              <label className="text-xs font-bold text-emerald-900">
+                Marks per copied question <span className="font-normal text-emerald-700">(leave blank to keep original)</span>
+              </label>
+              <div className="flex items-center gap-1.5">
+                {[1, 2, 4].map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setCopyMarksOverride(String(p))}
+                    className={`rounded-lg px-2 py-1 text-[11px] font-extrabold ${
+                      copyMarksOverride === String(p)
+                        ? "bg-emerald-600 text-white"
+                        : "border border-emerald-300 bg-white text-emerald-800"
+                    }`}
+                  >
+                    {p}
+                  </button>
+                ))}
+                <input
+                  type="number"
+                  min={0.25}
+                  max={100}
+                  step="0.25"
+                  value={copyMarksOverride}
+                  onChange={(e) => setCopyMarksOverride(e.target.value)}
+                  placeholder="Keep"
+                  className="w-16 rounded-lg border border-emerald-300 bg-white px-2 py-1 text-xs font-extrabold text-[#0B1221]"
+                />
               </div>
             </div>
 

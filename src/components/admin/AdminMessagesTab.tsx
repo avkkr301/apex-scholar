@@ -55,6 +55,7 @@ export function AdminMessagesTab({ onCountsChanged }: { onCountsChanged?: () => 
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
+  const [replyDraft, setReplyDraft] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ContactMessage | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -92,8 +93,9 @@ export function AdminMessagesTab({ onCountsChanged }: { onCountsChanged?: () => 
 
   useEffect(() => {
     setNoteDraft(selected?.adminNote ?? "");
+    setReplyDraft(selected?.adminReply ?? "");
     setSavedNotice(null);
-  }, [selected?.id, selected?.adminNote]);
+  }, [selected?.id, selected?.adminNote, selected?.adminReply]);
 
   const filtered = messages.filter((m) => {
     if (filter !== "ALL" && m.status !== filter) return false;
@@ -119,7 +121,7 @@ export function AdminMessagesTab({ onCountsChanged }: { onCountsChanged?: () => 
 
   const updateMessage = async (
     id: string,
-    patch: { status?: ContactMessageStatus; adminNote?: string }
+    patch: { status?: ContactMessageStatus; adminNote?: string; adminReply?: string }
   ) => {
     setSavingId(id);
     setSavedNotice(null);
@@ -445,10 +447,53 @@ export function AdminMessagesTab({ onCountsChanged }: { onCountsChanged?: () => 
                   </div>
                 </div>
 
+                {/* Public reply to student */}
+                <div className="space-y-2 border-t border-slate-100 pt-4">
+                  <label className="block text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">
+                    Public Reply to Student (Visible in Ticket Tracker)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={replyDraft}
+                    onChange={(e) => setReplyDraft(e.target.value)}
+                    placeholder="Write your official reply here. The student can view this on /contact → Track Ticket & Reply using their Reference ID."
+                    className="w-full rounded-xl border border-emerald-300 bg-emerald-50/30 p-3 text-xs outline-none focus:border-emerald-600"
+                  />
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={savingId === selected.id}
+                      onClick={() =>
+                        updateMessage(selected.id, {
+                          adminReply: replyDraft,
+                          status: selected.status === "NEW" && replyDraft.trim() ? "IN_REVIEW" : selected.status,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                    >
+                      {savingId === selected.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      Save Reply
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingId === selected.id || !replyDraft.trim()}
+                      onClick={() =>
+                        updateMessage(selected.id, {
+                          adminReply: replyDraft,
+                          status: "RESOLVED",
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-4 py-2 text-xs font-bold text-white hover:bg-[#1E38CC] disabled:opacity-50"
+                    >
+                      Reply &amp; Mark Resolved
+                    </button>
+                  </div>
+                </div>
+
                 {/* Admin note */}
                 <div className="space-y-2 border-t border-slate-100 pt-4">
                   <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
-                    Internal Admin Note
+                    Internal Admin Note (Private — Admins Only)
                   </label>
                   <textarea
                     rows={3}

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { deleteExam, updateExam } from "@/lib/repo";
+import { deleteExam, updateAllQuestionsMarks, updateExam } from "@/lib/repo";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 
 const updateExamSchema = z.object({
@@ -24,6 +24,8 @@ const updateExamSchema = z.object({
   status: z.enum(["UPCOMING", "LIVE", "COMPLETED", "ARCHIVED"]).optional(),
   featured: z.boolean().optional(),
   visibleOnLanding: z.boolean().optional(),
+  marksPerQuestion: z.number().positive().max(100).nullable().optional(),
+  applyMarksToAll: z.boolean().optional(),
 });
 
 export async function PUT(
@@ -44,10 +46,16 @@ export async function PUT(
   }
 
   try {
-    const exam = await updateExam(id, parsed.data);
+    const { marksPerQuestion, applyMarksToAll, ...examPatch } = parsed.data;
+    const exam = await updateExam(id, examPatch);
     if (!exam) return NextResponse.json({ error: "Exam not found" }, { status: 404 });
+    let updatedMarksCount = 0;
+    if (applyMarksToAll && marksPerQuestion && marksPerQuestion > 0) {
+      const res = await updateAllQuestionsMarks(id, marksPerQuestion);
+      updatedMarksCount = res.updatedCount;
+    }
     revalidatePath("/");
-    return jsonNoStore({ exam });
+    return jsonNoStore({ exam, updatedMarksCount });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to update exam." },

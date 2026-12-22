@@ -6,6 +6,7 @@ import { jsonNoStore, requireAdmin } from "@/lib/auth-guards";
 const patchSchema = z.object({
   status: z.enum(["NEW", "IN_REVIEW", "RESOLVED"]).optional(),
   adminNote: z.string().trim().max(1000).optional(),
+  adminReply: z.string().trim().max(2000).optional(),
 });
 
 export async function PATCH(

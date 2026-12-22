@@ -25,6 +25,7 @@ const examSchema = z.object({
   featured: z.boolean().default(true),
   visibleOnLanding: z.boolean().default(true),
   copyFromExamId: z.string().trim().optional().nullable(),
+  marksPerQuestion: z.number().positive().max(100).nullable().optional(),
 });
 
 export async function POST(req: Request) {
@@ -41,12 +42,14 @@ export async function POST(req: Request) {
   }
 
   try {
-    const { copyFromExamId, ...examInput } = parsed.data;
+    const { copyFromExamId, marksPerQuestion, ...examInput } = parsed.data;
     const exam = await createExam(examInput);
     let copiedCount = 0;
     if (copyFromExamId) {
       const copied = await copyQuestionsFromExam(copyFromExamId, exam.id, {
         mode: "append",
+        marksOverride:
+          marksPerQuestion && marksPerQuestion > 0 ? marksPerQuestion : undefined,
       });
       copiedCount = copied.length;
     }

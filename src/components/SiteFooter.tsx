@@ -18,8 +18,8 @@ export interface SiteFooterProps {
 const PLATFORM_LINKS = [
   { href: "/#exams", label: "Upcoming Exams" },
   { href: "/practice", label: "Free Practice Mock" },
-  { href: "/#prizes", label: "Prizes & Rewards" },
-  { href: "/#rules", label: "Fair Play Rules" },
+  { href: "/guides", label: "Exam Prep Guides" },
+  { href: "/faq", label: "FAQ" },
   { href: "/status", label: "Track / Re-upload Proof" },
 ] as const;
 
@@ -203,6 +203,12 @@ export function SiteFooter({
             aria-label="Footer legal links"
             className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5"
           >
+            <Link href="/faq" className="transition hover:text-white">
+              FAQ
+            </Link>
+            <span aria-hidden="true" className="text-white/20">
+              •
+            </span>
             <Link href="/about" className="transition hover:text-white">
               About
             </Link>

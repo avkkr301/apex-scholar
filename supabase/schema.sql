@@ -1064,6 +1064,7 @@ ON CONFLICT (exam_id, question_order) DO NOTHING;
 CREATE TABLE IF NOT EXISTS public.contact_messages (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   ticket_id TEXT UNIQUE NOT NULL,
+  user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
   name TEXT NOT NULL,
   reply_contact TEXT NOT NULL,
   reg_no TEXT,
@@ -1071,10 +1072,21 @@ CREATE TABLE IF NOT EXISTS public.contact_messages (
   subject TEXT NOT NULL,
   message TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'NEW' CHECK (status IN ('NEW', 'IN_REVIEW', 'RESOLVED')),
+  admin_reply TEXT,
+  replied_at TIMESTAMPTZ,
   admin_note TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Upgrade columns if contact_messages already exists
+ALTER TABLE public.contact_messages
+  ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS admin_reply TEXT,
+  ADD COLUMN IF NOT EXISTS replied_at TIMESTAMPTZ;
+
+CREATE INDEX IF NOT EXISTS idx_contact_messages_user_id
+  ON public.contact_messages (user_id, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_contact_messages_status_created
   ON public.contact_messages (status, created_at DESC);

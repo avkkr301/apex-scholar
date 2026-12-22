@@ -8,6 +8,8 @@ import type { Exam, ExamStatus } from "@/lib/types";
 export interface AdminExamRow extends Exam {
   questionCount: number;
   totalMarks: number;
+  marksPerQuestion?: number | null;
+  hasMixedMarks?: boolean;
   registrationCount: number;
   approvedCount: number;
   pendingCount: number;
@@ -53,6 +55,8 @@ export function AdminExamsTab({
     prizeAmount: 10000,
     prizeDetails: "₹10,000 Cash Prize + Merit Certificate for Rank #1 Topper",
     negativeMarks: 0.25,
+    marksPerQuestion: 1,
+    applyMarksToAll: true,
     passingPercentage: 40,
     maxTabSwitches: 3,
     plannedQuestions: "",
@@ -80,6 +84,8 @@ export function AdminExamsTab({
       prizeAmount: 10000,
       prizeDetails: "₹10,000 Cash Prize + Merit Certificate for Rank #1 Topper",
       negativeMarks: 0.25,
+      marksPerQuestion: 1,
+      applyMarksToAll: true,
       passingPercentage: 40,
       maxTabSwitches: 3,
       plannedQuestions: "",
@@ -109,6 +115,9 @@ export function AdminExamsTab({
       prizeAmount: exam.prizeAmount,
       prizeDetails: exam.prizeDetails,
       negativeMarks: exam.negativeMarks,
+      marksPerQuestion:
+        exam.marksPerQuestion && exam.marksPerQuestion > 0 ? exam.marksPerQuestion : 1,
+      applyMarksToAll: true,
       passingPercentage: exam.passingPercentage,
       maxTabSwitches: exam.maxTabSwitches,
       plannedQuestions:
@@ -145,6 +154,8 @@ export function AdminExamsTab({
         prizeAmount: Number(form.prizeAmount),
         prizeDetails: form.prizeDetails.trim(),
         negativeMarks: Number(form.negativeMarks),
+        marksPerQuestion: Number(form.marksPerQuestion) > 0 ? Number(form.marksPerQuestion) : 1,
+        applyMarksToAll: editingId ? form.applyMarksToAll : true,
         passingPercentage: Number(form.passingPercentage),
         maxTabSwitches: Number(form.maxTabSwitches),
         plannedQuestions:
@@ -283,6 +294,13 @@ export function AdminExamsTab({
                       ? ` / ${exam.plannedQuestions}`
                       : ""}{" "}
                     Qs
+                  </span>
+                  <span className="rounded-lg bg-indigo-50 px-2 py-1 text-[#2B4EFF]">
+                    {exam.questionCount === 0
+                      ? "Marks/Q: Not set"
+                      : exam.hasMixedMarks
+                        ? `Mixed marks (${exam.totalMarks} total)`
+                        : `${exam.marksPerQuestion ?? 1} mark${(exam.marksPerQuestion ?? 1) === 1 ? "" : "s"}/Q • ${exam.totalMarks} total`}
                   </span>
                   <span className="rounded-lg bg-slate-100 px-2 py-1 text-slate-600">
                     Public:{" "}
@@ -511,6 +529,72 @@ export function AdminExamsTab({
                   value={String(form.maxTabSwitches)}
                   onChange={(v) => setForm((f) => ({ ...f, maxTabSwitches: Number(v) }))}
                 />
+              </div>
+
+              {/* Exam-Wise Marks per Question Control */}
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-extrabold text-emerald-950">
+                      Marks per Question (Applies to Exam)
+                    </p>
+                    <p className="text-[11px] text-emerald-800/80">
+                      Pick 1, 2, 4, or any custom mark — changes apply to all questions in this exam.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {[1, 2, 4].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setForm((f) => ({ ...f, marksPerQuestion: preset }))}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-extrabold transition ${
+                          Number(form.marksPerQuestion) === preset
+                            ? "bg-emerald-600 text-white shadow-sm"
+                            : "border border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100"
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min={0.25}
+                      max={100}
+                      step="0.25"
+                      value={form.marksPerQuestion}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          marksPerQuestion: Math.max(0.25, Number(e.target.value) || 1),
+                        }))
+                      }
+                      aria-label="Marks per question"
+                      className="w-20 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-extrabold text-[#0B1221] outline-none focus:border-emerald-600"
+                    />
+                  </div>
+                </div>
+                {editingId ? (
+                  <label className="flex items-center gap-2 text-[11px] font-semibold text-emerald-900 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.applyMarksToAll}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, applyMarksToAll: e.target.checked }))
+                      }
+                      className="h-3.5 w-3.5 accent-emerald-600"
+                    />
+                    Apply <strong>{form.marksPerQuestion}</strong> mark
+                    {Number(form.marksPerQuestion) === 1 ? "" : "s"}/Q to all existing questions in
+                    this exam right now
+                  </label>
+                ) : (
+                  <p className="text-[11px] text-emerald-800/80">
+                    {form.copyFromExamId
+                      ? `All copied questions will automatically be set to ${form.marksPerQuestion} mark${Number(form.marksPerQuestion) === 1 ? "" : "s"}/Q.`
+                      : "You can also adjust marks anytime in the Questions Bank."}
+                  </p>
+                )}
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2 rounded-2xl border border-indigo-200 bg-indigo-50/50 p-3.5">

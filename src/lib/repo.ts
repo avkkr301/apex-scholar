@@ -605,12 +605,35 @@ export async function deleteAllQuestions(examId: string): Promise<number> {
   return count ?? 0;
 }
 
+export async function updateAllQuestionsMarks(
+  examId: string,
+  marks: number
+): Promise<{ updatedCount: number; totalMarks: number }> {
+  const sb = getSupabaseAdmin();
+  const safeMarks = Number(marks);
+  if (!Number.isFinite(safeMarks) || safeMarks <= 0 || safeMarks > 100) {
+    throw new Error("Marks per question must be between 0.25 and 100.");
+  }
+  const { data, error } = await sb
+    .from("questions")
+    .update({ marks: safeMarks })
+    .eq("exam_id", examId)
+    .select("id");
+  if (error) throw new Error(error.message);
+  const updatedCount = data?.length ?? 0;
+  return {
+    updatedCount,
+    totalMarks: Number((updatedCount * safeMarks).toFixed(2)),
+  };
+}
+
 export async function copyQuestionsFromExam(
   sourceExamId: string,
   targetExamId: string,
   options?: {
     mode?: "append" | "replace";
     questionIds?: string[];
+    marksOverride?: number;
   }
 ): Promise<Question[]> {
   if (sourceExamId === targetExamId) {
@@ -632,13 +655,20 @@ export async function copyQuestionsFromExam(
     await deleteAllQuestions(targetExamId);
   }
 
+  const override =
+    options?.marksOverride !== undefined &&
+    Number.isFinite(options.marksOverride) &&
+    options.marksOverride > 0
+      ? options.marksOverride
+      : null;
+
   return addQuestions(
     targetExamId,
     selected.map((q) => ({
       text: q.text,
       options: q.options,
       correctOption: q.correctOption,
-      marks: q.marks,
+      marks: override ?? q.marks,
       explanation: q.explanation,
     }))
   );
@@ -1036,6 +1066,7 @@ export async function countNewContactMessages(): Promise<number> {
 }
 
 export async function createContactMessage(input: {
+  userId?: string;
   name: string;
   replyContact: string;
   regNo?: string;
@@ -1048,41 +1079,111 @@ export async function createContactMessage(input: {
   const year = new Date().getFullYear();
   const ticketId = `SUP-${year}-${shortCode}${Date.now().toString().slice(-3)}`;
 
+  const payload: Record<string, unknown> = {
+    ticket_id: ticketId,
+    name: input.name,
+    reply_contact: input.replyContact,
+    reg_no: input.regNo || null,
+    category: input.category,
+    subject: input.subject,
+    message: input.message,
+    status: "NEW",
+  };
+  if (input.userId) payload.user_id = input.userId;
+
+  let res = await sb.from("contact_messages").insert(payload).select("*").single();
+  // Graceful fallback if optional user_id migration hasn't run yet
+  if (res.error && res.error.message?.includes("user_id")) {
+    delete payload.user_id;
+    res = await sb.from("contact_messages").insert(payload).select("*").single();
+  }
+  if (res.error) throw new Error(res.error.message);
+  return mapContactMessage(res.data);
+}
+
+export async function listContactMessagesByUser(userId: string): Promise<ContactMessage[]> {
+  const sb = getSupabaseAdmin();
   const { data, error } = await sb
     .from("contact_messages")
-    .insert({
-      ticket_id: ticketId,
-      name: input.name,
-      reply_contact: input.replyContact,
-      reg_no: input.regNo || null,
-      category: input.category,
-      subject: input.subject,
-      message: input.message,
-      status: "NEW",
-    })
     .select("*")
-    .single();
-  if (error) throw new Error(error.message);
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(20);
+  if (error) {
+    if (
+      error.message?.includes("contact_messages") ||
+      error.message?.includes("user_id") ||
+      error.code === "42P01"
+    ) {
+      return [];
+    }
+    throw new Error(error.message);
+  }
+  return (data ?? []).map(mapContactMessage);
+}
+
+export async function getContactMessageByTicket(
+  ticketId: string,
+  replyContact: string
+): Promise<ContactMessage | null> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("contact_messages")
+    .select("*")
+    .ilike("ticket_id", ticketId.trim())
+    .maybeSingle();
+  if (error) {
+    if (error.message?.includes("contact_messages") || error.code === "42P01") {
+      return null;
+    }
+    throw new Error(error.message);
+  }
+  if (!data) return null;
+
+  const stored = String(data.reply_contact ?? "").trim().toLowerCase();
+  const input = replyContact.trim().toLowerCase();
+  const storedDigits = stored.replace(/\D/g, "");
+  const inputDigits = input.replace(/\D/g, "");
+
+  const exactMatch = stored === input;
+  const phoneSuffixMatch =
+    storedDigits.length >= 6 &&
+    inputDigits.length >= 6 &&
+    storedDigits.slice(-10) === inputDigits.slice(-10);
+
+  if (!exactMatch && !phoneSuffixMatch) return null;
   return mapContactMessage(data);
 }
 
 export async function updateContactMessage(
   id: string,
-  patch: { status?: ContactMessageStatus; adminNote?: string }
+  patch: { status?: ContactMessageStatus; adminNote?: string; adminReply?: string }
 ): Promise<ContactMessage | null> {
   const sb = getSupabaseAdmin();
   const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (patch.status !== undefined) row.status = patch.status;
   if (patch.adminNote !== undefined) row.admin_note = patch.adminNote;
+  if (patch.adminReply !== undefined) {
+    row.admin_reply = patch.adminReply;
+    row.replied_at = patch.adminReply.trim().length > 0 ? new Date().toISOString() : null;
+  }
 
-  const { data, error } = await sb
+  let res = await sb
     .from("contact_messages")
     .update(row)
     .eq("id", id)
     .select("*")
     .maybeSingle();
-  if (error) throw new Error(error.message);
-  return data ? mapContactMessage(data) : null;
+  if (
+    res.error &&
+    (res.error.message?.includes("admin_reply") || res.error.message?.includes("replied_at"))
+  ) {
+    delete row.admin_reply;
+    delete row.replied_at;
+    res = await sb.from("contact_messages").update(row).eq("id", id).select("*").maybeSingle();
+  }
+  if (res.error) throw new Error(res.error.message);
+  return res.data ? mapContactMessage(res.data) : null;
 }
 
 export async function deleteContactMessage(id: string): Promise<boolean> {

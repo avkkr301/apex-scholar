@@ -22,6 +22,18 @@ export default function sitemap(): MetadataRoute.Sitemap {
       url: `${baseUrl}/practice`,
       lastModified,
       changeFrequency: "weekly",
+      priority: 0.85,
+    },
+    {
+      url: `${baseUrl}/guides`,
+      lastModified,
+      changeFrequency: "weekly",
+      priority: 0.8,
+    },
+    {
+      url: `${baseUrl}/faq`,
+      lastModified,
+      changeFrequency: "monthly",
       priority: 0.8,
     },
     {

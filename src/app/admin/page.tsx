@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { clearAuthCache } from "@/components/Navbar";
 import {
+  AlertTriangle,
   Award,
   BookOpenCheck,
   CheckCircle2,
@@ -18,12 +19,15 @@ import {
   QrCode,
   Radio,
   RefreshCw,
+  RotateCw,
   Search,
   ShieldCheck,
   Trophy,
   Users,
   X,
   XCircle,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { AdminExamsTab, type AdminExamRow } from "@/components/admin/AdminExamsTab";
 import { AdminMessagesTab } from "@/components/admin/AdminMessagesTab";
@@ -89,10 +93,18 @@ export default function AdminPortalPage() {
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [screenshotModal, setScreenshotModal] = useState<AdminRegRow | null>(null);
+  const [imgZoom, setImgZoom] = useState(1);
+  const [imgRotate, setImgRotate] = useState(0);
   const [rejectModal, setRejectModal] = useState<AdminRegRow | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+
+  const openScreenshot = (reg: AdminRegRow) => {
+    setImgZoom(1);
+    setImgRotate(0);
+    setScreenshotModal(reg);
+  };
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -206,6 +218,29 @@ export default function AdminPortalPage() {
   });
 
   const pendingQueue = data.registrations.filter((r) => r.status === "PENDING_APPROVAL");
+
+  // Detect duplicate UTR numbers across registrations to prevent reused screenshot fraud
+  const duplicateUtrCounts = new Map<string, number>();
+  for (const r of data.registrations) {
+    const key = r.utrNumber?.trim().toUpperCase();
+    if (key && key.length >= 4) {
+      duplicateUtrCounts.set(key, (duplicateUtrCounts.get(key) ?? 0) + 1);
+    }
+  }
+  const getDuplicateUtrCount = (utr?: string) => {
+    const key = utr?.trim().toUpperCase();
+    if (!key || key.length < 4) return 0;
+    const count = duplicateUtrCounts.get(key) ?? 0;
+    return count > 1 ? count : 0;
+  };
+
+  const QUICK_REJECT_REASONS = [
+    "Blurry or unreadable screenshot. Please upload a clear full image.",
+    "UTR / Transaction ID is missing or cropped. Please re-upload showing the full receipt.",
+    "Amount paid does not match the exact exam fee. Please check and upload valid proof.",
+    "Payment status shows pending or failed. Please upload after payment succeeds.",
+    "Duplicate screenshot or UTR already used on another registration.",
+  ];
 
   const navItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -380,7 +415,7 @@ export default function AdminPortalPage() {
                         className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/40 p-4"
                       >
                         <div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-mono text-xs font-extrabold text-[#2B4EFF]">
                               {reg.regNo}
                             </span>
@@ -390,6 +425,12 @@ export default function AdminPortalPage() {
                             <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-bold text-slate-700">
                               {formatINR(reg.feeAmount)}
                             </span>
+                            {getDuplicateUtrCount(reg.utrNumber) > 0 && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-rose-300 bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                                <AlertTriangle className="h-3 w-3" />
+                                Duplicate UTR (×{getDuplicateUtrCount(reg.utrNumber)})
+                              </span>
+                            )}
                           </div>
                           <p className="mt-0.5 text-[11px] text-slate-600">
                             {reg.examTitle} • {reg.student?.college}
@@ -399,7 +440,7 @@ export default function AdminPortalPage() {
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => setScreenshotModal(reg)}
+                            onClick={() => openScreenshot(reg)}
                             className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
                           >
                             <Eye className="h-3.5 w-3.5" /> View Receipt
@@ -553,16 +594,24 @@ export default function AdminPortalPage() {
                             </td>
                             <td className="px-4 py-3 align-top">
                               {reg.utrNumber ? (
-                                <p className="font-mono text-[11px] font-bold text-slate-700">
-                                  UTR: {reg.utrNumber}
-                                </p>
+                                <div className="space-y-1">
+                                  <p className="font-mono text-[11px] font-bold text-slate-700">
+                                    UTR: {reg.utrNumber}
+                                  </p>
+                                  {getDuplicateUtrCount(reg.utrNumber) > 0 && (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-rose-300 bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                                      <AlertTriangle className="h-2.5 w-2.5" />
+                                      Duplicate UTR (×{getDuplicateUtrCount(reg.utrNumber)})
+                                    </span>
+                                  )}
+                                </div>
                               ) : (
                                 <p className="text-[11px] text-slate-400">No UTR</p>
                               )}
                               {reg.screenshotFilename ? (
                                 <button
                                   type="button"
-                                  onClick={() => setScreenshotModal(reg)}
+                                  onClick={() => openScreenshot(reg)}
                                   className="mt-1 inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2 py-1 text-[11px] font-bold text-[#2B4EFF] hover:bg-indigo-100"
                                 >
                                   <Eye className="h-3 w-3" /> View Screenshot
@@ -700,13 +749,64 @@ export default function AdminPortalPage() {
               </button>
             </div>
 
+            {getDuplicateUtrCount(screenshotModal.utrNumber) > 0 && (
+              <div className="mb-3 flex items-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-800">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+                Warning: UTR <span className="font-mono">{screenshotModal.utrNumber}</span> appears
+                on {getDuplicateUtrCount(screenshotModal.utrNumber)} registrations. Verify carefully
+                before approving!
+              </div>
+            )}
+
             {screenshotModal.screenshotFilename ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={`/api/uploads/${encodeURIComponent(screenshotModal.screenshotFilename)}`}
-                alt="Payment receipt"
-                className="mx-auto max-h-[60vh] rounded-2xl border border-slate-200 object-contain"
-              />
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setImgZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                  >
+                    <ZoomOut className="h-3.5 w-3.5" /> Zoom Out
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImgZoom(1);
+                      setImgRotate(0);
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    {Math.round(imgZoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setImgZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                  >
+                    <ZoomIn className="h-3.5 w-3.5" /> Zoom In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setImgRotate((r) => (r + 90) % 360)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-bold text-[#2B4EFF] hover:bg-indigo-100"
+                  >
+                    <RotateCw className="h-3.5 w-3.5" /> Rotate 90°
+                  </button>
+                </div>
+
+                <div className="flex max-h-[58vh] items-center justify-center overflow-auto rounded-2xl border border-slate-200 bg-slate-100 p-4">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={`/api/uploads/${encodeURIComponent(screenshotModal.screenshotFilename)}`}
+                    alt="Payment receipt"
+                    style={{
+                      transform: `scale(${imgZoom}) rotate(${imgRotate}deg)`,
+                      transformOrigin: "center center",
+                    }}
+                    className="max-h-[52vh] rounded-xl object-contain transition-transform duration-200"
+                  />
+                </div>
+              </div>
             ) : (
               <p className="py-12 text-center text-sm text-slate-500">No screenshot uploaded.</p>
             )}
@@ -746,12 +846,24 @@ export default function AdminPortalPage() {
               {rejectModal.regNo} ({rejectModal.student?.name}). The student will see your note and
               immediately get a <strong>Re-upload Screenshot</strong> button.
             </p>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {QUICK_REJECT_REASONS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setRejectReason(preset)}
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-left text-[11px] font-semibold text-rose-800 transition hover:bg-rose-100"
+                >
+                  {preset.split(".")[0]}
+                </button>
+              ))}
+            </div>
             <textarea
               rows={3}
               value={rejectReason}
               onChange={(e) => setRejectReason(e.target.value)}
-              placeholder="e.g. UTR number is cropped or amount does not match ₹199. Please re-upload a clear full screenshot."
-              className="mt-4 w-full rounded-xl border border-slate-300 p-3 text-xs outline-none focus:border-rose-500"
+              placeholder="Or type a custom note for the student..."
+              className="mt-3 w-full rounded-xl border border-slate-300 p-3 text-xs outline-none focus:border-rose-500"
             />
             <div className="mt-4 flex justify-end gap-2">
               <button

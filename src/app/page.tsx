@@ -35,6 +35,7 @@ import { formatDateTime, formatINR, getExamStatusMeta } from "@/lib/format";
 import { getConfiguredSiteUrl, SEO_CONFIG } from "@/lib/seo";
 import { Navbar } from "@/components/Navbar";
 import { SiteFooter } from "@/components/SiteFooter";
+import { ExamDetailsModal } from "@/components/ExamDetailsModal";
 
 async function LandingContent() {
   await connection();
@@ -84,16 +85,24 @@ async function LandingContent() {
         name: settings.siteName,
         description: SEO_CONFIG.description,
         ...(siteUrl ? { url: siteUrl } : {}),
-        ...(settings.contactEmail || settings.contactPhone
+        ...(settings.contactPhone
           ? {
               contactPoint: {
                 "@type": "ContactPoint",
                 contactType: "customer support",
-                ...(settings.contactEmail ? { email: settings.contactEmail } : {}),
-                ...(settings.contactPhone ? { telephone: settings.contactPhone } : {}),
+                telephone: settings.contactPhone,
+                ...(siteUrl ? { url: `${siteUrl}/contact` } : {}),
               },
             }
-          : {}),
+          : siteUrl
+            ? {
+                contactPoint: {
+                  "@type": "ContactPoint",
+                  contactType: "customer support",
+                  url: `${siteUrl}/contact`,
+                },
+              }
+            : {}),
       },
       {
         "@type": "WebSite",
@@ -365,6 +374,27 @@ async function LandingContent() {
                           </span>
                         </div>
                       </div>
+
+                      <ExamDetailsModal
+                        exam={{
+                          id: exam.id,
+                          code: exam.code,
+                          title: exam.title,
+                          category: exam.category,
+                          description: exam.description,
+                          examDate: exam.examDate,
+                          durationMinutes: exam.durationMinutes,
+                          fee: exam.fee,
+                          prizeAmount: exam.prizeAmount,
+                          prizeDetails: exam.prizeDetails,
+                          negativeMarks: exam.negativeMarks,
+                          passingPercentage: exam.passingPercentage,
+                          maxTabSwitches: exam.maxTabSwitches,
+                          plannedQuestions: exam.plannedQuestions,
+                          plannedMarks: exam.plannedMarks,
+                          instructions: exam.instructions,
+                        }}
+                      />
 
                       {exam.topper && (
                         <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">

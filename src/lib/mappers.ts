@@ -106,6 +106,7 @@ export function mapContactMessage(row: Row): ContactMessage {
   return {
     id: String(row.id),
     ticketId: String(row.ticket_id ?? ""),
+    userId: row.user_id ? String(row.user_id) : undefined,
     name: String(row.name ?? ""),
     replyContact: String(row.reply_contact ?? ""),
     regNo: row.reg_no ? String(row.reg_no) : undefined,
@@ -113,6 +114,8 @@ export function mapContactMessage(row: Row): ContactMessage {
     subject: String(row.subject ?? ""),
     message: String(row.message ?? ""),
     status,
+    adminReply: row.admin_reply ? String(row.admin_reply) : undefined,
+    repliedAt: row.replied_at ? String(row.replied_at) : undefined,
     adminNote: row.admin_note ? String(row.admin_note) : undefined,
     createdAt: String(row.created_at ?? new Date().toISOString()),
     updatedAt: String(row.updated_at ?? new Date().toISOString()),

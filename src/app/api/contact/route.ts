@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createContactMessage } from "@/lib/repo";
+import { getSession } from "@/lib/session";
 
 const ALLOWED_CATEGORIES = [
   "Payment / Screenshot Issue",
@@ -31,7 +32,37 @@ const contactSchema = z.object({
   website: z.string().optional().default(""),
 });
 
+// Lightweight per-instance IP rate limiter (max 5 submissions per 10 minutes)
+const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
+const RATE_LIMIT_MAX = 5;
+const submissionBuckets = new Map<string, number[]>();
+
+function isRateLimited(key: string): boolean {
+  const now = Date.now();
+  const recent = (submissionBuckets.get(key) ?? []).filter(
+    (ts) => now - ts < RATE_LIMIT_WINDOW_MS
+  );
+  if (recent.length >= RATE_LIMIT_MAX) {
+    submissionBuckets.set(key, recent);
+    return true;
+  }
+  recent.push(now);
+  submissionBuckets.set(key, recent);
+  // Keep map small
+  if (submissionBuckets.size > 500) {
+    for (const [k, v] of submissionBuckets.entries()) {
+      const alive = v.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+      if (alive.length === 0) submissionBuckets.delete(k);
+      else submissionBuckets.set(k, alive);
+    }
+  }
+  return false;
+}
+
 export async function POST(req: Request) {
+  const forwarded = req.headers.get("x-forwarded-for");
+  const clientIp = (forwarded?.split(",")[0] ?? req.headers.get("x-real-ip") ?? "anon").trim();
+
   const body = await req.json().catch(() => null);
   const parsed = contactSchema.safeParse(body);
   if (!parsed.success) {
@@ -49,8 +80,20 @@ export async function POST(req: Request) {
     });
   }
 
+  if (isRateLimited(clientIp)) {
+    return NextResponse.json(
+      {
+        error:
+          "You have submitted several messages recently. Please wait a few minutes before sending another.",
+      },
+      { status: 429 }
+    );
+  }
+
   try {
+    const session = await getSession().catch(() => null);
     const saved = await createContactMessage({
+      userId: session?.userId,
       name: parsed.data.name,
       replyContact: parsed.data.replyContact,
       regNo: parsed.data.regNo.trim().toUpperCase() || undefined,

@@ -208,6 +208,7 @@ export type ContactMessageStatus = "NEW" | "IN_REVIEW" | "RESOLVED";
 export interface ContactMessage {
   id: string;
   ticketId: string;
+  userId?: string;
   name: string;
   replyContact: string;
   regNo?: string;
@@ -215,6 +216,8 @@ export interface ContactMessage {
   subject: string;
   message: string;
   status: ContactMessageStatus;
+  adminReply?: string;
+  repliedAt?: string;
   adminNote?: string;
   createdAt: string;
   updatedAt: string;

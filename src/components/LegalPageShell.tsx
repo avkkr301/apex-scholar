@@ -58,7 +58,11 @@ export function LegalPageShell({
               <FileText className="h-3.5 w-3.5" /> Quick Links
             </p>
             <nav className="space-y-1">
-              {LEGAL_LINKS.map((item) => {
+              {[
+                { href: "/faq", label: "FAQ" },
+                { href: "/guides", label: "Exam Prep Guides" },
+                ...LEGAL_LINKS,
+              ].map((item) => {
                 const active = activePath === item.href;
                 return (
                   <Link

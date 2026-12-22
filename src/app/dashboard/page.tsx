@@ -21,6 +21,7 @@ import {
   Play,
   RefreshCw,
   Search,
+  Share2,
   ShieldCheck,
   Target,
   Trophy,
@@ -913,9 +914,26 @@ function StudentDashboardContent() {
                             </div>
 
                             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-emerald-200/70 pt-3.5">
-                              <span className="text-[11px] font-bold text-emerald-800">
-                                Your seat is locked &amp; verified.
-                              </span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-[11px] font-bold text-emerald-800">
+                                  Your seat is locked &amp; verified.
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const url = `${window.location.origin}/signup?examId=${exam.id}`;
+                                    const text = `I'm registered for ${exam.title} (${exam.code}) on Apex Scholar Arena! Topper wins ${formatINR(exam.prizeAmount)}. Join me:\n${url}`;
+                                    window.open(
+                                      `https://wa.me/?text=${encodeURIComponent(text)}`,
+                                      "_blank",
+                                      "noopener,noreferrer"
+                                    );
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[10px] font-bold text-emerald-800 transition hover:bg-emerald-100"
+                                >
+                                  <Share2 className="h-3 w-3" /> Invite Friends
+                                </button>
+                              </div>
                               {inProgress ? (
                                 <Link
                                   href={`/exam/${exam.id}`}

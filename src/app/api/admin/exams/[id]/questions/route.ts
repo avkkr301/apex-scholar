@@ -12,12 +12,13 @@ const singleQuestionSchema = z.object({
     D: z.string().trim().min(1, "Option D is required"),
   }),
   correctOption: z.enum(["A", "B", "C", "D"]),
-  marks: z.number().positive().max(100).default(4),
+  marks: z.number().positive().max(100).optional(),
   explanation: z.string().trim().max(500).optional(),
 });
 
 const bulkSchema = z.object({
   bulk: z.array(singleQuestionSchema).min(1).max(200),
+  overrideMarks: z.number().positive().max(100).optional(),
 });
 
 export async function GET(
@@ -50,6 +51,9 @@ export async function POST(
   const isBulk = body && Array.isArray(body.bulk);
 
   try {
+    const existing = await listQuestions(id);
+    const defaultMarks = existing[0]?.marks ?? 1;
+
     if (isBulk) {
       const parsed = bulkSchema.safeParse(body);
       if (!parsed.success) {
@@ -58,7 +62,12 @@ export async function POST(
           { status: 400 }
         );
       }
-      const added = await addQuestions(id, parsed.data.bulk);
+      const override = parsed.data.overrideMarks;
+      const items = parsed.data.bulk.map((q) => ({
+        ...q,
+        marks: override && override > 0 ? override : q.marks ?? defaultMarks,
+      }));
+      const added = await addQuestions(id, items);
       return jsonNoStore({ questions: added, addedCount: added.length }, { status: 201 });
     }
 
@@ -70,7 +79,9 @@ export async function POST(
       );
     }
 
-    const added = await addQuestions(id, [parsed.data]);
+    const added = await addQuestions(id, [
+      { ...parsed.data, marks: parsed.data.marks ?? defaultMarks },
+    ]);
     return jsonNoStore({ question: added[0] }, { status: 201 });
   } catch (err) {
     return NextResponse.json(

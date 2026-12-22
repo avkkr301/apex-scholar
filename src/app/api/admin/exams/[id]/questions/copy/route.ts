@@ -7,6 +7,7 @@ const copySchema = z.object({
   sourceExamId: z.string().trim().min(1, "Select a source exam."),
   mode: z.enum(["append", "replace"]).default("append"),
   questionIds: z.array(z.string().min(1)).optional(),
+  marksOverride: z.number().positive().max(100).optional(),
 });
 
 export async function POST(
@@ -42,6 +43,7 @@ export async function POST(
     const copied = await copyQuestionsFromExam(sourceExam.id, targetExam.id, {
       mode: parsed.data.mode,
       questionIds: parsed.data.questionIds,
+      marksOverride: parsed.data.marksOverride,
     });
 
     return jsonNoStore({
