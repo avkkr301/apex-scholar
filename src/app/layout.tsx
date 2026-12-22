@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
 import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
 import { SEO_CONFIG, getConfiguredSiteUrl, getMetadataBase } from "@/lib/seo";
 import "./globals.css";
@@ -79,6 +80,18 @@ export default function RootLayout({
       className={`${plusJakarta.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-[#F7F8FC] text-[#0B1221] font-sans overflow-x-hidden">
+        <Script
+          async
+          src="https://www.googletagmanager.com/gtm.js?id=GTM-TJBZDZ6K"
+          strategy="afterInteractive"
+        />
+        <Script id="google-tag-init" strategy="afterInteractive">
+          {`
+            window.dataLayer = window.dataLayer || [];
+            function gtag(){dataLayer.push(arguments);}
+            gtag('js', new Date());
+          `}
+        </Script>
         {children}
       </body>
     </html>
