@@ -32,7 +32,6 @@ export function AdminSettingsTab({
     upiNotePrefix: settings.upiNotePrefix,
     upiAmountMode: (settings.upiAmountMode ?? "EXAM_AUTO") as "EXAM_AUTO" | "CUSTOM",
     upiCustomAmount: settings.upiCustomAmount ?? 0,
-    contactEmail: settings.contactEmail,
     contactPhone: settings.contactPhone,
     defaultMaxTabSwitches: settings.defaultMaxTabSwitches,
     rulesText: settings.rules.join("\n"),
@@ -128,7 +127,6 @@ export function AdminSettingsTab({
         upiNotePrefix: form.upiNotePrefix.trim(),
         upiAmountMode: form.upiAmountMode,
         upiCustomAmount: Math.max(0, Number(form.upiCustomAmount) || 0),
-        contactEmail: form.contactEmail.trim(),
         contactPhone: form.contactPhone.trim(),
         defaultMaxTabSwitches: Number(form.defaultMaxTabSwitches),
         rules: form.rulesText
@@ -444,19 +442,7 @@ export function AdminSettingsTab({
             />
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                Contact Email <span className="font-normal text-slate-400">(Optional)</span>
-              </label>
-              <input
-                type="email"
-                value={form.contactEmail}
-                onChange={(e) => setForm((f) => ({ ...f, contactEmail: e.target.value }))}
-                placeholder="Optional"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
+          <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-700">
                 Contact Phone <span className="font-normal text-slate-400">(Optional)</span>
@@ -465,7 +451,7 @@ export function AdminSettingsTab({
                 type="text"
                 value={form.contactPhone}
                 onChange={(e) => setForm((f) => ({ ...f, contactPhone: e.target.value }))}
-                placeholder="Optional"
+                placeholder="Optional helpline number"
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
@@ -486,6 +472,10 @@ export function AdminSettingsTab({
               />
             </div>
           </div>
+          <p className="text-[11px] text-slate-500">
+            Student inquiries are received through the <strong>/contact</strong> form and stored in
+            the <strong>Messages</strong> tab (no email support needed).
+          </p>
 
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">

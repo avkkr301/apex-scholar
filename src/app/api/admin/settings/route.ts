@@ -23,12 +23,6 @@ const settingsSchema = z.object({
   upiNotePrefix: z.string().trim().min(2).max(20),
   upiAmountMode: z.enum(["EXAM_AUTO", "CUSTOM"]).default("EXAM_AUTO"),
   upiCustomAmount: z.number().min(0).max(100000).default(0),
-  contactEmail: z
-    .string()
-    .trim()
-    .refine((v) => v === "" || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), "Enter a valid email or leave blank")
-    .optional()
-    .default(""),
   contactPhone: z.string().trim().max(30).optional().default(""),
   defaultMaxTabSwitches: z.number().int().min(1).max(10),
   rules: z.array(z.string().trim().min(2).max(300)).min(1).max(12),
@@ -48,7 +42,7 @@ export async function PUT(req: Request) {
   }
 
   try {
-    const updated = await updateSettings(parsed.data);
+    const updated = await updateSettings({ ...parsed.data, contactEmail: "" });
     revalidatePath("/");
     const previewAmount =
       updated.upiAmountMode === "CUSTOM" && (updated.upiCustomAmount ?? 0) > 0

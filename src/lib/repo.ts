@@ -1,6 +1,7 @@
 import { getSupabaseAdmin, SCREENSHOT_BUCKET } from "./supabase";
 import {
   mapAttempt,
+  mapContactMessage,
   mapExam,
   mapProfile,
   mapQuestion,
@@ -10,6 +11,8 @@ import {
   mapViolation,
 } from "./mappers";
 import type {
+  ContactMessage,
+  ContactMessageStatus,
   Exam,
   ExamAttempt,
   ExamResult,
@@ -38,8 +41,8 @@ const DEFAULT_SETTINGS: SiteSettings = {
   upiNotePrefix: "APEXEXAM",
   upiAmountMode: "EXAM_AUTO",
   upiCustomAmount: 0,
-  contactEmail: "support@apexscholar.in",
-  contactPhone: "+91 98765 43210",
+  contactEmail: "",
+  contactPhone: "",
   defaultMaxTabSwitches: 3,
   rules: [
     "No AI tools (ChatGPT, Gemini, Copilot, etc.), search engines, or external notes allowed.",
@@ -995,4 +998,99 @@ export async function gradeExamAndSaveResultsInDb(examId: string): Promise<ExamR
 
   await updateExam(examId, { resultsGeneratedAt: nowIso });
   return [];
+}
+
+// ============================================================================
+// CONTACT US MESSAGES (Admin Inbox)
+// ============================================================================
+
+export async function listContactMessages(): Promise<ContactMessage[]> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("contact_messages")
+    .select("*")
+    .order("created_at", { ascending: false });
+  if (error) {
+    // Gracefully return empty if migration hasn't been executed yet
+    if (error.message?.includes("contact_messages") || error.code === "42P01") {
+      return [];
+    }
+    throw new Error(error.message);
+  }
+  return (data ?? []).map(mapContactMessage);
+}
+
+export async function countNewContactMessages(): Promise<number> {
+  const sb = getSupabaseAdmin();
+  const { count, error } = await sb
+    .from("contact_messages")
+    .select("id", { count: "exact", head: true })
+    .eq("status", "NEW");
+  if (error) {
+    if (error.message?.includes("contact_messages") || error.code === "42P01") {
+      return 0;
+    }
+    return 0;
+  }
+  return count ?? 0;
+}
+
+export async function createContactMessage(input: {
+  name: string;
+  replyContact: string;
+  regNo?: string;
+  category: string;
+  subject: string;
+  message: string;
+}): Promise<ContactMessage> {
+  const sb = getSupabaseAdmin();
+  const shortCode = Math.random().toString(36).slice(2, 6).toUpperCase();
+  const year = new Date().getFullYear();
+  const ticketId = `SUP-${year}-${shortCode}${Date.now().toString().slice(-3)}`;
+
+  const { data, error } = await sb
+    .from("contact_messages")
+    .insert({
+      ticket_id: ticketId,
+      name: input.name,
+      reply_contact: input.replyContact,
+      reg_no: input.regNo || null,
+      category: input.category,
+      subject: input.subject,
+      message: input.message,
+      status: "NEW",
+    })
+    .select("*")
+    .single();
+  if (error) throw new Error(error.message);
+  return mapContactMessage(data);
+}
+
+export async function updateContactMessage(
+  id: string,
+  patch: { status?: ContactMessageStatus; adminNote?: string }
+): Promise<ContactMessage | null> {
+  const sb = getSupabaseAdmin();
+  const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (patch.status !== undefined) row.status = patch.status;
+  if (patch.adminNote !== undefined) row.admin_note = patch.adminNote;
+
+  const { data, error } = await sb
+    .from("contact_messages")
+    .update(row)
+    .eq("id", id)
+    .select("*")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapContactMessage(data) : null;
+}
+
+export async function deleteContactMessage(id: string): Promise<boolean> {
+  const sb = getSupabaseAdmin();
+  const { error, count } = await sb
+    .from("contact_messages")
+    .delete({ count: "exact" })
+    .eq("id", id);
+  if (error) throw new Error(error.message);
+  return (count ?? 0) > 0;
 }

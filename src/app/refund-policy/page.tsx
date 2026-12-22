@@ -76,8 +76,9 @@ export default function RefundPolicyPage() {
           <Link href="/contact" className="font-semibold text-[#2B4EFF] hover:underline">
             Contact Us
           </Link>{" "}
-          page with your Registration Number, email address, and bank UTR(s). Approved refunds are
-          typically processed within <strong>5–7 business days</strong> to the original UPI account.
+          page form with your Registration Number, reply mobile number, and bank UTR(s). Approved
+          refunds are typically processed within <strong>5–7 business days</strong> to the original
+          UPI account.
         </p>
       </LegalSection>
     </LegalPageShell>

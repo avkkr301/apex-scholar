@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowLeft, FileText, ShieldCheck } from "lucide-react";
 import { Navbar } from "./Navbar";
+import { SiteFooter } from "./SiteFooter";
 
 export const LEGAL_LINKS = [
   { href: "/about", label: "About Us" },
@@ -16,6 +17,7 @@ interface LegalPageShellProps {
   subtitle: string;
   lastUpdated?: string;
   activePath: string;
+  contactPhone?: string;
   children: React.ReactNode;
 }
 
@@ -24,6 +26,7 @@ export function LegalPageShell({
   subtitle,
   lastUpdated = "December 22, 2026",
   activePath,
+  contactPhone,
   children,
 }: LegalPageShellProps) {
   return (
@@ -81,24 +84,7 @@ export function LegalPageShell({
         </article>
       </main>
 
-      <footer className="mt-auto border-t border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-7 text-xs text-slate-500 sm:px-6 lg:px-8">
-          <p className="font-bold text-[#0B1221]">
-            © {new Date().getFullYear()} Apex Scholar Arena. All rights reserved.
-          </p>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            {LEGAL_LINKS.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                className="font-semibold text-slate-600 hover:text-[#2B4EFF] hover:underline"
-              >
-                {item.label}
-              </Link>
-            ))}
-          </div>
-        </div>
-      </footer>
+      <SiteFooter contactPhone={contactPhone} />
     </div>
   );
 }

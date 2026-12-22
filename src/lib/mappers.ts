@@ -1,5 +1,7 @@
 import type {
   AttemptStatus,
+  ContactMessage,
+  ContactMessageStatus,
   Exam,
   ExamAttempt,
   ExamResult,
@@ -92,6 +94,26 @@ export function mapExam(row: Row): Exam {
     resultsPublished: Boolean(row.results_published),
     resultsGeneratedAt: row.results_generated_at ? String(row.results_generated_at) : undefined,
     broadcastMessage: row.broadcast_message ? String(row.broadcast_message) : null,
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+    updatedAt: String(row.updated_at ?? new Date().toISOString()),
+  };
+}
+
+export function mapContactMessage(row: Row): ContactMessage {
+  const statusRaw = String(row.status ?? "NEW");
+  const status: ContactMessageStatus =
+    statusRaw === "IN_REVIEW" || statusRaw === "RESOLVED" ? statusRaw : "NEW";
+  return {
+    id: String(row.id),
+    ticketId: String(row.ticket_id ?? ""),
+    name: String(row.name ?? ""),
+    replyContact: String(row.reply_contact ?? ""),
+    regNo: row.reg_no ? String(row.reg_no) : undefined,
+    category: String(row.category ?? "General Inquiry"),
+    subject: String(row.subject ?? ""),
+    message: String(row.message ?? ""),
+    status,
+    adminNote: row.admin_note ? String(row.admin_note) : undefined,
     createdAt: String(row.created_at ?? new Date().toISOString()),
     updatedAt: String(row.updated_at ?? new Date().toISOString()),
   };

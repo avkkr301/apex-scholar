@@ -7,7 +7,6 @@ import {
   listResults,
   updateExam,
 } from "@/lib/repo";
-import { sendResultPublishedEmail } from "@/lib/email";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 
 const schema = z.object({
@@ -45,25 +44,6 @@ export async function PATCH(req: Request) {
     revalidatePath("/");
 
     const allRes = await listResults({ examId: exam.id });
-
-    // Best-effort result emails (silently no-ops if Resend env vars are not set)
-    if (parsed.data.published && allRes.length > 0) {
-      Promise.allSettled(
-        allRes.map((r) =>
-          sendResultPublishedEmail({
-            to: r.email,
-            studentName: r.studentName,
-            examTitle: exam.title,
-            regNo: r.regNo,
-            rank: r.rank,
-            totalParticipants: r.totalParticipants,
-            score: r.score,
-            totalMarks: r.totalMarks,
-            accuracy: r.accuracy,
-          })
-        )
-      ).catch(() => {});
-    }
 
     return jsonNoStore({
       exam: updated,

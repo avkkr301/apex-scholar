@@ -203,6 +203,23 @@ export interface ExamResult {
   generatedAt: string;
 }
 
+export type ContactMessageStatus = "NEW" | "IN_REVIEW" | "RESOLVED";
+
+export interface ContactMessage {
+  id: string;
+  ticketId: string;
+  name: string;
+  replyContact: string;
+  regNo?: string;
+  category: string;
+  subject: string;
+  message: string;
+  status: ContactMessageStatus;
+  adminNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Database {
   meta: {
     regSeq: number;

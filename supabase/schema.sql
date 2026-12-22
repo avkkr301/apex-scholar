@@ -1059,5 +1059,40 @@ ON CONFLICT (exam_id, question_order) DO NOTHING;
 -- WHERE email = 'avkkr301@gmail.com';
 --
 -- ============================================================================
+-- 9. CONTACT US MESSAGES (ADMIN INBOX)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.contact_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  ticket_id TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  reply_contact TEXT NOT NULL,
+  reg_no TEXT,
+  category TEXT NOT NULL DEFAULT 'General Inquiry',
+  subject TEXT NOT NULL,
+  message TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'NEW' CHECK (status IN ('NEW', 'IN_REVIEW', 'RESOLVED')),
+  admin_note TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_contact_messages_status_created
+  ON public.contact_messages (status, created_at DESC);
+
+ALTER TABLE public.contact_messages ENABLE ROW LEVEL SECURITY;
+
+-- Only admins can view/manage submitted messages; public form submits via service_role API
+DROP POLICY IF EXISTS "contact_messages_admin_all" ON public.contact_messages;
+CREATE POLICY "contact_messages_admin_all"
+  ON public.contact_messages FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+GRANT ALL ON TABLE public.contact_messages TO service_role;
+
+-- Optional: clear default email from site_settings since contact form replaces email support
+UPDATE public.site_settings SET contact_email = '' WHERE id = 1;
+
+-- ============================================================================
 -- DONE!
 -- ============================================================================

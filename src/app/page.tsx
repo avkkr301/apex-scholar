@@ -34,6 +34,7 @@ import {
 import { formatDateTime, formatINR, getExamStatusMeta } from "@/lib/format";
 import { getConfiguredSiteUrl, SEO_CONFIG } from "@/lib/seo";
 import { Navbar } from "@/components/Navbar";
+import { SiteFooter } from "@/components/SiteFooter";
 
 async function LandingContent() {
   await connection();
@@ -620,114 +621,11 @@ async function LandingContent() {
       </section>
 
       {/* FOOTER */}
-      <footer className="mt-auto border-t border-slate-200 bg-white">
-        <div className="mx-auto max-w-7xl px-4 py-10 text-xs text-slate-500 sm:px-6 lg:px-8">
-          <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="sm:col-span-2 lg:col-span-2">
-              <p className="text-sm font-extrabold text-[#0B1221]">{settings.siteName}</p>
-              <p className="mt-1 max-w-md leading-relaxed text-slate-500">{settings.tagline}</p>
-              {(settings.contactEmail || settings.contactPhone) && (
-                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600">
-                  {settings.contactEmail && (
-                    <a
-                      href={`mailto:${settings.contactEmail}`}
-                      className="font-semibold hover:text-[#2B4EFF] hover:underline"
-                    >
-                      {settings.contactEmail}
-                    </a>
-                  )}
-                  {settings.contactPhone && (
-                    <a
-                      href={`tel:${settings.contactPhone.replace(/\s+/g, "")}`}
-                      className="font-semibold hover:text-[#2B4EFF] hover:underline"
-                    >
-                      {settings.contactPhone}
-                    </a>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
-                Platform
-              </p>
-              <ul className="mt-3 space-y-2">
-                <li>
-                  <Link href="/#exams" className="font-semibold text-slate-600 hover:text-[#2B4EFF] hover:underline">
-                    Upcoming Exams
-                  </Link>
-                </li>
-                <li>
-                  <Link href="/practice" className="font-semibold text-slate-600 hover:text-[#2B4EFF] hover:underline">
-                    Practice Mock
-                  </Link>
-                </li>
-                <li>
-                  <Link href="/status" className="font-semibold text-[#2B4EFF] hover:underline">
-                    Track / Re-upload
-                  </Link>
-                </li>
-                <li>
-                  <Link href="/login" className="font-semibold text-slate-600 hover:text-[#2B4EFF] hover:underline">
-                    Login
-                  </Link>
-                </li>
-                <li>
-                  <Link href="/signup" className="font-semibold text-slate-600 hover:text-[#2B4EFF] hover:underline">
-                    Sign Up
-                  </Link>
-                </li>
-              </ul>
-            </div>
-
-            <div>
-              <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
-                Company &amp; Policies
-              </p>
-              <ul className="mt-3 space-y-2">
-                <li>
-                  <Link href="/about" className="font-semibold text-slate-600 hover:text-[#2B4EFF] hover:underline">
-                    About Us
-                  </Link>
-                </li>
-                <li>
-                  <Link href="/contact" className="font-semibold text-slate-600 hover:text-[#2B4EFF] hover:underline">
-                    Contact Us
-                  </Link>
-                </li>
-                <li>
-                  <Link href="/privacy-policy" className="font-semibold text-slate-600 hover:text-[#2B4EFF] hover:underline">
-                    Privacy Policy
-                  </Link>
-                </li>
-                <li>
-                  <Link href="/terms" className="font-semibold text-slate-600 hover:text-[#2B4EFF] hover:underline">
-                    Terms &amp; Conditions
-                  </Link>
-                </li>
-                <li>
-                  <Link href="/refund-policy" className="font-semibold text-slate-600 hover:text-[#2B4EFF] hover:underline">
-                    Refund Policy
-                  </Link>
-                </li>
-                <li>
-                  <Link href="/disclaimer" className="font-semibold text-slate-600 hover:text-[#2B4EFF] hover:underline">
-                    Disclaimer
-                  </Link>
-                </li>
-              </ul>
-            </div>
-          </div>
-
-          <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5 text-[11px] text-slate-400">
-            <p>
-              © {new Date().getFullYear()} {settings.siteName}. All rights reserved.
-            </p>
-            <p>Fair, merit-based online competitive examinations for college students.</p>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter
+        siteName={settings.siteName}
+        tagline={settings.tagline}
+        contactPhone={settings.contactPhone}
+      />
     </div>
   );
 }

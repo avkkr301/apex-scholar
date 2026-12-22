@@ -2,101 +2,57 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
-import { Clock, FileQuestion, Mail, Phone, ShieldAlert, Upload } from "lucide-react";
+import { Clock, FileQuestion, MessageSquareText, Phone, ShieldAlert, Upload } from "lucide-react";
 import { getSettings } from "@/lib/repo";
+import { ContactForm } from "@/components/ContactForm";
 import { LegalPageShell, LegalSection } from "@/components/LegalPageShell";
 import { buildPageMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = buildPageMetadata({
   title: "Contact Us",
   description:
-    "Get help with exam registration, UPI payment verification, screenshot re-uploads, refunds, or privacy requests at Apex Scholar Arena.",
+    "Send us a message directly through the Apex Scholar Arena contact form for help with exam registration, UPI verification, refunds, or privacy requests.",
   path: "/contact",
 });
 
 async function ContactDetails() {
   await connection();
   const settings = await getSettings();
-  const hasEmail = Boolean(settings.contactEmail?.trim());
   const hasPhone = Boolean(settings.contactPhone?.trim());
 
   return (
     <LegalPageShell
       title="Contact Us"
-      subtitle="Need help with exam registration, payment proof verification, results, or policies? Here is how to reach our team."
+      subtitle="Submit your question using our official contact form below. Every message goes straight to our admin team for review."
       activePath="/contact"
+      contactPhone={settings.contactPhone}
     >
-      <LegalSection heading="Support Channels">
-        {hasEmail || hasPhone ? (
-          <div className="grid gap-4 pt-1 sm:grid-cols-2">
-            {hasEmail && (
-              <a
-                href={`mailto:${settings.contactEmail}`}
-                className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-4 transition hover:border-[#2B4EFF]/40 hover:bg-[#2B4EFF]/5"
-              >
-                <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#2B4EFF]/10 text-[#2B4EFF]">
-                  <Mail className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    Email Support
-                  </p>
-                  <p className="mt-0.5 truncate text-sm font-extrabold text-[#0B1221]">
-                    {settings.contactEmail}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Include your Registration No. for faster help.
-                  </p>
-                </div>
-              </a>
-            )}
-            {hasPhone && (
-              <a
-                href={`tel:${settings.contactPhone.replace(/\s+/g, "")}`}
-                className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-4 transition hover:border-[#2B4EFF]/40 hover:bg-[#2B4EFF]/5"
-              >
-                <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-700">
-                  <Phone className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    Phone / Helpline
-                  </p>
-                  <p className="mt-0.5 text-sm font-extrabold text-[#0B1221]">
-                    {settings.contactPhone}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    For urgent exam-day or verification issues.
-                  </p>
-                </div>
-              </a>
-            )}
-          </div>
-        ) : (
-          <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 text-xs text-slate-600">
-            <p className="font-bold text-[#0B1221]">Online Help &amp; Self-Service</p>
-            <p className="mt-1">
-              Registered students can track verification status, check admin remarks, and re-upload
-              payment screenshots directly from their{" "}
-              <Link href="/dashboard" className="font-bold text-[#2B4EFF] hover:underline">
-                Student Dashboard
-              </Link>{" "}
-              or the{" "}
-              <Link href="/status" className="font-bold text-[#2B4EFF] hover:underline">
-                Track / Re-upload page
-              </Link>
-              . Direct email and phone contacts are published here whenever enabled by the exam
-              administrator.
-            </p>
-          </div>
-        )}
-
-        <div className="mt-3 flex items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50/70 px-4 py-3 text-xs font-medium text-indigo-900">
-          <Clock className="h-4 w-4 shrink-0 text-[#2B4EFF]" />
+      <LegalSection heading="Send Us a Message">
+        <div className="mb-4 flex items-center gap-2.5 rounded-xl border border-indigo-100 bg-indigo-50/70 px-4 py-3 text-xs font-medium text-indigo-900">
+          <MessageSquareText className="h-4 w-4 shrink-0 text-[#2B4EFF]" />
           <span>
-            Typical response time: <strong>24–48 business hours</strong> (priority support during
-            scheduled exam windows).
+            This form is the <strong>official way</strong> to reach our support team for payment
+            issues, refunds, technical help, results, or data requests.
           </span>
+        </div>
+
+        <ContactForm />
+
+        <div className="mt-4 flex flex-wrap items-center gap-3 text-xs text-slate-600">
+          <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 font-medium">
+            <Clock className="h-3.5 w-3.5 shrink-0 text-[#2B4EFF]" />
+            Typical response: <strong className="text-[#0B1221]">24–48 business hours</strong>
+          </span>
+
+          {hasPhone && (
+            <a
+              href={`tel:${settings.contactPhone.replace(/\s+/g, "")}`}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 font-bold text-emerald-800 transition hover:bg-emerald-100"
+            >
+              <Phone className="h-3.5 w-3.5 shrink-0" />
+              <span>Helpline: {settings.contactPhone}</span>
+            </a>
+          )}
         </div>
       </LegalSection>
 
@@ -134,27 +90,21 @@ async function ContactDetails() {
           >
             <ShieldAlert className="h-5 w-5 text-amber-600" />
             <h3 className="mt-2.5 text-xs font-extrabold text-[#0B1221]">
-              Refund &amp; Privacy Requests
+              Refund &amp; Privacy Policies
             </h3>
             <p className="mt-1 text-xs text-slate-500">
-              Review our{" "}
-              <span className="font-semibold text-[#2B4EFF]">Refund Policy</span> and{" "}
-              <span className="font-semibold text-[#2B4EFF]">Privacy Policy</span> for eligibility
-              and data-deletion steps.
+              Review eligibility for duplicate payments, canceled exams, and data requests.
             </p>
           </Link>
         </div>
       </LegalSection>
 
-      <LegalSection heading="What to Include When Reaching Out">
+      <LegalSection heading="What to Include in Your Message">
         <ul className="list-disc space-y-1.5 pl-5 text-xs sm:text-sm">
-          <li>Your registered full name and email address.</li>
-          <li>Your unique Registration Number (for exam or payment inquiries).</li>
-          <li>The exam name/code and date of the transaction or issue.</li>
-          <li>
-            A brief description of your request (duplicate payment, account update, data deletion,
-            technical error, or result query).
-          </li>
+          <li>Your full name and active mobile/WhatsApp number so our team can reach you.</li>
+          <li>Your unique Registration Number (for exam, payment, or result inquiries).</li>
+          <li>The exam code/name and bank UTR number if submitting a refund request.</li>
+          <li>A clear description of the issue or privacy request.</li>
         </ul>
       </LegalSection>
     </LegalPageShell>
@@ -166,7 +116,7 @@ export default function ContactPage() {
     <Suspense
       fallback={
         <div className="flex min-h-screen items-center justify-center bg-[#F7F8FC] text-sm font-semibold text-slate-500">
-          Loading contact details...
+          Loading contact page...
         </div>
       }
     >

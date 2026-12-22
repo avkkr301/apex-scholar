@@ -56,7 +56,7 @@ export default function PrivacyPolicyPage() {
           <li>To register your account, verify exam fee payments, and unlock approved exams.</li>
           <li>To generate exam rankings, permanent scorecards, answer keys, and merit certificates.</li>
           <li>To detect cheating or policy violations during live proctored exams.</li>
-          <li>To communicate important updates regarding payment approval, rejections, schedules, and results.</li>
+          <li>To display important dashboard updates regarding payment approval, rejections, schedules, and results.</li>
           <li>To improve site speed, security, and overall student experience.</li>
         </ul>
       </LegalSection>

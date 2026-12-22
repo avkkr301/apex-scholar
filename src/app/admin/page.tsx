@@ -11,6 +11,7 @@ import {
   CreditCard,
   Eye,
   FileQuestion,
+  Inbox,
   LayoutDashboard,
   Loader2,
   LogOut,
@@ -25,6 +26,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { AdminExamsTab, type AdminExamRow } from "@/components/admin/AdminExamsTab";
+import { AdminMessagesTab } from "@/components/admin/AdminMessagesTab";
 import { AdminQuestionsTab } from "@/components/admin/AdminQuestionsTab";
 import { AdminProctorTab } from "@/components/admin/AdminProctorTab";
 import { AdminResultsTab } from "@/components/admin/AdminResultsTab";
@@ -57,6 +59,7 @@ interface AdminOverviewData {
     totalExams: number;
     liveExams: number;
     publishedExams: number;
+    newMessagesCount?: number;
     revenueApproved: number;
   };
   exams: AdminExamRow[];
@@ -72,6 +75,7 @@ type AdminTab =
   | "questions"
   | "proctor"
   | "results"
+  | "messages"
   | "settings";
 
 export default function AdminPortalPage() {
@@ -221,6 +225,12 @@ export default function AdminPortalPage() {
     { id: "questions", label: "Questions Bank", icon: FileQuestion },
     { id: "proctor", label: "Live Proctor", icon: Radio },
     { id: "results", label: "Results & Publish", icon: Award },
+    {
+      id: "messages",
+      label: "Messages",
+      icon: Inbox,
+      badge: data.stats.newMessagesCount || undefined,
+    },
     { id: "settings", label: "UPI QR & Settings", icon: QrCode },
   ];
 
@@ -651,6 +661,9 @@ export default function AdminPortalPage() {
             onChanged={loadData}
           />
         )}
+
+        {/* TAB: MESSAGES */}
+        {tab === "messages" && <AdminMessagesTab onCountsChanged={loadData} />}
 
         {/* TAB: UPI QR & SETTINGS */}
         {tab === "settings" && (

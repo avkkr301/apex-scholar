@@ -1,4 +1,5 @@
 import {
+  countNewContactMessages,
   getAuthUsersStatusMap,
   getSettings,
   listAttempts,
@@ -25,6 +26,7 @@ export async function GET() {
       allResults,
       allUsers,
       authStatusMap,
+      newMessagesCount,
     ] = await Promise.all([
       getSettings(),
       listExams(),
@@ -34,6 +36,7 @@ export async function GET() {
       listResults(),
       listUsers(),
       getAuthUsersStatusMap(),
+      countNewContactMessages(),
     ]);
 
     const exams = allExams
@@ -172,6 +175,7 @@ export async function GET() {
       totalExams: allExams.length,
       liveExams: allExams.filter((e) => e.status === "LIVE").length,
       publishedExams: allExams.filter((e) => e.resultsPublished).length,
+      newMessagesCount,
       revenueApproved: allRegs
         .filter((r) => r.status === "APPROVED")
         .reduce((sum, r) => sum + r.feeAmount, 0),
