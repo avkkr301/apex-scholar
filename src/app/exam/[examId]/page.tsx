@@ -12,9 +12,11 @@ import {
   Clock,
   Flag,
   Keyboard,
+  LayoutGrid,
   Loader2,
   Lock,
   Maximize2,
+  Megaphone,
   Moon,
   Send,
   ShieldAlert,
@@ -25,10 +27,12 @@ import {
   VolumeX,
   Wifi,
   WifiOff,
+  X,
 } from "lucide-react";
 import { ExamWatermark } from "@/components/exam/ExamWatermark";
 import { ScratchpadCalcDrawer } from "@/components/exam/ScratchpadCalcDrawer";
-import { formatDuration, formatINR, formatTimeTaken } from "@/lib/format";
+import { CountdownTimer } from "@/components/student/CountdownTimer";
+import { formatDateTime, formatDuration, formatINR, formatTimeTaken } from "@/lib/format";
 import type { AttemptStatus, OptionKey, SafeQuestion, ViolationType } from "@/lib/types";
 
 interface ExamSessionPayload {
@@ -46,6 +50,7 @@ interface ExamSessionPayload {
     instructions: string[];
     status: string;
     resultsPublished: boolean;
+    broadcastMessage?: string | null;
   };
   attempt: {
     id: string;
@@ -134,6 +139,20 @@ export default function ExamArenaPage() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [waitingLobby, setWaitingLobby] = useState<{
+    exam: {
+      id: string;
+      code: string;
+      title: string;
+      examDate: string;
+      durationMinutes: number;
+      prizeAmount: number;
+      maxTabSwitches: number;
+    };
+    regNo: string;
+  } | null>(null);
+  const [broadcastMessage, setBroadcastMessage] = useState<string | null>(null);
+  const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
   const [data, setData] = useState<ExamSessionPayload | null>(null);
   const [started, setStarted] = useState(false);
   const [pledgeChecked, setPledgeChecked] = useState(false);
@@ -424,11 +443,17 @@ export default function ExamArenaPage() {
           setError(json.error ?? "Unable to load exam.");
           return null;
         }
+        if (json.waitingLobby) {
+          setWaitingLobby({ exam: json.exam, regNo: json.regNo });
+          return null;
+        }
+        setWaitingLobby(null);
         return json as ExamSessionPayload;
       })
       .then((payload) => {
         if (!payload) return;
         setData(payload);
+        setBroadcastMessage(payload.exam.broadcastMessage ?? null);
 
         // Restore any offline queued answers from localStorage
         let mergedAnswers = { ...(payload.attempt.answers ?? {}) };
@@ -467,6 +492,36 @@ export default function ExamArenaPage() {
       .catch(() => setError("Network error while loading exam."))
       .finally(() => setLoading(false));
   }, [examId, router]);
+
+  // Waiting lobby auto-polls every 10s until admin switches the exam LIVE
+  useEffect(() => {
+    if (!waitingLobby) return;
+    const id = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/exams/${examId}/attempt`, { cache: "no-store" });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (!json.waitingLobby && json.questions) {
+          setWaitingLobby(null);
+          const payload = json as ExamSessionPayload;
+          setData(payload);
+          setBroadcastMessage(payload.exam.broadcastMessage ?? null);
+          setAnswers(payload.attempt.answers ?? {});
+          setMarked(new Set(payload.attempt.markedForReview ?? []));
+          setStrikes(payload.attempt.tabSwitchCount ?? 0);
+          const serverMs = new Date(payload.serverNow).getTime();
+          clockOffsetRef.current = serverMs - Date.now();
+          expiresAtMsRef.current = new Date(payload.attempt.expiresAt).getTime();
+          setRemainingSeconds(
+            Math.max(0, Math.floor((expiresAtMsRef.current - serverMs) / 1000))
+          );
+        }
+      } catch {
+        // silent retry
+      }
+    }, 10_000);
+    return () => clearInterval(id);
+  }, [waitingLobby, examId]);
 
   // Network online/offline listeners + auto-retry queue flush
   useEffect(() => {
@@ -515,6 +570,9 @@ export default function ExamArenaPage() {
         }
         if (typeof json.tabSwitchCount === "number") {
           setStrikes(json.tabSwitchCount);
+        }
+        if ("broadcastMessage" in json) {
+          setBroadcastMessage(json.broadcastMessage ?? null);
         }
         if (json.status && json.status !== "IN_PROGRESS") {
           finishedRef.current = true;
@@ -796,6 +854,53 @@ export default function ExamArenaPage() {
       <div className="flex min-h-screen items-center justify-center bg-[#0B1221] text-white">
         <Loader2 className="mr-2 h-5 w-5 animate-spin text-amber-400" />
         Preparing secure proctored exam arena...
+      </div>
+    );
+  }
+
+  if (waitingLobby) {
+    return (
+      <div className="min-h-screen bg-[#060B18] flex items-center justify-center p-4 text-white">
+        <div className="w-full max-w-xl rounded-3xl border border-emerald-400/30 bg-slate-900/90 p-8 text-center shadow-2xl">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-extrabold text-emerald-300">
+            <ShieldCheck className="h-3.5 w-3.5" /> Seat Confirmed • Waiting Lobby
+          </span>
+          <p className="mt-3 font-mono text-xs text-slate-400">{waitingLobby.regNo}</p>
+          <h1 className="mt-1 text-2xl font-extrabold sm:text-3xl">
+            {waitingLobby.exam.title}
+          </h1>
+          <p className="mt-2 text-xs text-slate-300">
+            Scheduled: {formatDateTime(waitingLobby.exam.examDate)} •{" "}
+            {waitingLobby.exam.durationMinutes} min • Topper Prize:{" "}
+            <strong className="text-amber-300">
+              {formatINR(waitingLobby.exam.prizeAmount)}
+            </strong>
+          </p>
+
+          <div className="my-7 flex justify-center">
+            <CountdownTimer targetIso={waitingLobby.exam.examDate} variant="blocks" tone="emerald" />
+          </div>
+
+          <p className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-xs text-slate-300">
+            Stay on this page — it checks automatically every 10 seconds and unlocks your exam
+            the instant the admin sets it <strong>LIVE</strong>.
+          </p>
+
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Link
+              href="/practice"
+              className="rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700"
+            >
+              Try 3-Question Practice
+            </Link>
+            <Link
+              href="/dashboard"
+              className="rounded-xl border border-white/20 px-5 py-2.5 text-xs font-bold text-slate-200 hover:bg-white/10"
+            >
+              Back to Dashboard
+            </Link>
+          </div>
+        </div>
       </div>
     );
   }
@@ -1171,6 +1276,14 @@ export default function ExamArenaPage() {
         </div>
       </header>
 
+      {/* Live Admin Broadcast Banner */}
+      {broadcastMessage && (
+        <div className="relative z-30 flex items-center justify-center gap-2 bg-amber-400 px-4 py-2 text-center text-xs font-extrabold text-[#0B1221]">
+          <Megaphone className="h-4 w-4 shrink-0" />
+          <span>Admin Notice: {broadcastMessage}</span>
+        </div>
+      )}
+
       {/* Timer / Admin Extra Time Toast */}
       {timerToast && (
         <div className="relative z-30 bg-indigo-600 px-4 py-2 text-center text-xs font-bold text-white">
@@ -1192,7 +1305,7 @@ export default function ExamArenaPage() {
       )}
 
       {/* Main Split Content */}
-      <main className="relative z-10 mx-auto grid w-full max-w-7xl flex-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
+      <main className="relative z-10 mx-auto grid w-full max-w-7xl flex-1 gap-6 px-4 py-6 pb-24 sm:px-6 lg:grid-cols-12 lg:pb-6">
         {/* Left: Question Card */}
         <div className="lg:col-span-8 flex flex-col">
           <div
@@ -1462,6 +1575,90 @@ export default function ExamArenaPage() {
           </div>
         </aside>
       </main>
+
+      {/* MOBILE STICKY BOTTOM ACTION BAR */}
+      <div
+        className={`fixed bottom-0 left-0 right-0 z-30 flex items-center justify-between gap-2 border-t px-3 py-2.5 backdrop-blur-md lg:hidden ${
+          darkMode
+            ? "border-slate-800 bg-slate-900/95 text-white"
+            : "border-slate-200 bg-white/95 text-[#0B1221]"
+        }`}
+      >
+        <button
+          type="button"
+          disabled={currentIndex === 0}
+          onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
+          className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-bold disabled:opacity-40"
+        >
+          <ChevronLeft className="h-4 w-4" /> Prev
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMobilePaletteOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-3.5 py-2 font-mono text-xs font-extrabold text-[#0B1221]"
+        >
+          <LayoutGrid className="h-3.5 w-3.5 text-[#2B4EFF]" />
+          Q{currentIndex + 1}/{totalQuestions}
+        </button>
+
+        <button
+          type="button"
+          disabled={currentIndex === data.questions.length - 1}
+          onClick={() => setCurrentIndex((i) => Math.min(data.questions.length - 1, i + 1))}
+          className="inline-flex items-center gap-1 rounded-xl bg-[#2B4EFF] px-3.5 py-2 text-xs font-bold text-white disabled:opacity-40"
+        >
+          Next <ChevronRight className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* MOBILE SLIDE-UP PALETTE DRAWER */}
+      {mobilePaletteOpen && (
+        <div className="fixed inset-0 z-40 flex items-end bg-[#0B1221]/70 lg:hidden">
+          <div
+            className={`max-h-[75vh] w-full overflow-y-auto rounded-t-3xl p-5 shadow-2xl ${
+              darkMode ? "bg-slate-900 text-white" : "bg-white text-[#0B1221]"
+            }`}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-sm font-extrabold">
+                Jump to Question ({answeredCount}/{totalQuestions} answered)
+              </h3>
+              <button
+                type="button"
+                onClick={() => setMobilePaletteOpen(false)}
+                className="rounded-xl bg-slate-100 p-1.5 text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-5 gap-2">
+              {data.questions.map((q, idx) => {
+                const isAnswered = Boolean(answers[q.id]);
+                const isMarked = marked.has(q.id);
+                const isCurrent = idx === currentIndex;
+                let cls = "border-slate-200 bg-slate-50 text-slate-600";
+                if (isMarked) cls = "border-amber-400 bg-amber-100 text-amber-900";
+                else if (isAnswered) cls = "border-emerald-400 bg-emerald-100 text-emerald-900";
+                if (isCurrent) cls += " ring-2 ring-[#2B4EFF]";
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    onClick={() => {
+                      setCurrentIndex(idx);
+                      setMobilePaletteOpen(false);
+                    }}
+                    className={`h-10 rounded-xl border font-mono text-xs font-bold ${cls}`}
+                  >
+                    {idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* BUILT-IN SCRATCHPAD & SAFE CALCULATOR */}
       <ScratchpadCalcDrawer

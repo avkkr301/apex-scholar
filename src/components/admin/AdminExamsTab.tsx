@@ -39,6 +39,7 @@ export function AdminExamsTab({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [busyExamId, setBusyExamId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AdminExamRow | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [form, setForm] = useState({
@@ -196,17 +197,13 @@ export function AdminExamsTab({
     }
   };
 
-  const handleDelete = async (examId: string, title: string, questionCount: number) => {
-    const tip =
-      questionCount > 0
-        ? `\n\nTip: This exam stores ${questionCount} question(s). To keep them for future exams, cancel and change status to ARCHIVED instead.`
-        : "";
-    if (!confirm(`Delete exam "${title}" and all its questions, registrations, and results?${tip}`)) {
-      return;
-    }
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget) return;
+    const examId = deleteTarget.id;
     setBusyExamId(examId);
     try {
       await fetch(`/api/admin/exams/${examId}`, { method: "DELETE" });
+      setDeleteTarget(null);
       onChanged();
     } finally {
       setBusyExamId(null);
@@ -334,7 +331,7 @@ export function AdminExamsTab({
                 <button
                   type="button"
                   disabled={busyExamId === exam.id}
-                  onClick={() => handleDelete(exam.id, exam.title, exam.questionCount)}
+                  onClick={() => setDeleteTarget(exam)}
                   className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
                   title="Delete Exam"
                 >
@@ -349,6 +346,50 @@ export function AdminExamsTab({
           );
         })}
       </div>
+
+      {/* Confirm Delete Exam Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 text-center shadow-2xl">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
+              <Trash2 className="h-6 w-6" />
+            </div>
+            <h3 className="mt-4 text-lg font-extrabold text-[#0B1221]">Delete Exam?</h3>
+            <p className="mt-2 text-xs leading-relaxed text-slate-600">
+              Delete <strong>{deleteTarget.code} — {deleteTarget.title}</strong> and all its
+              questions, registrations, and results?
+              {deleteTarget.questionCount > 0 && (
+                <>
+                  <br />
+                  <span className="mt-1 inline-block font-semibold text-amber-700">
+                    Tip: To keep its {deleteTarget.questionCount} question(s) for future exams,
+                    cancel and change status to ARCHIVED instead.
+                  </span>
+                </>
+              )}
+            </p>
+            <div className="mt-5 flex gap-2.5">
+              <button
+                type="button"
+                disabled={busyExamId === deleteTarget.id}
+                onClick={() => setDeleteTarget(null)}
+                className="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyExamId === deleteTarget.id}
+                onClick={handleDeleteConfirm}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 py-2.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {busyExamId === deleteTarget.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Yes, Delete Exam
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Create / Edit Exam Modal */}
       {modalOpen && (

@@ -62,6 +62,7 @@ export async function GET(req: Request) {
     return jsonNoStore({
       serverNow: new Date(nowMs).toISOString(),
       maxTabSwitches: exam?.maxTabSwitches ?? 3,
+      broadcastMessage: exam?.broadcastMessage ?? null,
       summary: {
         activeCount: rows.filter((r) => r.status === "IN_PROGRESS").length,
         submittedCount: rows.filter((r) => r.status !== "IN_PROGRESS").length,
@@ -91,6 +92,11 @@ const patchSchema = z.discriminatedUnion("action", [
     attemptId: z.string().min(1),
     action: z.literal("force_submit"),
   }),
+  z.object({
+    examId: z.string().min(1),
+    action: z.literal("broadcast"),
+    message: z.string().trim().max(240),
+  }),
 ]);
 
 export async function PATCH(req: Request) {
@@ -105,6 +111,28 @@ export async function PATCH(req: Request) {
 
   try {
     const sb = getSupabaseAdmin();
+
+    if (parsed.data.action === "broadcast") {
+      const msg = parsed.data.message.trim() || null;
+      const { error: bErr } = await sb
+        .from("exams")
+        .update({ broadcast_message: msg, updated_at: new Date().toISOString() })
+        .eq("id", parsed.data.examId);
+      if (bErr) {
+        if (bErr.message.includes("broadcast_message")) {
+          return NextResponse.json(
+            {
+              error:
+                "Run the 1-line SQL migration to add exams.broadcast_message before sending live broadcasts.",
+            },
+            { status: 400 }
+          );
+        }
+        throw new Error(bErr.message);
+      }
+      return jsonNoStore({ ok: true, broadcastMessage: msg });
+    }
+
     const { data: attempt, error: findErr } = await sb
       .from("exam_attempts")
       .select("*")

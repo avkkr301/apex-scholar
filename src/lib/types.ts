@@ -85,6 +85,7 @@ export interface Exam {
   visibleOnLanding: boolean;
   resultsPublished: boolean;
   resultsGeneratedAt?: string;
+  broadcastMessage?: string | null;
   createdAt: string;
   updatedAt: string;
 }

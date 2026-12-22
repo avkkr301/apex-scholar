@@ -143,6 +143,7 @@ CREATE TABLE IF NOT EXISTS public.exams (
   max_tab_switches INTEGER NOT NULL DEFAULT 3 CHECK (max_tab_switches BETWEEN 1 AND 10),
   planned_questions INTEGER CHECK (planned_questions IS NULL OR planned_questions >= 0),
   planned_marks NUMERIC(8, 2) CHECK (planned_marks IS NULL OR planned_marks >= 0),
+  broadcast_message TEXT,
   shuffle_questions BOOLEAN NOT NULL DEFAULT FALSE,
   instructions TEXT[] NOT NULL DEFAULT '{}',
   status public.exam_status NOT NULL DEFAULT 'UPCOMING',

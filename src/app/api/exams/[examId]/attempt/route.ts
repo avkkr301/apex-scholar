@@ -100,13 +100,25 @@ export async function GET(
       }
     } else {
       if (exam.status !== "LIVE") {
+        if (exam.status === "UPCOMING") {
+          return jsonNoStore({
+            waitingLobby: true,
+            exam: {
+              id: exam.id,
+              code: exam.code,
+              title: exam.title,
+              examDate: exam.examDate,
+              durationMinutes: exam.durationMinutes,
+              prizeAmount: exam.prizeAmount,
+              maxTabSwitches: exam.maxTabSwitches,
+              status: exam.status,
+            },
+            regNo: reg.regNo,
+            serverNow: nowIso,
+          });
+        }
         return NextResponse.json(
-          {
-            error:
-              exam.status === "UPCOMING"
-                ? "This exam is not live yet. Please wait for the admin to open the exam."
-                : "This exam has already ended.",
-          },
+          { error: "This exam has already ended." },
           { status: 400 }
         );
       }
@@ -176,6 +188,7 @@ export async function GET(
         instructions: exam.instructions,
         status: exam.status,
         resultsPublished: exam.resultsPublished,
+        broadcastMessage: exam.broadcastMessage ?? null,
       },
       attempt: {
         id: attempt.id,
@@ -320,6 +333,7 @@ export async function POST(
         serverNow: nowIso,
         tabSwitchCount: attempt.tabSwitchCount,
         maxTabSwitches: exam.maxTabSwitches,
+        broadcastMessage: exam.broadcastMessage ?? null,
       });
     }
 

@@ -29,6 +29,7 @@ export function AdminQuestionsTab({
   const [bulkJson, setBulkJson] = useState("");
   const [importingBulk, setImportingBulk] = useState(false);
   const [deletingQId, setDeletingQId] = useState<string | null>(null);
+  const [deleteQTarget, setDeleteQTarget] = useState<Question | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [reuseOpen, setReuseOpen] = useState(false);
@@ -143,13 +144,15 @@ export function AdminQuestionsTab({
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleDelete = async (qId: string) => {
-    if (!confirm("Delete this question?")) return;
+  const handleDeleteConfirm = async () => {
+    if (!deleteQTarget) return;
+    const qId = deleteQTarget.id;
     setDeletingQId(qId);
     try {
       await fetch(`/api/admin/exams/${selectedExamId}/questions/${qId}`, {
         method: "DELETE",
       });
+      setDeleteQTarget(null);
       await loadQuestions(selectedExamId);
       onChanged();
     } finally {
@@ -522,7 +525,7 @@ export function AdminQuestionsTab({
                   <button
                     type="button"
                     disabled={deletingQId === q.id}
-                    onClick={() => handleDelete(q.id)}
+                    onClick={() => setDeleteQTarget(q)}
                     className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
                   >
                     {deletingQId === q.id ? (
@@ -560,6 +563,35 @@ export function AdminQuestionsTab({
           ))
         )}
       </div>
+
+      {/* Confirm Single Question Delete Modal */}
+      {deleteQTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-2xl">
+            <h3 className="text-lg font-extrabold text-[#0B1221]">Delete Q{deleteQTarget.order}?</h3>
+            <p className="mt-2 line-clamp-2 text-xs text-slate-600">{deleteQTarget.text}</p>
+            <div className="mt-5 flex gap-2.5">
+              <button
+                type="button"
+                disabled={deletingQId === deleteQTarget.id}
+                onClick={() => setDeleteQTarget(null)}
+                className="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingQId === deleteQTarget.id}
+                onClick={handleDeleteConfirm}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 py-2.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deletingQId === deleteQTarget.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Bulk JSON Import Modal */}
       {bulkOpen && (

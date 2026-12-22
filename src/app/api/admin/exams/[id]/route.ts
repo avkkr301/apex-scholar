@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { deleteExam, updateExam } from "@/lib/repo";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
@@ -45,6 +46,7 @@ export async function PUT(
   try {
     const exam = await updateExam(id, parsed.data);
     if (!exam) return NextResponse.json({ error: "Exam not found" }, { status: 404 });
+    revalidatePath("/");
     return jsonNoStore({ exam });
   } catch (err) {
     return NextResponse.json(
@@ -65,6 +67,7 @@ export async function DELETE(
   try {
     const ok = await deleteExam(id);
     if (!ok) return NextResponse.json({ error: "Exam not found" }, { status: 404 });
+    revalidatePath("/");
     return jsonNoStore({ ok: true });
   } catch (err) {
     return NextResponse.json(

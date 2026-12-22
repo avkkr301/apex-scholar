@@ -731,6 +731,12 @@ function StudentDashboardContent() {
                       >
                         <UserCircle2 className="h-4 w-4" /> Manage Profile
                       </button>
+                      <Link
+                        href="/practice"
+                        className="inline-flex items-center gap-2 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-5 py-3 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25"
+                      >
+                        <Play className="h-4 w-4" /> Practice Mock
+                      </Link>
                     </div>
                   </div>
                 </section>

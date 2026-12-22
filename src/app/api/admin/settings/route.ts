@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { updateSettings } from "@/lib/repo";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
@@ -48,6 +49,7 @@ export async function PUT(req: Request) {
 
   try {
     const updated = await updateSettings(parsed.data);
+    revalidatePath("/");
     const previewAmount =
       updated.upiAmountMode === "CUSTOM" && (updated.upiCustomAmount ?? 0) > 0
         ? updated.upiCustomAmount

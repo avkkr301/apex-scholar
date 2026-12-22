@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { copyQuestionsFromExam, createExam } from "@/lib/repo";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
@@ -49,6 +50,7 @@ export async function POST(req: Request) {
       });
       copiedCount = copied.length;
     }
+    revalidatePath("/");
     return jsonNoStore({ exam, copiedCount }, { status: 201 });
   } catch (err) {
     return NextResponse.json(

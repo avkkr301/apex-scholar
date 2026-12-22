@@ -91,6 +91,7 @@ export function mapExam(row: Row): Exam {
     visibleOnLanding: Boolean(row.visible_on_landing),
     resultsPublished: Boolean(row.results_published),
     resultsGeneratedAt: row.results_generated_at ? String(row.results_generated_at) : undefined,
+    broadcastMessage: row.broadcast_message ? String(row.broadcast_message) : null,
     createdAt: String(row.created_at ?? new Date().toISOString()),
     updatedAt: String(row.updated_at ?? new Date().toISOString()),
   };

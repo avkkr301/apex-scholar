@@ -6,10 +6,12 @@ import {
   Clock,
   Eye,
   Loader2,
+  Megaphone,
   Plus,
   Radio,
   RefreshCw,
   RotateCcw,
+  Send,
   ShieldAlert,
   StopCircle,
   X,
@@ -54,6 +56,9 @@ export function AdminProctorTab({ exams }: AdminProctorTabProps) {
     flaggedCount: 0,
   });
   const [maxTabSwitches, setMaxTabSwitches] = useState(3);
+  const [broadcastInput, setBroadcastInput] = useState("");
+  const [sendingBroadcast, setSendingBroadcast] = useState(false);
+  const [confirmEndAttempt, setConfirmEndAttempt] = useState<ProctorAttemptRow | null>(null);
   const [loading, setLoading] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -73,6 +78,7 @@ export function AdminProctorTab({ exams }: AdminProctorTabProps) {
       setAttempts(json.attempts ?? []);
       setSummary(json.summary ?? { activeCount: 0, submittedCount: 0, flaggedCount: 0 });
       setMaxTabSwitches(json.maxTabSwitches ?? 3);
+      setBroadcastInput(json.broadcastMessage ?? "");
     } finally {
       setLoading(false);
     }
@@ -87,6 +93,32 @@ export function AdminProctorTab({ exams }: AdminProctorTabProps) {
     const id = setInterval(() => loadFeed(selectedExamId), 10000);
     return () => clearInterval(id);
   }, [autoRefresh, selectedExamId, loadFeed]);
+
+  const sendBroadcast = async (message: string) => {
+    if (!selectedExamId) return;
+    setSendingBroadcast(true);
+    setToast(null);
+    try {
+      const res = await fetch("/api/admin/proctor", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ examId: selectedExamId, action: "broadcast", message }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setToast(json.error ?? "Failed to update live broadcast.");
+        return;
+      }
+      setBroadcastInput(message);
+      setToast(
+        message.trim()
+          ? "Live broadcast pushed! Active students will see it within 15 seconds."
+          : "Live broadcast cleared."
+      );
+    } finally {
+      setSendingBroadcast(false);
+    }
+  };
 
   const performAction = async (
     attemptId: string,
@@ -167,6 +199,47 @@ export function AdminProctorTab({ exams }: AdminProctorTabProps) {
           </button>
         </div>
       )}
+
+      {/* Live Exam Broadcast Bar */}
+      <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4 shadow-sm">
+        <div className="mb-2 flex items-center gap-2 text-xs font-extrabold text-amber-900">
+          <Megaphone className="h-4 w-4 text-amber-600" />
+          Live Broadcast to Active Students (Appears inside Fullscreen Exam)
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <input
+            type="text"
+            value={broadcastInput}
+            maxLength={240}
+            onChange={(e) => setBroadcastInput(e.target.value)}
+            placeholder="e.g. Correction in Q4: disregard Option C. +2 min added."
+            className="min-w-[240px] flex-1 rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-xs outline-none focus:border-amber-500"
+          />
+          <button
+            type="button"
+            disabled={sendingBroadcast || !selectedExamId}
+            onClick={() => sendBroadcast(broadcastInput)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-extrabold text-white hover:bg-amber-600 disabled:opacity-50"
+          >
+            {sendingBroadcast ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Send className="h-3.5 w-3.5" />
+            )}
+            Broadcast
+          </button>
+          {broadcastInput && (
+            <button
+              type="button"
+              disabled={sendingBroadcast}
+              onClick={() => sendBroadcast("")}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
 
       <div className="grid grid-cols-3 gap-4">
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
@@ -312,14 +385,7 @@ export function AdminProctorTab({ exams }: AdminProctorTabProps) {
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => {
-                                  if (!confirm(`Force-submit exam for ${a.studentName} (${a.regNo})?`)) return;
-                                  performAction(
-                                    a.id,
-                                    { action: "force_submit" },
-                                    `Force-submitted ${a.studentName}'s exam.`
-                                  );
-                                }}
+                                onClick={() => setConfirmEndAttempt(a)}
                                 className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-50"
                               >
                                 {busy ? (
@@ -358,6 +424,47 @@ export function AdminProctorTab({ exams }: AdminProctorTabProps) {
           </table>
         </div>
       </div>
+
+      {confirmEndAttempt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 text-center shadow-2xl">
+            <ShieldAlert className="mx-auto h-11 w-11 text-rose-600" />
+            <h3 className="mt-3 text-lg font-extrabold text-[#0B1221]">
+              Force-Submit Active Exam?
+            </h3>
+            <p className="mt-2 text-xs text-slate-600">
+              This will immediately end the session for{" "}
+              <strong>{confirmEndAttempt.studentName}</strong> ({confirmEndAttempt.regNo}).
+              Their saved answers will be graded as-is.
+            </p>
+            <div className="mt-5 flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirmEndAttempt(null)}
+                className="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyId === confirmEndAttempt.id}
+                onClick={async () => {
+                  const target = confirmEndAttempt;
+                  setConfirmEndAttempt(null);
+                  await performAction(
+                    target.id,
+                    { action: "force_submit" },
+                    `Force-submitted ${target.studentName}'s exam.`
+                  );
+                }}
+                className="flex-1 rounded-xl bg-rose-600 py-2.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                Yes, Force Submit
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {logModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/75 p-4 backdrop-blur-sm">

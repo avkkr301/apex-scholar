@@ -127,6 +127,34 @@ export default function AdminPortalPage() {
     status: "APPROVED" | "REJECTED",
     reason?: string
   ) => {
+    const previous = data;
+    // Optimistic UI update so Approve/Reject feels instant
+    setData((prev) => {
+      if (!prev) return prev;
+      const target = prev.registrations.find((r) => r.id === regId);
+      if (!target) return prev;
+      const oldStatus = target.status;
+      const nextRegs = prev.registrations.map((r) =>
+        r.id === regId
+          ? {
+              ...r,
+              status,
+              rejectionReason: status === "REJECTED" ? reason : undefined,
+            }
+          : r
+      );
+      const stats = { ...prev.stats };
+      if (oldStatus === "PENDING_APPROVAL") stats.pendingApproval = Math.max(0, stats.pendingApproval - 1);
+      if (oldStatus === "APPROVED") stats.approved = Math.max(0, stats.approved - 1);
+      if (oldStatus === "REJECTED") stats.rejected = Math.max(0, stats.rejected - 1);
+      if (status === "APPROVED") stats.approved += 1;
+      if (status === "REJECTED") stats.rejected += 1;
+      return { ...prev, registrations: nextRegs, stats };
+    });
+
+    setRejectModal(null);
+    setRejectReason("");
+    setScreenshotModal(null);
     setActionBusy(regId);
     try {
       const res = await fetch(`/api/admin/registrations/${regId}`, {
@@ -134,12 +162,13 @@ export default function AdminPortalPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status, rejectionReason: reason }),
       });
-      if (res.ok) {
-        setRejectModal(null);
-        setRejectReason("");
-        setScreenshotModal(null);
-        await loadData();
+      if (!res.ok) {
+        if (previous) setData(previous); // roll back on error
+        return;
       }
+      await loadData();
+    } catch {
+      if (previous) setData(previous);
     } finally {
       setActionBusy(null);
     }

@@ -13,6 +13,7 @@ import {
   Upload,
 } from "lucide-react";
 import { formatINR } from "@/lib/format";
+import { compressScreenshot, formatBytes } from "@/lib/image-compress";
 
 export interface PaymentQrData {
   upiPayeeName: string;
@@ -47,6 +48,7 @@ export function UpiPaymentPanel({
   const [confirmed, setConfirmed] = useState(false);
   const [utrNumber, setUtrNumber] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [compressInfo, setCompressInfo] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -96,8 +98,9 @@ export function UpiPaymentPanel({
     a.click();
   };
 
-  const handleFileChange = (selected: File | null) => {
+  const handleFileChange = async (selected: File | null) => {
     setError(null);
+    setCompressInfo(null);
     if (!selected) {
       setFile(null);
       setPreviewUrl(null);
@@ -107,12 +110,20 @@ export function UpiPaymentPanel({
       setError("Please select a PNG, JPG, or WEBP screenshot image.");
       return;
     }
-    if (selected.size > 5 * 1024 * 1024) {
-      setError("File size must be under 5 MB.");
+    if (selected.size > 12 * 1024 * 1024) {
+      setError("File size must be under 12 MB.");
       return;
     }
-    setFile(selected);
-    setPreviewUrl(URL.createObjectURL(selected));
+    const { file: optimized, originalSize, compressedSize } = await compressScreenshot(selected);
+    setFile(optimized);
+    setPreviewUrl(URL.createObjectURL(optimized));
+    if (compressedSize < originalSize) {
+      setCompressInfo(
+        `Optimized: ${formatBytes(originalSize)} → ${formatBytes(compressedSize)}`
+      );
+    } else {
+      setCompressInfo(formatBytes(originalSize));
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -323,6 +334,9 @@ export function UpiPaymentPanel({
                       <p className="text-xs font-semibold text-[#2B4EFF]">
                         {file?.name} — Click to change
                       </p>
+                      {compressInfo && (
+                        <p className="text-[10px] font-bold text-emerald-700">{compressInfo}</p>
+                      )}
                     </div>
                   ) : (
                     <div className="py-4">
