@@ -544,13 +544,41 @@ export function AdminExamsTab({
                     });
                   }}
                 />
-                <Field
-                  label="Negative Marks"
-                  type="number"
-                  step="0.25"
-                  value={String(form.negativeMarks)}
-                  onChange={(v) => setForm((f) => ({ ...f, negativeMarks: Number(v) }))}
-                />
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="text-xs font-bold text-slate-700">Negative Marks</label>
+                    <div className="flex gap-1">
+                      {[
+                        { label: "0", val: 0 },
+                        { label: "¼", val: 0.25 },
+                        { label: "⅓", val: 0.33 },
+                      ].map((p) => (
+                        <button
+                          key={p.label}
+                          type="button"
+                          onClick={() => setForm((f) => ({ ...f, negativeMarks: p.val }))}
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            Number(form.negativeMarks) === p.val
+                              ? "bg-[#2B4EFF] text-white"
+                              : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                          }`}
+                          title={`Set negative marking to ${p.val}`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    step="0.01"
+                    value={String(form.negativeMarks)}
+                    onChange={(e) => setForm((f) => ({ ...f, negativeMarks: Number(e.target.value) }))}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#2B4EFF]"
+                  />
+                </div>
                 <Field
                   label="Pass %"
                   type="number"
