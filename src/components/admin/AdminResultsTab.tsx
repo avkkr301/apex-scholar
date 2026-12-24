@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { ResultReviewCard } from "@/components/ResultReviewCard";
 import { csvEscape, formatINR, formatTimeTaken } from "@/lib/format";
+import { getPrizeForRank } from "@/lib/prizes";
 import type { Exam, ExamResult, ViolationEvent } from "@/lib/types";
 import type { AdminExamRow } from "./AdminExamsTab";
 
@@ -148,27 +149,34 @@ export function AdminResultsTab({
       "Status",
       "Tab Switches",
       "Violations",
+      "Prize Won (INR)",
+      "Prize Label",
     ];
-    const rows = results.map((r) => [
-      r.rank,
-      r.regNo,
-      r.studentName,
-      r.college,
-      r.course,
-      r.email,
-      r.mobile,
-      r.score,
-      r.totalMarks,
-      r.percentage,
-      r.correctCount,
-      r.wrongCount,
-      r.unansweredCount,
-      r.accuracy,
-      r.timeTakenSeconds,
-      r.attemptStatus,
-      r.tabSwitchCount,
-      r.violationCount,
-    ]);
+    const rows = results.map((r) => {
+      const award = getPrizeForRank(r.rank, exam.prizeTiers, exam.prizeAmount);
+      return [
+        r.rank,
+        r.regNo,
+        r.studentName,
+        r.college,
+        r.course,
+        r.email,
+        r.mobile,
+        r.score,
+        r.totalMarks,
+        r.percentage,
+        r.correctCount,
+        r.wrongCount,
+        r.unansweredCount,
+        r.accuracy,
+        r.timeTakenSeconds,
+        r.attemptStatus,
+        r.tabSwitchCount,
+        r.violationCount,
+        award?.amount ?? 0,
+        award?.label ?? "",
+      ];
+    });
     const csv = [headers, ...rows].map((row) => row.map(csvEscape).join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -321,13 +329,27 @@ export function AdminResultsTab({
                   <th className="px-4 py-3">Score</th>
                   <th className="px-4 py-3">Stats (C / W / S)</th>
                   <th className="px-4 py-3">Time</th>
+                  <th className="px-4 py-3">Prize</th>
                   <th className="px-4 py-3">Proctor Log</th>
                   <th className="px-4 py-3 text-right">Sheet</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {results.map((r) => (
-                  <tr key={r.id} className={r.rank === 1 ? "bg-amber-50/50" : "hover:bg-slate-50"}>
+                {results.map((r) => {
+                  const award = exam
+                    ? getPrizeForRank(r.rank, exam.prizeTiers, exam.prizeAmount)
+                    : null;
+                  return (
+                  <tr
+                    key={r.id}
+                    className={
+                      r.rank === 1
+                        ? "bg-amber-50/50"
+                        : award
+                          ? "bg-indigo-50/25 hover:bg-indigo-50/50"
+                          : "hover:bg-slate-50"
+                    }
+                  >
                     <td className="px-4 py-3">
                       <span
                         className={`inline-flex h-7 w-7 items-center justify-center rounded-full font-mono text-xs font-extrabold ${
@@ -360,6 +382,21 @@ export function AdminResultsTab({
                       {formatTimeTaken(r.timeTakenSeconds)}
                     </td>
                     <td className="px-4 py-3">
+                      {award ? (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
+                            r.rank === 1
+                              ? "bg-amber-100 text-amber-900"
+                              : "bg-indigo-50 text-[#2B4EFF]"
+                          }`}
+                        >
+                          <Trophy className="h-3 w-3" /> {formatINR(award.amount)}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">—</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
                       {r.violationCount > 0 ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
                           <AlertTriangle className="h-3 w-3" /> {r.tabSwitchCount} strikes (
@@ -381,7 +418,8 @@ export function AdminResultsTab({
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -423,7 +461,17 @@ export function AdminResultsTab({
               </div>
             )}
 
-            <ResultReviewCard result={inspectResult} defaultExpanded hideStudentHeader />
+            <ResultReviewCard
+              result={{
+                ...inspectResult,
+                examTitle: exam?.title,
+                examCode: exam?.code,
+                prizeAmount: exam?.prizeAmount,
+                prizeTiers: exam?.prizeTiers,
+              }}
+              defaultExpanded
+              hideStudentHeader
+            />
           </div>
         </div>
       )}

@@ -46,6 +46,7 @@ import type {
   AttemptStatus,
   Exam,
   ExamResult,
+  PrizeTier,
   RegistrationStatus,
   SafeUser,
 } from "@/lib/types";
@@ -80,6 +81,7 @@ interface DashboardResult extends ExamResult {
   examCode: string;
   examDate: string;
   prizeAmount: number;
+  prizeTiers?: PrizeTier[];
   topperName: string | null;
   topperScore: number | null;
 }

@@ -62,6 +62,13 @@ export interface User {
 
 export type SafeUser = Omit<User, "passwordHash">;
 
+export interface PrizeTier {
+  rankFrom: number;
+  rankTo: number;
+  amount: number;
+  label?: string;
+}
+
 export interface Exam {
   id: string;
   code: string;
@@ -73,6 +80,7 @@ export interface Exam {
   fee: number;
   prizeAmount: number;
   prizeDetails: string;
+  prizeTiers?: PrizeTier[];
   negativeMarks: number; // e.g., 0 or 0.25 or 1
   passingPercentage: number;
   maxTabSwitches: number;

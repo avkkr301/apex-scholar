@@ -15,6 +15,8 @@ import {
   X,
 } from "lucide-react";
 import { formatDateTime, formatINR } from "@/lib/format";
+import { formatRankRange, getPrizeStats } from "@/lib/prizes";
+import type { PrizeTier } from "@/lib/types";
 
 export interface PublicExamPreview {
   id: string;
@@ -27,6 +29,7 @@ export interface PublicExamPreview {
   fee: number;
   prizeAmount: number;
   prizeDetails: string;
+  prizeTiers?: PrizeTier[];
   negativeMarks: number;
   passingPercentage: number;
   maxTabSwitches: number;
@@ -37,8 +40,9 @@ export interface PublicExamPreview {
 
 export function ExamDetailsModal({ exam }: { exam: PublicExamPreview }) {
   const [open, setOpen] = useState(false);
+  const prizeStats = getPrizeStats(exam.prizeTiers, exam.prizeAmount);
 
-  const shareText = `Join ${exam.title} (${exam.code}) on Apex Scholar Arena! Topper wins ${formatINR(exam.prizeAmount)}. Date: ${formatDateTime(exam.examDate)}.`;
+  const shareText = `Join ${exam.title} (${exam.code}) on Apex Scholar Arena! ${prizeStats.hasMultipleWinners ? `${prizeStats.totalWinners} Winners • Total Pool ${formatINR(prizeStats.totalPool)} (1st: ${formatINR(prizeStats.rankOnePrize)})` : `Topper wins ${formatINR(exam.prizeAmount)}`}. Date: ${formatDateTime(exam.examDate)}.`;
 
   const handleWhatsAppShare = () => {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -93,17 +97,54 @@ export function ExamDetailsModal({ exam }: { exam: PublicExamPreview }) {
 
             <p className="text-sm leading-relaxed text-slate-600">{exam.description}</p>
 
-            {/* Prize highlight */}
-            <div className="flex items-center gap-3 rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 to-yellow-50 p-4">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
-                <Trophy className="h-5 w-5" />
+            {/* Prize highlight + full tier ladder */}
+            <div className="rounded-2xl border border-amber-300 bg-gradient-to-br from-amber-50 via-white to-yellow-50/70 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
+                    <Trophy className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-extrabold text-amber-950">
+                      {prizeStats.hasMultipleWinners
+                        ? `1st Prize: ${formatINR(prizeStats.rankOnePrize)} • ${prizeStats.totalWinners} Winners!`
+                        : `Topper Prize: ${formatINR(exam.prizeAmount)}`}
+                    </p>
+                    <p className="text-xs text-amber-800">{exam.prizeDetails}</p>
+                  </div>
+                </div>
+                {prizeStats.hasMultipleWinners && (
+                  <span className="rounded-xl bg-amber-200/80 px-3 py-1 text-xs font-extrabold text-amber-950">
+                    Total Pool: {formatINR(prizeStats.totalPool)}
+                  </span>
+                )}
               </div>
-              <div>
-                <p className="text-sm font-extrabold text-amber-950">
-                  Topper Prize: {formatINR(exam.prizeAmount)}
-                </p>
-                <p className="text-xs text-amber-800">{exam.prizeDetails}</p>
-              </div>
+
+              {prizeStats.resolved.length > 0 && (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {prizeStats.resolved.map((tier, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between rounded-xl border border-amber-200/80 bg-white px-3 py-2 text-xs"
+                    >
+                      <div>
+                        <span className="font-extrabold text-[#0B1221]">
+                          Rank {formatRankRange(tier.rankFrom, tier.rankTo)}
+                        </span>
+                        {tier.label && (
+                          <span className="ml-1.5 text-[11px] text-slate-500">
+                            • {tier.label}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono font-extrabold text-emerald-700">
+                        {formatINR(tier.amount)}
+                        {tier.rankTo > tier.rankFrom ? " ea" : ""}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Key pattern stats (uses only admin-announced planned counts!) */}

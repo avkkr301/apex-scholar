@@ -7,6 +7,7 @@ import type {
   ExamResult,
   ExamStatus,
   OptionKey,
+  PrizeTier,
   Question,
   QuestionReviewItem,
   Registration,
@@ -75,6 +76,21 @@ export function mapExam(row: Row): Exam {
     fee: Number(row.fee ?? 0),
     prizeAmount: Number(row.prize_amount ?? 10000),
     prizeDetails: String(row.prize_details ?? ""),
+    prizeTiers: Array.isArray(row.prize_tiers)
+      ? (row.prize_tiers as PrizeTier[])
+          .filter((t) => t && typeof t === "object")
+          .map((t) => ({
+            rankFrom: Math.max(1, Math.floor(Number((t as Record<string, unknown>).rankFrom ?? 1))),
+            rankTo: Math.max(
+              Math.max(1, Math.floor(Number((t as Record<string, unknown>).rankFrom ?? 1))),
+              Math.floor(Number((t as Record<string, unknown>).rankTo ?? 1))
+            ),
+            amount: Math.max(0, Number((t as Record<string, unknown>).amount ?? 0)),
+            ...((t as Record<string, unknown>).label
+              ? { label: String((t as Record<string, unknown>).label) }
+              : {}),
+          }))
+      : undefined,
     negativeMarks: Number(row.negative_marks ?? 0),
     passingPercentage: Number(row.passing_percentage ?? 40),
     maxTabSwitches: Number(row.max_tab_switches ?? 3),

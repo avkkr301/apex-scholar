@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS public.exams (
   fee NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (fee >= 0),
   prize_amount NUMERIC(12, 2) NOT NULL DEFAULT 10000 CHECK (prize_amount >= 0),
   prize_details TEXT NOT NULL DEFAULT '₹10,000 Cash Prize + Merit Certificate for Rank #1 Topper',
+  prize_tiers JSONB,
   negative_marks NUMERIC(6, 2) NOT NULL DEFAULT 0 CHECK (negative_marks >= 0),
   passing_percentage NUMERIC(5, 2) NOT NULL DEFAULT 40 CHECK (passing_percentage BETWEEN 0 AND 100),
   max_tab_switches INTEGER NOT NULL DEFAULT 3 CHECK (max_tab_switches BETWEEN 1 AND 10),
@@ -1104,6 +1105,9 @@ GRANT ALL ON TABLE public.contact_messages TO service_role;
 
 -- Optional: clear default email from site_settings since contact form replaces email support
 UPDATE public.site_settings SET contact_email = '' WHERE id = 1;
+
+-- Upgrade: customizable multi-rank prize tiers per exam
+ALTER TABLE public.exams ADD COLUMN IF NOT EXISTS prize_tiers JSONB;
 
 -- ============================================================================
 -- DONE!

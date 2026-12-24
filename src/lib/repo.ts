@@ -18,6 +18,7 @@ import type {
   ExamResult,
   ExamStatus,
   OptionKey,
+  PrizeTier,
   Question,
   Registration,
   SafeUser,
@@ -300,6 +301,7 @@ export async function createExam(input: {
   fee: number;
   prizeAmount: number;
   prizeDetails: string;
+  prizeTiers?: PrizeTier[];
   negativeMarks: number;
   passingPercentage: number;
   maxTabSwitches: number;
@@ -322,6 +324,7 @@ export async function createExam(input: {
     fee: input.fee,
     prize_amount: input.prizeAmount,
     prize_details: input.prizeDetails,
+    prize_tiers: input.prizeTiers ?? null,
     negative_marks: input.negativeMarks,
     passing_percentage: input.passingPercentage,
     max_tab_switches: input.maxTabSwitches,
@@ -335,12 +338,27 @@ export async function createExam(input: {
   };
 
   let { data, error } = await sb.from("exams").insert(payload).select("*").single();
-  if (error && (error.message.includes("planned_questions") || error.message.includes("planned_marks"))) {
-    delete payload.planned_questions;
-    delete payload.planned_marks;
+  if (
+    error &&
+    (error.message.includes("planned_questions") ||
+      error.message.includes("planned_marks") ||
+      error.message.includes("prize_tiers"))
+  ) {
+    if (error.message.includes("prize_tiers")) delete payload.prize_tiers;
+    if (error.message.includes("planned_questions") || error.message.includes("planned_marks")) {
+      delete payload.planned_questions;
+      delete payload.planned_marks;
+    }
     const retry = await sb.from("exams").insert(payload).select("*").single();
-    data = retry.data;
-    error = retry.error;
+    if (retry.error && retry.error.message.includes("prize_tiers")) {
+      delete payload.prize_tiers;
+      const retry2 = await sb.from("exams").insert(payload).select("*").single();
+      data = retry2.data;
+      error = retry2.error;
+    } else {
+      data = retry.data;
+      error = retry.error;
+    }
   }
   if (error) throw new Error(error.message);
   return mapExam(data);
@@ -361,6 +379,7 @@ export async function updateExam(
   if (patch.fee !== undefined) row.fee = patch.fee;
   if (patch.prizeAmount !== undefined) row.prize_amount = patch.prizeAmount;
   if (patch.prizeDetails !== undefined) row.prize_details = patch.prizeDetails;
+  if (patch.prizeTiers !== undefined) row.prize_tiers = patch.prizeTiers;
   if (patch.negativeMarks !== undefined) row.negative_marks = patch.negativeMarks;
   if (patch.passingPercentage !== undefined) row.passing_percentage = patch.passingPercentage;
   if (patch.maxTabSwitches !== undefined) row.max_tab_switches = patch.maxTabSwitches;
@@ -381,17 +400,32 @@ export async function updateExam(
     .eq("id", id)
     .select("*")
     .maybeSingle();
-  if (error && (error.message.includes("planned_questions") || error.message.includes("planned_marks"))) {
-    delete row.planned_questions;
-    delete row.planned_marks;
+  if (
+    error &&
+    (error.message.includes("planned_questions") ||
+      error.message.includes("planned_marks") ||
+      error.message.includes("prize_tiers"))
+  ) {
+    if (error.message.includes("prize_tiers")) delete row.prize_tiers;
+    if (error.message.includes("planned_questions") || error.message.includes("planned_marks")) {
+      delete row.planned_questions;
+      delete row.planned_marks;
+    }
     const retry = await sb
       .from("exams")
       .update(row)
       .eq("id", id)
       .select("*")
       .maybeSingle();
-    data = retry.data;
-    error = retry.error;
+    if (retry.error && retry.error.message.includes("prize_tiers")) {
+      delete row.prize_tiers;
+      const retry2 = await sb.from("exams").update(row).eq("id", id).select("*").maybeSingle();
+      data = retry2.data;
+      error = retry2.error;
+    } else {
+      data = retry.data;
+      error = retry.error;
+    }
   }
   if (error) throw new Error(error.message);
   return data ? mapExam(data) : null;

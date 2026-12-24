@@ -3,7 +3,14 @@
 import { useState } from "react";
 import { Edit3, Loader2, Plus, Trash2, Trophy, X } from "lucide-react";
 import { formatDateTime, formatINR, getExamStatusMeta } from "@/lib/format";
-import type { Exam, ExamStatus } from "@/lib/types";
+import {
+  DEFAULT_PRIZE_TIERS,
+  buildPrizeSummary,
+  getPrizeStats,
+  normalizePrizeTiers,
+} from "@/lib/prizes";
+import { PrizeTiersEditor } from "./PrizeTiersEditor";
+import type { Exam, ExamStatus, PrizeTier } from "@/lib/types";
 
 export interface AdminExamRow extends Exam {
   questionCount: number;
@@ -52,8 +59,9 @@ export function AdminExamsTab({
     examDate: toDatetimeLocal(new Date(Date.now() + 3 * 86400000).toISOString()),
     durationMinutes: 30,
     fee: 199,
-    prizeAmount: 10000,
-    prizeDetails: "₹10,000 Cash Prize + Merit Certificate for Rank #1 Topper",
+    prizeAmount: 5000,
+    prizeDetails: buildPrizeSummary(DEFAULT_PRIZE_TIERS, 5000),
+    prizeTiers: DEFAULT_PRIZE_TIERS.map((t) => ({ ...t })) as PrizeTier[],
     negativeMarks: 0.25,
     marksPerQuestion: 1,
     applyMarksToAll: true,
@@ -81,8 +89,9 @@ export function AdminExamsTab({
       examDate: toDatetimeLocal(new Date(Date.now() + 3 * 86400000).toISOString()),
       durationMinutes: 30,
       fee: 199,
-      prizeAmount: 10000,
-      prizeDetails: "₹10,000 Cash Prize + Merit Certificate for Rank #1 Topper",
+      prizeAmount: 5000,
+      prizeDetails: buildPrizeSummary(DEFAULT_PRIZE_TIERS, 5000),
+      prizeTiers: DEFAULT_PRIZE_TIERS.map((t) => ({ ...t })),
       negativeMarks: 0.25,
       marksPerQuestion: 1,
       applyMarksToAll: true,
@@ -114,6 +123,7 @@ export function AdminExamsTab({
       fee: exam.fee,
       prizeAmount: exam.prizeAmount,
       prizeDetails: exam.prizeDetails,
+      prizeTiers: normalizePrizeTiers(exam.prizeTiers, exam.prizeAmount),
       negativeMarks: exam.negativeMarks,
       marksPerQuestion:
         exam.marksPerQuestion && exam.marksPerQuestion > 0 ? exam.marksPerQuestion : 1,
@@ -151,8 +161,11 @@ export function AdminExamsTab({
         examDate: new Date(form.examDate).toISOString(),
         durationMinutes: Number(form.durationMinutes),
         fee: Number(form.fee),
-        prizeAmount: Number(form.prizeAmount),
-        prizeDetails: form.prizeDetails.trim(),
+        prizeAmount: getPrizeStats(form.prizeTiers, Number(form.prizeAmount)).rankOnePrize,
+        prizeDetails:
+          form.prizeDetails.trim() ||
+          buildPrizeSummary(form.prizeTiers, Number(form.prizeAmount)),
+        prizeTiers: normalizePrizeTiers(form.prizeTiers, Number(form.prizeAmount)),
         negativeMarks: Number(form.negativeMarks),
         marksPerQuestion: Number(form.marksPerQuestion) > 0 ? Number(form.marksPerQuestion) : 1,
         applyMarksToAll: editingId ? form.applyMarksToAll : true,
@@ -286,7 +299,13 @@ export function AdminExamsTab({
 
                 <div className="mt-3 flex flex-wrap gap-2 text-[11px] font-semibold">
                   <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2 py-1 text-amber-700">
-                    <Trophy className="h-3 w-3" /> Prize: {formatINR(exam.prizeAmount)}
+                    <Trophy className="h-3 w-3" />{" "}
+                    {(() => {
+                      const ps = getPrizeStats(exam.prizeTiers, exam.prizeAmount);
+                      return ps.hasMultipleWinners
+                        ? `1st: ${formatINR(ps.rankOnePrize)} • ${ps.totalWinners} Winners • Pool ${formatINR(ps.totalPool)}`
+                        : `Prize: ${formatINR(exam.prizeAmount)}`;
+                    })()}
                   </span>
                   <span className="rounded-lg bg-slate-100 px-2 py-1 text-slate-700">
                     Uploaded: {exam.questionCount}
@@ -505,10 +524,25 @@ export function AdminExamsTab({
 
               <div className="grid gap-3 sm:grid-cols-4">
                 <Field
-                  label="Topper Prize (₹)"
+                  label="Rank #1 Prize (₹)"
                   type="number"
                   value={String(form.prizeAmount)}
-                  onChange={(v) => setForm((f) => ({ ...f, prizeAmount: Number(v) }))}
+                  onChange={(v) => {
+                    const amt = Math.max(0, Number(v) || 0);
+                    setForm((f) => {
+                      const nextTiers = f.prizeTiers.map((t, idx) =>
+                        t.rankFrom === 1 || (idx === 0 && !f.prizeTiers.some((x) => x.rankFrom === 1))
+                          ? { ...t, amount: amt }
+                          : t
+                      );
+                      return {
+                        ...f,
+                        prizeAmount: amt,
+                        prizeTiers: nextTiers,
+                        prizeDetails: buildPrizeSummary(nextTiers, amt),
+                      };
+                    });
+                  }}
                 />
                 <Field
                   label="Negative Marks"
@@ -644,8 +678,21 @@ export function AdminExamsTab({
                 </div>
               )}
 
+              <PrizeTiersEditor
+                tiers={form.prizeTiers}
+                onChange={(next) => {
+                  const ps = getPrizeStats(next, 0);
+                  setForm((f) => ({
+                    ...f,
+                    prizeTiers: next,
+                    prizeAmount: ps.rankOnePrize,
+                    prizeDetails: buildPrizeSummary(next, ps.rankOnePrize),
+                  }));
+                }}
+              />
+
               <Field
-                label="Prize Details Subtitle"
+                label="Prize Details Subtitle (Auto-filled or customize)"
                 value={form.prizeDetails}
                 onChange={(v) => setForm((f) => ({ ...f, prizeDetails: v }))}
               />

@@ -115,6 +115,7 @@ export async function GET() {
           examCode: exam?.code ?? "",
           examDate: exam?.examDate ?? "",
           prizeAmount: exam?.prizeAmount ?? 10000,
+          prizeTiers: exam?.prizeTiers,
           topperName: topper?.studentName ?? null,
           topperScore: topper?.score ?? null,
         };

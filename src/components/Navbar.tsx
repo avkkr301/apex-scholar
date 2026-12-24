@@ -100,7 +100,7 @@ export function Navbar({
                 transparent ? "text-amber-400" : "text-amber-600"
               }`}
             >
-              ₹10,000 Topper Prize
+              Scholarships &amp; Cash Prizes
             </span>
           </div>
         </Link>

@@ -14,8 +14,9 @@ import {
   Trophy,
   XCircle,
 } from "lucide-react";
-import type { ExamResult, OptionKey } from "@/lib/types";
+import type { ExamResult, OptionKey, PrizeTier } from "@/lib/types";
 import { formatINR, formatTimeTaken } from "@/lib/format";
+import { formatRankOrdinal, getPrizeForRank } from "@/lib/prizes";
 
 function escapeHtml(raw: string): string {
   return raw
@@ -31,6 +32,7 @@ interface ResultReviewCardProps {
     examTitle?: string;
     examCode?: string;
     prizeAmount?: number;
+    prizeTiers?: PrizeTier[];
     topperName?: string | null;
     topperScore?: number | null;
   };
@@ -48,6 +50,8 @@ export function ResultReviewCard({
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [copiedShare, setCopiedShare] = useState(false);
   const isTopper = result.rank === 1;
+  const prizeAward = getPrizeForRank(result.rank, result.prizeTiers, result.prizeAmount ?? 10000);
+  const isPrizeWinner = Boolean(prizeAward);
 
   const handleShareSummary = async () => {
     const line = `I secured Rank #${result.rank}/${result.totalParticipants} (${result.score}/${result.totalMarks}, ${result.accuracy}% accuracy) in ${result.examTitle ?? "Apex Scholar Exam"}! Reg: ${result.regNo}`;
@@ -69,11 +73,13 @@ export function ResultReviewCard({
     if (!win) return;
     const title = isTopper
       ? "CERTIFICATE OF EXCELLENCE — RANK #1 TOPPER"
-      : result.passed
-        ? "CERTIFICATE OF MERIT"
-        : "CERTIFICATE OF PARTICIPATION";
-    const prizeLine = isTopper
-      ? `<p class="prize">Winner of ${escapeHtml(formatINR(result.prizeAmount ?? 10000))} Scholarship Cash Prize</p>`
+      : isPrizeWinner
+        ? `CERTIFICATE OF ACHIEVEMENT — ${formatRankOrdinal(result.rank).toUpperCase()} PLACE`
+        : result.passed
+          ? "CERTIFICATE OF MERIT"
+          : "CERTIFICATE OF PARTICIPATION";
+    const prizeLine = prizeAward
+      ? `<p class="prize">${escapeHtml(prizeAward.label)} — Winner of ${escapeHtml(formatINR(prizeAward.amount))} Cash Prize</p>`
       : "";
     const issueDate = new Date(result.generatedAt).toLocaleDateString("en-IN", {
       day: "numeric",
@@ -143,15 +149,23 @@ export function ResultReviewCard({
         isTopper ? "border-amber-300 ring-1 ring-amber-200" : "border-slate-200"
       }`}
     >
-      {/* Topper Spotlight Banner */}
-      {isTopper && (
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-amber-500 via-yellow-500 to-amber-600 px-5 py-2.5 text-white">
+      {/* Prize Winner Spotlight Banner */}
+      {prizeAward && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 text-white ${
+            isTopper
+              ? "bg-gradient-to-r from-amber-500 via-yellow-500 to-amber-600"
+              : "bg-gradient-to-r from-[#2B4EFF] via-indigo-600 to-violet-600"
+          }`}
+        >
           <div className="flex items-center gap-2 text-sm font-extrabold">
             <Trophy className="h-4 w-4" />
-            RANK #1 TOPPER — WINNER OF {formatINR(result.prizeAmount ?? 10000)} PRIZE!
+            {isTopper
+              ? `RANK #1 TOPPER — WINNER OF ${formatINR(prizeAward.amount)} PRIZE!`
+              : `RANK #${result.rank} (${prizeAward.label.toUpperCase()}) — WINNER OF ${formatINR(prizeAward.amount)} PRIZE!`}
           </div>
           <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-bold">
-            Official Champion
+            {isTopper ? "Official Champion" : "Prize Winner"}
           </span>
         </div>
       )}
