@@ -34,6 +34,7 @@ import { AdminMessagesTab } from "@/components/admin/AdminMessagesTab";
 import { AdminQuestionsTab } from "@/components/admin/AdminQuestionsTab";
 import { AdminProctorTab } from "@/components/admin/AdminProctorTab";
 import { AdminResultsTab } from "@/components/admin/AdminResultsTab";
+import { AdminSampleRankingsTab } from "@/components/admin/AdminSampleRankingsTab";
 import { AdminSettingsTab } from "@/components/admin/AdminSettingsTab";
 import { AdminStudentsTab, type AdminStudentRow } from "@/components/admin/AdminStudentsTab";
 import { formatDateTime, formatINR, getRegistrationStatusMeta } from "@/lib/format";
@@ -79,6 +80,7 @@ type AdminTab =
   | "questions"
   | "proctor"
   | "results"
+  | "sample-rankings"
   | "messages"
   | "settings";
 
@@ -260,6 +262,7 @@ export default function AdminPortalPage() {
     { id: "questions", label: "Questions Bank", icon: FileQuestion },
     { id: "proctor", label: "Live Proctor", icon: Radio },
     { id: "results", label: "Results & Publish", icon: Award },
+    { id: "sample-rankings", label: "Sample Rankings", icon: Trophy },
     {
       id: "messages",
       label: "Messages",
@@ -710,6 +713,9 @@ export default function AdminPortalPage() {
             onChanged={loadData}
           />
         )}
+
+        {/* TAB: SAMPLE RANKINGS (ADMIN-CONTROLLED DEMO LEADERBOARDS) */}
+        {tab === "sample-rankings" && <AdminSampleRankingsTab exams={data.exams} />}
 
         {/* TAB: MESSAGES */}
         {tab === "messages" && <AdminMessagesTab onCountsChanged={loadData} />}

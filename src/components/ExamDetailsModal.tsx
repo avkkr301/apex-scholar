@@ -4,6 +4,9 @@ import { useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
+  Award,
+  BarChart3,
+  BookOpenCheck,
   Calendar,
   CheckCircle2,
   Clock,
@@ -11,12 +14,9 @@ import {
   Info,
   Share2,
   ShieldCheck,
-  Trophy,
   X,
 } from "lucide-react";
 import { formatDateTime, formatINR } from "@/lib/format";
-import { formatRankRange, getPrizeStats } from "@/lib/prizes";
-import type { PrizeTier } from "@/lib/types";
 
 export interface PublicExamPreview {
   id: string;
@@ -27,9 +27,6 @@ export interface PublicExamPreview {
   examDate: string;
   durationMinutes: number;
   fee: number;
-  prizeAmount: number;
-  prizeDetails: string;
-  prizeTiers?: PrizeTier[];
   negativeMarks: number;
   passingPercentage: number;
   maxTabSwitches: number;
@@ -40,9 +37,8 @@ export interface PublicExamPreview {
 
 export function ExamDetailsModal({ exam }: { exam: PublicExamPreview }) {
   const [open, setOpen] = useState(false);
-  const prizeStats = getPrizeStats(exam.prizeTiers, exam.prizeAmount);
 
-  const shareText = `Join ${exam.title} (${exam.code}) on Apex Scholar Arena! ${prizeStats.hasMultipleWinners ? `${prizeStats.totalWinners} Winners • Total Pool ${formatINR(prizeStats.totalPool)} (1st: ${formatINR(prizeStats.rankOnePrize)})` : `Topper wins ${formatINR(exam.prizeAmount)}`}. Date: ${formatDateTime(exam.examDate)}.`;
+  const shareText = `Check out ${exam.title} (${exam.code}) on Apex Scholar Arena — a timed, proctored online mock exam with instant rank analytics, full solutions, and verified merit certificate. Date: ${formatDateTime(exam.examDate)}.`;
 
   const handleWhatsAppShare = () => {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -97,54 +93,20 @@ export function ExamDetailsModal({ exam }: { exam: PublicExamPreview }) {
 
             <p className="text-sm leading-relaxed text-slate-600">{exam.description}</p>
 
-            {/* Prize highlight + full tier ladder */}
-            <div className="rounded-2xl border border-amber-300 bg-gradient-to-br from-amber-50 via-white to-yellow-50/70 p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
-                    <Trophy className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-extrabold text-amber-950">
-                      {prizeStats.hasMultipleWinners
-                        ? `1st Prize: ${formatINR(prizeStats.rankOnePrize)} • ${prizeStats.totalWinners} Winners!`
-                        : `Topper Prize: ${formatINR(exam.prizeAmount)}`}
-                    </p>
-                    <p className="text-xs text-amber-800">{exam.prizeDetails}</p>
-                  </div>
-                </div>
-                {prizeStats.hasMultipleWinners && (
-                  <span className="rounded-xl bg-amber-200/80 px-3 py-1 text-xs font-extrabold text-amber-950">
-                    Total Pool: {formatINR(prizeStats.totalPool)}
-                  </span>
-                )}
+            {/* What's included (education-focused, ad-safe) */}
+            <div className="grid gap-2.5 rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 sm:grid-cols-3">
+              <div className="flex items-center gap-2.5 text-xs font-bold text-[#0B1221]">
+                <BarChart3 className="h-4 w-4 shrink-0 text-[#2B4EFF]" />
+                <span>All-India Rank &amp; Percentile</span>
               </div>
-
-              {prizeStats.resolved.length > 0 && (
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {prizeStats.resolved.map((tier, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between rounded-xl border border-amber-200/80 bg-white px-3 py-2 text-xs"
-                    >
-                      <div>
-                        <span className="font-extrabold text-[#0B1221]">
-                          Rank {formatRankRange(tier.rankFrom, tier.rankTo)}
-                        </span>
-                        {tier.label && (
-                          <span className="ml-1.5 text-[11px] text-slate-500">
-                            • {tier.label}
-                          </span>
-                        )}
-                      </div>
-                      <span className="font-mono font-extrabold text-emerald-700">
-                        {formatINR(tier.amount)}
-                        {tier.rankTo > tier.rankFrom ? " ea" : ""}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <div className="flex items-center gap-2.5 text-xs font-bold text-[#0B1221]">
+                <BookOpenCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+                <span>Full Answer Key &amp; Solutions</span>
+              </div>
+              <div className="flex items-center gap-2.5 text-xs font-bold text-[#0B1221]">
+                <Award className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>Verified Merit Certificate</span>
+              </div>
             </div>
 
             {/* Key pattern stats (uses only admin-announced planned counts!) */}
@@ -196,7 +158,7 @@ export function ExamDetailsModal({ exam }: { exam: PublicExamPreview }) {
             )}
 
             <div className="rounded-2xl border border-indigo-100 bg-indigo-50/60 px-4 py-3 text-xs text-indigo-900">
-              <strong>Tie-Break &amp; Proctoring:</strong> Ranks are sorted by{" "}
+              <strong>Evaluation &amp; Proctoring:</strong> Ranks are sorted by{" "}
               <strong>(1) Higher Score</strong>, <strong>(2) Faster Completion Time</strong>, and{" "}
               <strong>(3) Fewer Violations</strong>. Max allowed strikes:{" "}
               <strong>{exam.maxTabSwitches}</strong>. Passing benchmark:{" "}
@@ -216,7 +178,7 @@ export function ExamDetailsModal({ exam }: { exam: PublicExamPreview }) {
 
               <div className="flex items-center gap-3">
                 <div className="text-right">
-                  <p className="text-[10px] font-bold uppercase text-slate-400">Entry Fee</p>
+                  <p className="text-[10px] font-bold uppercase text-slate-400">Registration Fee</p>
                   <p className="text-lg font-extrabold text-[#0B1221]">
                     {exam.fee > 0 ? formatINR(exam.fee) : "FREE"}
                   </p>
@@ -225,7 +187,7 @@ export function ExamDetailsModal({ exam }: { exam: PublicExamPreview }) {
                   href={`/signup?examId=${exam.id}`}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-5 py-3 text-xs font-extrabold text-white shadow-sm hover:bg-[#1E38CC]"
                 >
-                  Join Exam <ArrowRight className="h-3.5 w-3.5" />
+                  Register Now <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               </div>
             </div>

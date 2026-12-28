@@ -12,6 +12,8 @@ import type {
   Registration,
   RegistrationStatus,
   SafeUser,
+  SampleLeaderboard,
+  SampleLeaderboardEntry,
   SiteSettings,
   UserRole,
   ViolationEvent,
@@ -123,6 +125,41 @@ export function mapContactMessage(row: Row): ContactMessage {
     adminReply: row.admin_reply ? String(row.admin_reply) : undefined,
     repliedAt: row.replied_at ? String(row.replied_at) : undefined,
     adminNote: row.admin_note ? String(row.admin_note) : undefined,
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+    updatedAt: String(row.updated_at ?? new Date().toISOString()),
+  };
+}
+
+export function mapSampleLeaderboard(row: Row): SampleLeaderboard {
+  const rawEntries = Array.isArray(row.entries) ? row.entries : [];
+  const entries: SampleLeaderboardEntry[] = rawEntries
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+    .map((item, idx) => ({
+      rank: Math.max(1, Math.floor(Number(item.rank ?? idx + 1))),
+      studentName: String(item.studentName ?? item.student_name ?? "Student"),
+      college: String(item.college ?? "—"),
+      ...(item.course ? { course: String(item.course) } : {}),
+      score: Math.max(0, Number(item.score ?? 0)),
+      totalMarks: Math.max(1, Number(item.totalMarks ?? item.total_marks ?? row.total_marks ?? 100)),
+      accuracy: Math.max(0, Math.min(100, Number(item.accuracy ?? 0))),
+      timeTakenSeconds: Math.max(
+        1,
+        Math.floor(Number(item.timeTakenSeconds ?? item.time_taken_seconds ?? 1800))
+      ),
+    }))
+    .sort((a, b) => a.rank - b.rank);
+
+  return {
+    id: String(row.id),
+    examId: row.exam_id ? String(row.exam_id) : null,
+    examCode: String(row.exam_code ?? ""),
+    examTitle: String(row.exam_title ?? ""),
+    examCategory: String(row.exam_category ?? "Mock Assessment"),
+    examDate: row.exam_date ? String(row.exam_date) : null,
+    durationMinutes: Number(row.duration_minutes ?? 60),
+    totalMarks: Number(row.total_marks ?? 100),
+    visible: row.visible !== false,
+    entries,
     createdAt: String(row.created_at ?? new Date().toISOString()),
     updatedAt: String(row.updated_at ?? new Date().toISOString()),
   };

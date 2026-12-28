@@ -100,7 +100,7 @@ export function Navbar({
                 transparent ? "text-amber-400" : "text-amber-600"
               }`}
             >
-              Scholarships &amp; Cash Prizes
+              Proctored Exams &amp; Analytics
             </span>
           </div>
         </Link>
@@ -109,8 +109,8 @@ export function Navbar({
           <Link href="/#exams" className={linkClass}>
             Upcoming Exams
           </Link>
-          <Link href="/#prizes" className={linkClass}>
-            Prizes & Rewards
+          <Link href="/#features" className={linkClass}>
+            Benefits
           </Link>
           <Link href="/#rules" className={linkClass}>
             Fair Play Rules
@@ -174,8 +174,8 @@ export function Navbar({
             <Link href="/#exams" onClick={() => setMobileOpen(false)} className="text-sm font-medium">
               Upcoming Exams
             </Link>
-            <Link href="/#prizes" onClick={() => setMobileOpen(false)} className="text-sm font-medium">
-              Prizes & Rewards
+            <Link href="/#features" onClick={() => setMobileOpen(false)} className="text-sm font-medium">
+              Benefits
             </Link>
             <Link href="/#rules" onClick={() => setMobileOpen(false)} className="text-sm font-medium">
               Fair Play Rules

@@ -1110,5 +1110,36 @@ UPDATE public.site_settings SET contact_email = '' WHERE id = 1;
 ALTER TABLE public.exams ADD COLUMN IF NOT EXISTS prize_tiers JSONB;
 
 -- ============================================================================
+-- 10. ADMIN-CONTROLLED SAMPLE LEADERBOARDS (AUTO-HIDDEN WHEN REAL RESULTS PUBLISH)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.sample_leaderboards (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  exam_id UUID REFERENCES public.exams(id) ON DELETE SET NULL,
+  exam_code TEXT NOT NULL,
+  exam_title TEXT NOT NULL,
+  exam_category TEXT NOT NULL DEFAULT 'Mock Assessment',
+  exam_date TIMESTAMPTZ,
+  duration_minutes INTEGER NOT NULL DEFAULT 60 CHECK (duration_minutes > 0),
+  total_marks NUMERIC(8, 2) NOT NULL DEFAULT 100 CHECK (total_marks > 0),
+  visible BOOLEAN NOT NULL DEFAULT TRUE,
+  entries JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_sample_leaderboards_exam_id
+  ON public.sample_leaderboards (exam_id);
+
+ALTER TABLE public.sample_leaderboards ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "sample_leaderboards_admin_all" ON public.sample_leaderboards;
+CREATE POLICY "sample_leaderboards_admin_all"
+  ON public.sample_leaderboards FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+GRANT ALL ON TABLE public.sample_leaderboards TO service_role;
+
+-- ============================================================================
 -- DONE!
 -- ============================================================================

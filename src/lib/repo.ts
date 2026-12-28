@@ -7,6 +7,7 @@ import {
   mapQuestion,
   mapRegistration,
   mapResult,
+  mapSampleLeaderboard,
   mapSettings,
   mapViolation,
 } from "./mappers";
@@ -22,6 +23,8 @@ import type {
   Question,
   Registration,
   SafeUser,
+  SampleLeaderboard,
+  SampleLeaderboardEntry,
   SiteSettings,
   ViolationEvent,
 } from "./types";
@@ -531,6 +534,53 @@ export async function listToppersByExam(
         score: Number(row.score ?? 0),
         totalMarks: Number(row.total_marks ?? 0),
       });
+    }
+  }
+  return map;
+}
+
+export interface PublicLeaderboardEntry {
+  rank: number;
+  studentName: string;
+  college: string;
+  score: number;
+  totalMarks: number;
+  accuracy: number;
+  timeTakenSeconds: number;
+}
+
+/**
+ * Lightweight public Top-N leaderboard per published exam (no PII or answer breakdown transferred).
+ */
+export async function listTopResultsByExam(
+  examIds: string[],
+  limitPerExam = 5
+): Promise<Map<string, PublicLeaderboardEntry[]>> {
+  const map = new Map<string, PublicLeaderboardEntry[]>();
+  if (examIds.length === 0) return map;
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("exam_results")
+    .select("exam_id, rank, student_name, college, score, total_marks, accuracy, time_taken_seconds")
+    .in("exam_id", examIds)
+    .lte("rank", limitPerExam)
+    .order("rank", { ascending: true });
+  if (error) throw new Error(error.message);
+
+  for (const row of data ?? []) {
+    const id = String(row.exam_id);
+    const list = map.get(id) ?? [];
+    if (list.length < limitPerExam) {
+      list.push({
+        rank: Number(row.rank ?? list.length + 1),
+        studentName: String(row.student_name ?? "Student"),
+        college: String(row.college ?? "—"),
+        score: Number(row.score ?? 0),
+        totalMarks: Number(row.total_marks ?? 0),
+        accuracy: Number(row.accuracy ?? 0),
+        timeTakenSeconds: Number(row.time_taken_seconds ?? 0),
+      });
+      map.set(id, list);
     }
   }
   return map;
@@ -1224,6 +1274,102 @@ export async function deleteContactMessage(id: string): Promise<boolean> {
   const sb = getSupabaseAdmin();
   const { error, count } = await sb
     .from("contact_messages")
+    .delete({ count: "exact" })
+    .eq("id", id);
+  if (error) throw new Error(error.message);
+  return (count ?? 0) > 0;
+}
+
+// ============================================================================
+// ADMIN-CONTROLLED SAMPLE LEADERBOARDS
+// ============================================================================
+
+export async function listSampleLeaderboards(): Promise<SampleLeaderboard[]> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("sample_leaderboards")
+    .select("*")
+    .order("updated_at", { ascending: false });
+  if (error) {
+    if (error.message?.includes("sample_leaderboards") || error.code === "42P01") {
+      return [];
+    }
+    throw new Error(error.message);
+  }
+  return (data ?? []).map(mapSampleLeaderboard);
+}
+
+export async function createSampleLeaderboard(input: {
+  examId?: string | null;
+  examCode: string;
+  examTitle: string;
+  examCategory: string;
+  examDate?: string | null;
+  durationMinutes: number;
+  totalMarks: number;
+  visible: boolean;
+  entries: SampleLeaderboardEntry[];
+}): Promise<SampleLeaderboard> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("sample_leaderboards")
+    .insert({
+      exam_id: input.examId || null,
+      exam_code: input.examCode.toUpperCase(),
+      exam_title: input.examTitle,
+      exam_category: input.examCategory,
+      exam_date: input.examDate || null,
+      duration_minutes: input.durationMinutes,
+      total_marks: input.totalMarks,
+      visible: input.visible,
+      entries: input.entries,
+    })
+    .select("*")
+    .single();
+  if (error) throw new Error(error.message);
+  return mapSampleLeaderboard(data);
+}
+
+export async function updateSampleLeaderboard(
+  id: string,
+  patch: Partial<{
+    examId: string | null;
+    examCode: string;
+    examTitle: string;
+    examCategory: string;
+    examDate: string | null;
+    durationMinutes: number;
+    totalMarks: number;
+    visible: boolean;
+    entries: SampleLeaderboardEntry[];
+  }>
+): Promise<SampleLeaderboard | null> {
+  const sb = getSupabaseAdmin();
+  const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (patch.examId !== undefined) row.exam_id = patch.examId || null;
+  if (patch.examCode !== undefined) row.exam_code = patch.examCode.toUpperCase();
+  if (patch.examTitle !== undefined) row.exam_title = patch.examTitle;
+  if (patch.examCategory !== undefined) row.exam_category = patch.examCategory;
+  if (patch.examDate !== undefined) row.exam_date = patch.examDate || null;
+  if (patch.durationMinutes !== undefined) row.duration_minutes = patch.durationMinutes;
+  if (patch.totalMarks !== undefined) row.total_marks = patch.totalMarks;
+  if (patch.visible !== undefined) row.visible = patch.visible;
+  if (patch.entries !== undefined) row.entries = patch.entries;
+
+  const { data, error } = await sb
+    .from("sample_leaderboards")
+    .update(row)
+    .eq("id", id)
+    .select("*")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapSampleLeaderboard(data) : null;
+}
+
+export async function deleteSampleLeaderboard(id: string): Promise<boolean> {
+  const sb = getSupabaseAdmin();
+  const { error, count } = await sb
+    .from("sample_leaderboards")
     .delete({ count: "exact" })
     .eq("id", id);
   if (error) throw new Error(error.message);

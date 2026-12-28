@@ -40,7 +40,7 @@ const LEGAL_POLICY_LINKS = [
 
 export function SiteFooter({
   siteName = "Apex Scholar Arena",
-  tagline = "Merit-first, strictly proctored online competitive exams for college students with transparent rankings and scholarship prizes.",
+  tagline = "Merit-first, strictly proctored online mock exams and skill assessments for college students with transparent rankings, detailed solutions, and verified certificates.",
   contactPhone,
 }: SiteFooterProps) {
   const phone = contactPhone?.trim() || "";

@@ -5,10 +5,10 @@ import {
   ArrowRight,
   Award,
   BarChart3,
+  BookOpenCheck,
   Calendar,
   CheckCircle2,
   Clock,
-  Crown,
   EyeOff,
   FileCheck2,
   Flame,
@@ -19,27 +19,39 @@ import {
   ShieldCheck,
   Sparkles,
   Target,
-  Trophy,
   Upload,
   Zap,
 } from "lucide-react";
 import {
   getSettings,
   listExams,
+  listSampleLeaderboards,
+  listTopResultsByExam,
   listToppersByExam,
 } from "@/lib/repo";
 import { formatDateTime, formatINR, getExamStatusMeta } from "@/lib/format";
-import { buildPrizeSummary, getPrizeStats } from "@/lib/prizes";
 import { getConfiguredSiteUrl, SEO_CONFIG } from "@/lib/seo";
 import { Navbar } from "@/components/Navbar";
 import { SiteFooter } from "@/components/SiteFooter";
 import { ExamDetailsModal } from "@/components/ExamDetailsModal";
+import { LeaderboardPreviewSection } from "@/components/LeaderboardPreviewSection";
+
+const PROMO_FILTER_RE =
+  /\b(prize|prizes|cash|win|winner|winners|reward|rewards|jackpot|lottery|pool|scholarship\s+cash)\b|₹\s*\d/i;
+
+function sanitizeLandingText(raw: string | undefined, fallback: string): string {
+  if (!raw) return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed || PROMO_FILTER_RE.test(trimmed)) return fallback;
+  return trimmed;
+}
 
 async function LandingContent() {
   await connection();
-  const [settings, allExams] = await Promise.all([
+  const [settings, allExams, allSampleLeaderboards] = await Promise.all([
     getSettings(),
     listExams(),
+    listSampleLeaderboards(),
   ]);
 
   const visibleExams = allExams
@@ -47,24 +59,102 @@ async function LandingContent() {
     .sort((a, b) => new Date(a.examDate).getTime() - new Date(b.examDate).getTime());
 
   const publishedExamIds = visibleExams.filter((e) => e.resultsPublished).map((e) => e.id);
-  const toppersMap = await listToppersByExam(publishedExamIds);
+  const [toppersMap, topResultsMap] = await Promise.all([
+    listToppersByExam(publishedExamIds),
+    listTopResultsByExam(publishedExamIds, 5),
+  ]);
 
   const exams = visibleExams.map((exam) => ({
     ...exam,
     topper: exam.resultsPublished ? toppersMap.get(exam.id) : undefined,
   }));
 
+  const publishedWithRealIds = new Set(
+    exams
+      .filter((e) => e.resultsPublished && (topResultsMap.get(e.id)?.length ?? 0) > 0)
+      .map((e) => e.id)
+  );
+
+  // Real published exams always take priority (never show any dummy rows for them)
+  const officialLeaderboardExams = exams
+    .filter((e) => publishedWithRealIds.has(e.id))
+    .map((exam) => ({
+      id: exam.id,
+      code: exam.code,
+      title: exam.title,
+      category: exam.category,
+      examDate: exam.examDate,
+      plannedMarks: exam.plannedMarks,
+      durationMinutes: exam.durationMinutes,
+      resultsPublished: true,
+      linkExamId: exam.id,
+      realResults: topResultsMap.get(exam.id) ?? [],
+    }));
+
+  // Admin-configured sample rankings (auto-skipped if their linked exam has real published results)
+  const customSampleLeaderboardExams = allSampleLeaderboards
+    .filter((s) => s.visible && (!s.examId || !publishedWithRealIds.has(s.examId)))
+    .filter((s) => s.entries.length > 0)
+    .map((s) => ({
+      id: `sample-${s.id}`,
+      code: s.examCode,
+      title: s.examTitle,
+      category: s.examCategory,
+      examDate: s.examDate,
+      plannedMarks: s.totalMarks,
+      durationMinutes: s.durationMinutes,
+      resultsPublished: false,
+      isCustomSample: true,
+      linkExamId: s.examId ?? null,
+      realResults: [],
+      customSampleResults: s.entries,
+    }));
+
+  // Fallback illustrative preview only when admin has NOT configured any custom sample rankings yet
+  const leaderboardExams =
+    allSampleLeaderboards.length > 0
+      ? [...officialLeaderboardExams, ...customSampleLeaderboardExams]
+      : [
+          ...officialLeaderboardExams,
+          ...exams
+            .filter((e) => !publishedWithRealIds.has(e.id))
+            .map((exam) => ({
+              id: exam.id,
+              code: exam.code,
+              title: exam.title,
+              category: exam.category,
+              examDate: exam.examDate,
+              plannedMarks: exam.plannedMarks,
+              durationMinutes: exam.durationMinutes,
+              resultsPublished: false,
+              linkExamId: exam.id,
+              realResults: [],
+            })),
+        ];
+
   const liveCount = exams.filter((e) => e.status === "LIVE").length;
   const publishedToppers = exams
     .filter((e) => e.topper)
     .map((e) => ({
       examTitle: e.title,
-      prizeAmount: e.prizeAmount,
       topperName: e.topper!.studentName,
       topperCollege: e.topper!.college,
       score: e.topper!.score,
       totalMarks: e.topper!.totalMarks,
     }));
+
+  const announcementText = sanitizeLandingText(
+    settings.announcement,
+    "Registrations Open — Proctored Online Mock Tests, All-India Rankings, Full Solutions & Verified Merit Certificates!"
+  );
+
+  const safeHeroSubtitle = sanitizeLandingText(
+    settings.heroSubtitle,
+    "Prepare with real CBT-style timed exams built for college students and competitive aspirants. Experience distraction-free fullscreen testing, instant All-India rankings, detailed answer explanations, and verified merit certificates."
+  );
+
+  const hasCustomSafeHeadline =
+    Boolean(settings.heroTitle?.trim()) && !PROMO_FILTER_RE.test(settings.heroTitle);
 
   const siteUrl = getConfiguredSiteUrl();
   const jsonLd = {
@@ -112,15 +202,14 @@ async function LandingContent() {
           __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c"),
         }}
       />
+
       {/* Announcement Strip */}
-      {settings.announcement && (
-        <div className="bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 px-4 py-2 text-center text-xs font-extrabold tracking-wide text-[#0B1221]">
-          <span className="inline-flex items-center gap-1.5">
-            <Flame className="h-3.5 w-3.5 text-rose-600" />
-            {settings.announcement}
-          </span>
-        </div>
-      )}
+      <div className="bg-gradient-to-r from-indigo-600 via-[#2B4EFF] to-indigo-600 px-4 py-2 text-center text-xs font-bold tracking-wide text-white">
+        <span className="inline-flex items-center gap-1.5">
+          <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+          {announcementText}
+        </span>
+      </div>
 
       <Navbar siteName={settings.siteName} transparent />
 
@@ -128,16 +217,16 @@ async function LandingContent() {
       <section className="relative overflow-hidden bg-[#060B18] text-white">
         <div className="hero-grid-bg pointer-events-none absolute inset-0 opacity-80" />
         <div className="pointer-events-none absolute -top-32 left-1/4 h-[520px] w-[620px] rounded-full bg-[#2B4EFF]/30 blur-[120px]" />
-        <div className="pointer-events-none absolute -bottom-24 right-0 h-[420px] w-[520px] rounded-full bg-amber-500/20 blur-[110px]" />
+        <div className="pointer-events-none absolute -bottom-24 right-0 h-[420px] w-[520px] rounded-full bg-indigo-500/20 blur-[110px]" />
         <div className="pointer-events-none absolute top-1/2 left-0 h-[280px] w-[280px] rounded-full bg-cyan-500/15 blur-[90px]" />
 
         <div className="relative mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24 lg:px-8">
           <div className="grid items-center gap-12 lg:grid-cols-12">
             <div className="lg:col-span-7">
               <div className="flex flex-wrap items-center gap-2.5">
-                <span className="inline-flex items-center gap-2 rounded-full border border-amber-400/50 bg-amber-400/15 px-4 py-1.5 text-xs font-extrabold text-amber-300 shadow-sm">
-                  <Trophy className="h-4 w-4" />
-                  Exciting Cash Prizes &amp; Merit Rewards Every Exam
+                <span className="inline-flex items-center gap-2 rounded-full border border-indigo-400/40 bg-indigo-500/15 px-4 py-1.5 text-xs font-bold text-indigo-200 shadow-sm">
+                  <GraduationCap className="h-4 w-4 text-amber-300" />
+                  Proctored Online Mock Tests &amp; Skill Assessments
                 </span>
                 {liveCount > 0 && (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-300">
@@ -148,20 +237,20 @@ async function LandingContent() {
               </div>
 
               <h1 className="mt-6 text-4xl font-extrabold leading-[1.06] tracking-tight sm:text-5xl lg:text-6xl">
-                {settings.heroTitle && !/₹?\s*10,?000/.test(settings.heroTitle) ? (
+                {hasCustomSafeHeadline ? (
                   settings.heroTitle
                 ) : (
                   <>
-                    Compete Fairly. Climb the Ranks.{" "}
-                    <span className="bg-gradient-to-r from-amber-300 via-yellow-300 to-amber-500 bg-clip-text text-transparent">
-                      Win Big Prizes.
+                    Practice Smarter. Measure Your Rank.{" "}
+                    <span className="bg-gradient-to-r from-cyan-300 via-blue-300 to-indigo-300 bg-clip-text text-transparent">
+                      Master Every Exam.
                     </span>
                   </>
                 )}
               </h1>
 
               <p className="mt-5 max-w-2xl text-base leading-relaxed text-slate-300 sm:text-lg">
-                {settings.heroSubtitle}
+                {safeHeroSubtitle}
               </p>
 
               <div className="mt-8 flex flex-wrap items-center gap-3.5">
@@ -170,7 +259,7 @@ async function LandingContent() {
                   className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-[#2B4EFF] to-[#4F46E5] px-7 py-4 text-sm font-extrabold text-white shadow-xl shadow-[#2B4EFF]/35 transition hover:-translate-y-0.5 hover:from-[#1E38CC] hover:to-[#4338CA]"
                 >
                   <Sparkles className="h-4 w-4 text-amber-300" />
-                  Register & Claim Your Seat
+                  Create Free Account
                   <ArrowRight className="h-4 w-4" />
                 </Link>
                 <a
@@ -181,68 +270,72 @@ async function LandingContent() {
                 </a>
               </div>
 
+              {/* Generous, trustworthy educational status metrics */}
               <div className="mt-10 grid max-w-xl grid-cols-3 gap-4 border-t border-white/10 pt-7">
                 <div>
-                  <p className="text-2xl font-extrabold text-amber-400 sm:text-3xl">
-                    Multi-Rank
+                  <p className="text-2xl font-extrabold text-amber-300 sm:text-3xl">
+                    Real CBT
                   </p>
-                  <p className="mt-0.5 text-xs font-medium text-slate-400">Cash Prizes &amp; Awards</p>
+                  <p className="mt-0.5 text-xs font-medium text-slate-400">Timed Exam Interface</p>
                 </div>
                 <div>
                   <p className="text-2xl font-extrabold text-white sm:text-3xl">
-                    {exams.length}
+                    Instant
                   </p>
-                  <p className="mt-0.5 text-xs font-medium text-slate-400">Active Exams</p>
+                  <p className="mt-0.5 text-xs font-medium text-slate-400">Rank &amp; Answer Keys</p>
                 </div>
                 <div>
                   <p className="text-2xl font-extrabold text-emerald-400 sm:text-3xl">
                     100%
                   </p>
-                  <p className="mt-0.5 text-xs font-medium text-slate-400">Zero-AI Fair Play</p>
+                  <p className="mt-0.5 text-xs font-medium text-slate-400">Fair Proctored Testing</p>
                 </div>
               </div>
             </div>
 
-            {/* Right: Reward Spotlight Card (Generic — no fixed amounts) */}
+            {/* Right: Student Readiness Spotlight Card (100% Education-Focused) */}
             <div className="lg:col-span-5">
-              <div className="relative rounded-3xl border border-amber-400/30 bg-gradient-to-b from-slate-800/90 via-slate-900/95 to-[#0B1221] p-7 shadow-2xl shadow-amber-500/10 backdrop-blur-sm">
+              <div className="relative rounded-3xl border border-indigo-400/30 bg-gradient-to-b from-slate-800/90 via-slate-900/95 to-[#0B1221] p-7 shadow-2xl shadow-indigo-500/10 backdrop-blur-sm">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/20 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
-                    <Crown className="h-3.5 w-3.5" /> Scholarship Rewards
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/20 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-indigo-200">
+                    <BookOpenCheck className="h-3.5 w-3.5 text-amber-300" /> Real Exam Simulation
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+                    <ShieldCheck className="h-3 w-3" /> Verified Platform
                   </span>
                 </div>
 
                 <div className="mt-6 flex items-center gap-4">
-                  <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-300 via-yellow-400 to-amber-600 text-[#0B1221] shadow-lg shadow-amber-500/30">
-                    <Trophy className="h-10 w-10" />
+                  <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#2B4EFF] via-indigo-500 to-cyan-500 text-white shadow-lg shadow-indigo-500/30">
+                    <Award className="h-10 w-10" />
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                      Multiple Winners Every Exam
+                      Built for Serious Aspirants
                     </p>
-                    <p className="bg-gradient-to-r from-amber-200 via-yellow-300 to-amber-500 bg-clip-text text-3xl font-extrabold tracking-tight text-transparent sm:text-4xl">
-                      Win Big Rewards
+                    <p className="bg-gradient-to-r from-white via-blue-100 to-cyan-200 bg-clip-text text-3xl font-extrabold tracking-tight text-transparent sm:text-4xl">
+                      Track Your Growth
                     </p>
                   </div>
                 </div>
 
                 <p className="mt-5 text-sm leading-relaxed text-slate-300">
-                  Every contest features generous cash prizes, multi-rank rewards, and official
-                  merit certificates — check each upcoming exam card below for its exact prize
-                  breakdown.
+                  Test your preparation under real examination conditions — measure speed, spot weak
+                  topics, benchmark your rank against peers nationwide, and earn a verified merit
+                  certificate.
                 </p>
 
                 <div className="mt-5 grid grid-cols-3 gap-2 text-center">
                   {[
-                    { title: "Top Ranks", sub: "Grand Awards" },
-                    { title: "Merit Ranks", sub: "Cash Prizes" },
-                    { title: "All Students", sub: "Rank & Key" },
+                    { title: "All-India", sub: "Live Ranking" },
+                    { title: "Detailed", sub: "Solutions" },
+                    { title: "Verified", sub: "Certificates" },
                   ].map((item) => (
                     <div
                       key={item.title}
                       className="rounded-xl border border-white/10 bg-white/5 px-2.5 py-2.5"
                     >
-                      <p className="text-xs font-extrabold text-amber-300">{item.title}</p>
+                      <p className="text-xs font-extrabold text-cyan-300">{item.title}</p>
                       <p className="mt-0.5 text-[10px] font-medium text-slate-400">{item.sub}</p>
                     </div>
                   ))}
@@ -250,10 +343,10 @@ async function LandingContent() {
 
                 <div className="mt-6 space-y-2.5 border-t border-white/10 pt-5 text-xs text-slate-200">
                   {[
-                    "Prize pools vary by exam — more ranks, more chances to win",
-                    "Open to college students across India (any degree or year)",
-                    "Permanent rank card, answer review & printable certificate",
-                    "Strict fullscreen proctoring guarantees pure merit wins",
+                    "Open to college students & exam aspirants across India",
+                    "Complete question-by-question answer keys & explanations",
+                    "Accuracy, time-taken & negative-marking performance report",
+                    "Distraction-free fullscreen mode for honest self-evaluation",
                   ].map((line) => (
                     <div key={line} className="flex items-center gap-2.5">
                       <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
@@ -262,13 +355,13 @@ async function LandingContent() {
                   ))}
                 </div>
 
-                <a
-                  href="#exams"
-                  className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 py-3 text-sm font-extrabold text-[#0B1221] shadow-md transition hover:from-amber-300 hover:to-yellow-400"
+                <Link
+                  href="/practice"
+                  className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-white py-3 text-sm font-extrabold text-[#0B1221] shadow-md transition hover:bg-indigo-50"
                 >
-                  View Exam Prizes &amp; Register
+                  Try Free Practice Mock
                   <ArrowRight className="h-4 w-4" />
-                </a>
+                </Link>
               </div>
             </div>
           </div>
@@ -281,17 +374,17 @@ async function LandingContent() {
           <div>
             <p className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#2B4EFF]">
               <Flame className="h-3.5 w-3.5 text-amber-500" />
-              Limited Seats • Open Now
+              Registrations Open
             </p>
             <h2 className="mt-1 text-3xl font-extrabold tracking-tight text-[#0B1221] sm:text-4xl">
-              Upcoming Competitive Exams
+              Upcoming Proctored Exams &amp; Assessments
             </h2>
             <p className="mt-2 max-w-2xl text-sm text-slate-600">
-              Pick your arena, challenge college minds nationwide, and compete for{" "}
+              Choose your subject test, practice in a real timed CBT interface, and unlock{" "}
               <strong className="text-[#0B1221]">
-                exciting cash prizes across multiple winning ranks
-              </strong>{" "}
-              plus verified merit certificates.
+                instant ranking, full solutions &amp; a verified merit certificate
+              </strong>
+              .
             </p>
           </div>
           <Link
@@ -341,29 +434,20 @@ async function LandingContent() {
                         {exam.description}
                       </p>
 
-                      {/* Highlighted Prize Strip */}
-                      {(() => {
-                        const ps = getPrizeStats(exam.prizeTiers, exam.prizeAmount);
-                        return (
-                          <div className="mt-5 flex items-center gap-3 rounded-2xl border border-amber-300/80 bg-gradient-to-r from-amber-50 to-yellow-50 px-4 py-3">
-                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white shadow-sm">
-                              <Trophy className="h-5 w-5" />
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-xs font-extrabold text-amber-950">
-                                {ps.hasMultipleWinners
-                                  ? `1st Prize: ${formatINR(ps.rankOnePrize)} • ${ps.totalWinners} Winners`
-                                  : `Topper Prize: ${formatINR(exam.prizeAmount)}`}
-                              </p>
-                              <p className="truncate text-[11px] font-medium text-amber-800/80">
-                                {ps.hasMultipleWinners
-                                  ? `Pool ${formatINR(ps.totalPool)} • ${buildPrizeSummary(exam.prizeTiers, exam.prizeAmount)}`
-                                  : exam.prizeDetails}
-                              </p>
-                            </div>
-                          </div>
-                        );
-                      })()}
+                      {/* Educational Highlights Strip */}
+                      <div className="mt-5 flex items-center gap-3 rounded-2xl border border-indigo-200/80 bg-gradient-to-r from-indigo-50 to-blue-50/70 px-4 py-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#2B4EFF] text-white shadow-sm">
+                          <Award className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold text-[#0B1221]">
+                            Verified Merit Certificate
+                          </p>
+                          <p className="truncate text-[11px] font-medium text-slate-600">
+                            All-India Rank • Detailed Answer Key &amp; Analytics
+                          </p>
+                        </div>
+                      </div>
 
                       <div className="mt-5 grid grid-cols-2 gap-3 text-xs text-slate-600">
                         <div className="flex items-center gap-2">
@@ -408,9 +492,6 @@ async function LandingContent() {
                           examDate: exam.examDate,
                           durationMinutes: exam.durationMinutes,
                           fee: exam.fee,
-                          prizeAmount: exam.prizeAmount,
-                          prizeDetails: exam.prizeDetails,
-                          prizeTiers: exam.prizeTiers,
                           negativeMarks: exam.negativeMarks,
                           passingPercentage: exam.passingPercentage,
                           maxTabSwitches: exam.maxTabSwitches,
@@ -422,7 +503,7 @@ async function LandingContent() {
 
                       {exam.topper && (
                         <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
-                          <strong>Champion:</strong> {exam.topper.studentName} ({exam.topper.score}/{exam.topper.totalMarks})
+                          <strong>Top Scorer:</strong> {exam.topper.studentName} ({exam.topper.score}/{exam.topper.totalMarks})
                         </div>
                       )}
                     </div>
@@ -431,7 +512,7 @@ async function LandingContent() {
                   <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/60 px-6 py-4">
                     <div>
                       <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Entry Fee
+                        Registration Fee
                       </p>
                       <p className="text-2xl font-extrabold text-[#0B1221]">
                         {exam.fee > 0 ? formatINR(exam.fee) : "FREE"}
@@ -441,7 +522,7 @@ async function LandingContent() {
                       href={`/signup?examId=${exam.id}`}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1221] px-5 py-3 text-xs font-extrabold text-white shadow-sm transition group-hover:bg-[#2B4EFF]"
                     >
-                      Join Exam
+                      Register
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
                   </div>
@@ -452,47 +533,47 @@ async function LandingContent() {
         </div>
       </section>
 
-      {/* PRIZES & WHY STUDENTS LOVE COMPETING */}
-      <section id="prizes" className="border-y border-slate-200 bg-white py-16">
+      {/* BENEFITS & LEARNING EDGE */}
+      <section id="features" className="border-y border-slate-200 bg-white py-16">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-2xl mx-auto">
             <p className="text-xs font-extrabold uppercase tracking-wider text-[#2B4EFF]">
-              Rewards & Edge
+              Student Benefits
             </p>
             <h2 className="mt-1 text-3xl font-extrabold tracking-tight text-[#0B1221] sm:text-4xl">
-              Why Ambitious Students Compete Here
+              Why Serious Students Practice Here
             </h2>
             <p className="mt-2 text-sm text-slate-600">
-              Built for real talent — win cash scholarships, benchmark your national rank, and
-              review every answer key permanently.
+              Built for real exam readiness — simulate real CBT pressure, benchmark your All-India
+              rank, and review every answer key permanently.
             </p>
           </div>
 
           <div className="mt-10 grid gap-5 md:grid-cols-2 lg:grid-cols-4">
             {[
               {
-                icon: Trophy,
-                accent: "from-amber-400 to-yellow-500 text-[#0B1221]",
-                title: "Generous Prize Pools",
-                desc: "Every contest rewards winners with exciting cash prizes — often extending across Top 3, Top 50, or more!",
+                icon: BookOpenCheck,
+                accent: "from-[#2B4EFF] to-indigo-600 text-white",
+                title: "Real CBT Experience",
+                desc: "Authentic fullscreen exam interface with palette, review marks, calculator, and countdown timer.",
               },
               {
                 icon: BarChart3,
-                accent: "from-[#2B4EFF] to-indigo-600 text-white",
-                title: "Live National Ranking",
-                desc: "Know exactly where you stand across colleges with accuracy, score & speed stats.",
+                accent: "from-cyan-500 to-blue-600 text-white",
+                title: "All-India Rank & Percentile",
+                desc: "Measure where you stand across colleges with accuracy, score, and completion speed stats.",
               },
               {
                 icon: Target,
                 accent: "from-emerald-500 to-teal-600 text-white",
                 title: "Permanent Answer Keys",
-                desc: "Review every question — your answer vs. the right answer & solution stays forever.",
+                desc: "Review every question — your response vs. the correct answer & explanation stays saved forever.",
               },
               {
                 icon: GraduationCap,
                 accent: "from-violet-500 to-purple-600 text-white",
-                title: "Merit Recognition",
-                desc: "Stand out on placements and resumes with verified competitive exam performance.",
+                title: "Verified Certificates",
+                desc: "Download printable merit and participation certificates to showcase your academic progress.",
               },
             ].map((card) => (
               <div
@@ -510,37 +591,37 @@ async function LandingContent() {
             ))}
           </div>
 
-          {/* Recognition Tiers */}
+          {/* Recognition Tiers (100% Merit & Certification focused) */}
           <div className="mt-10 grid gap-4 md:grid-cols-3">
-            <div className="flex items-center gap-4 rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-amber-50 to-yellow-50 p-5">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
-                <Crown className="h-6 w-6" />
+            <div className="flex items-center gap-4 rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50 to-blue-50 p-5">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#2B4EFF] text-white">
+                <Award className="h-6 w-6" />
               </div>
               <div>
-                <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-700">
-                  Top Rank Champions
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#2B4EFF]">
+                  Top Scorers
                 </p>
-                <p className="text-lg font-extrabold text-[#0B1221]">Grand Cash Awards</p>
-                <p className="text-xs text-slate-600">1st, 2nd, 3rd &amp; Topper Spotlight</p>
+                <p className="text-lg font-extrabold text-[#0B1221]">Excellence Certificate</p>
+                <p className="text-xs text-slate-600">Featured on Hall of Excellence</p>
               </div>
             </div>
 
             <div className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-slate-50 p-5">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#2B4EFF] text-white">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-violet-600 text-white">
                 <Medal className="h-6 w-6" />
               </div>
               <div>
-                <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#2B4EFF]">
-                  Top Merit Winners
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-violet-700">
+                  High Performers
                 </p>
-                <p className="text-lg font-extrabold text-[#0B1221]">More Ways to Win</p>
-                <p className="text-xs text-slate-600">Multi-Rank Cash Tiers &amp; Badges</p>
+                <p className="text-lg font-extrabold text-[#0B1221]">Merit Rank Certificate</p>
+                <p className="text-xs text-slate-600">Verified Leaderboard Standing</p>
               </div>
             </div>
 
             <div className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-slate-50 p-5">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
-                <Award className="h-6 w-6" />
+                <Target className="h-6 w-6" />
               </div>
               <div>
                 <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">
@@ -553,15 +634,15 @@ async function LandingContent() {
           </div>
 
           {publishedToppers.length > 0 && (
-            <div className="mt-8 rounded-3xl border border-amber-200 bg-amber-50/50 p-6">
-              <p className="text-xs font-extrabold uppercase tracking-wider text-amber-700">
-                Hall of Champions
+            <div className="mt-8 rounded-3xl border border-indigo-200 bg-indigo-50/50 p-6">
+              <p className="text-xs font-extrabold uppercase tracking-wider text-[#2B4EFF]">
+                Hall of Excellence — Top Scorers
               </p>
               <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {publishedToppers.map((t, idx) => (
                   <div
                     key={idx}
-                    className="flex items-center justify-between rounded-2xl border border-amber-200 bg-white px-4 py-3"
+                    className="flex items-center justify-between rounded-2xl border border-indigo-200 bg-white px-4 py-3"
                   >
                     <div>
                       <p className="text-sm font-extrabold text-[#0B1221]">{t.topperName}</p>
@@ -569,7 +650,7 @@ async function LandingContent() {
                         {t.topperCollege} • {t.examTitle}
                       </p>
                     </div>
-                    <span className="rounded-xl bg-amber-100 px-2.5 py-1 text-xs font-extrabold text-amber-800">
+                    <span className="rounded-xl bg-indigo-100 px-2.5 py-1 text-xs font-extrabold text-[#2B4EFF]">
                       {t.score}/{t.totalMarks}
                     </span>
                   </div>
@@ -577,6 +658,59 @@ async function LandingContent() {
               </div>
             </div>
           )}
+        </div>
+      </section>
+
+      {/* EXAM-WISE STUDENT LEADERBOARD PREVIEW */}
+      <LeaderboardPreviewSection exams={leaderboardExams} />
+
+      {/* ASSESSMENT JOURNEY (3 QUICK STEPS) */}
+      <section className="mx-auto w-full max-w-7xl px-4 pb-16 sm:px-6 lg:px-8">
+        <div className="rounded-3xl border border-slate-200 bg-white p-7 shadow-sm sm:p-10">
+          <div className="mx-auto max-w-2xl text-center">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-[#2B4EFF]">
+              Simple &amp; Transparent Process
+            </p>
+            <h2 className="mt-1 text-2xl font-extrabold tracking-tight text-[#0B1221] sm:text-3xl">
+              Your Exam Experience From Start to Rank Card
+            </h2>
+          </div>
+
+          <div className="mt-8 grid gap-5 md:grid-cols-3">
+            {[
+              {
+                step: "01",
+                title: "Pick Exam & Verify Seat",
+                desc: "Complete your student profile once, select your preferred assessment, and confirm your seat directly inside your dashboard.",
+                accent: "bg-indigo-50 text-[#2B4EFF] border-indigo-200",
+              },
+              {
+                step: "02",
+                title: "Attempt Timed CBT Exam",
+                desc: "Take the assessment in fullscreen mode with live countdown, question palette, review bookmarks, and offline answer protection.",
+                accent: "bg-cyan-50 text-cyan-700 border-cyan-200",
+              },
+              {
+                step: "03",
+                title: "Unlock Rank & Full Solutions",
+                desc: "View your official rank, accuracy stats, question-by-question answer keys with explanations, and downloadable certificate.",
+                accent: "bg-emerald-50 text-emerald-700 border-emerald-200",
+              },
+            ].map((item) => (
+              <div
+                key={item.step}
+                className="rounded-2xl border border-slate-200 bg-[#F7F8FC] p-5 transition hover:border-[#2B4EFF]/40 hover:bg-white hover:shadow-sm"
+              >
+                <span
+                  className={`inline-flex rounded-xl border px-2.5 py-1 font-mono text-xs font-extrabold ${item.accent}`}
+                >
+                  {item.step}
+                </span>
+                <h3 className="mt-3 text-base font-extrabold text-[#0B1221]">{item.title}</h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-600">{item.desc}</p>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -590,11 +724,11 @@ async function LandingContent() {
                 Zero-Tolerance Fair Exam Engine
               </div>
               <h2 className="mt-4 text-3xl font-extrabold tracking-tight">
-                Pure Talent Wins — Zero AI or Google Cheating
+                Honest Evaluation — Zero AI or Search Cheating
               </h2>
               <p className="mt-3 text-sm leading-relaxed text-slate-300">
-                To keep every cash prize and merit rank 100% fair for honest students, our exam
-                arena enforces fullscreen lock, tab-switch strikes, shortcut blocking, and
+                To keep every rank, score, and merit certificate 100% credible for honest students,
+                our exam arena enforces fullscreen lock, tab-switch strikes, shortcut blocking, and
                 server-synced timers.
               </p>
 
@@ -637,27 +771,27 @@ async function LandingContent() {
         </div>
       </section>
 
-      {/* FINAL HIGH-CONVERTING CTA */}
+      {/* FINAL CTA */}
       <section className="mx-auto w-full max-w-7xl px-4 pb-16 sm:px-6 lg:px-8">
         <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#2B4EFF] via-indigo-600 to-[#0B1221] p-8 text-white shadow-xl sm:p-12">
-          <div className="pointer-events-none absolute -right-12 -top-12 h-64 w-64 rounded-full bg-amber-400/20 blur-3xl" />
+          <div className="pointer-events-none absolute -right-12 -top-12 h-64 w-64 rounded-full bg-cyan-400/20 blur-3xl" />
           <div className="relative flex flex-wrap items-center justify-between gap-6">
             <div className="max-w-2xl">
               <p className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-300">
-                <Sparkles className="h-3.5 w-3.5" /> Your Seat Is Waiting
+                <Sparkles className="h-3.5 w-3.5" /> Start Practicing Today
               </p>
               <h3 className="mt-2 text-2xl font-extrabold tracking-tight sm:text-4xl">
-                Ready to climb the leaderboard and claim your share of the rewards?
+                Ready to benchmark your preparation and climb the leaderboard?
               </h3>
               <p className="mt-2 text-sm text-indigo-100">
-                Create your account in under 2 minutes, lock your exam slot, and prove your rank
-                on a level playing field.
+                Create your account in under 2 minutes, pick an upcoming assessment, and track your
+                progress with verified rankings and detailed solutions.
               </p>
             </div>
             <div className="flex flex-wrap gap-3">
               <Link
                 href="/signup"
-                className="inline-flex items-center gap-2 rounded-xl bg-amber-400 px-6 py-3.5 text-sm font-extrabold text-[#0B1221] shadow-lg transition hover:bg-amber-300"
+                className="inline-flex items-center gap-2 rounded-xl bg-white px-6 py-3.5 text-sm font-extrabold text-[#0B1221] shadow-lg transition hover:bg-indigo-50"
               >
                 Register Now <ArrowRight className="h-4 w-4" />
               </Link>
@@ -675,7 +809,10 @@ async function LandingContent() {
       {/* FOOTER */}
       <SiteFooter
         siteName={settings.siteName}
-        tagline={settings.tagline}
+        tagline={sanitizeLandingText(
+          settings.tagline,
+          "Merit-first, strictly proctored online mock exams and skill assessments for college students with transparent rankings, detailed solutions, and verified certificates."
+        )}
         contactPhone={settings.contactPhone}
       />
     </div>

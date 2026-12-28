@@ -231,6 +231,32 @@ export interface ContactMessage {
   updatedAt: string;
 }
 
+export interface SampleLeaderboardEntry {
+  rank: number;
+  studentName: string;
+  college: string;
+  course?: string;
+  score: number;
+  totalMarks: number;
+  accuracy: number;
+  timeTakenSeconds: number;
+}
+
+export interface SampleLeaderboard {
+  id: string;
+  examId?: string | null;
+  examCode: string;
+  examTitle: string;
+  examCategory: string;
+  examDate?: string | null;
+  durationMinutes: number;
+  totalMarks: number;
+  visible: boolean;
+  entries: SampleLeaderboardEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Database {
   meta: {
     regSeq: number;
