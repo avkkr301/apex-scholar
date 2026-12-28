@@ -596,12 +596,13 @@ export async function addQuestions(
     correctOption: OptionKey;
     marks: number;
     explanation?: string;
+    imageUrl?: string;
   }[]
 ): Promise<Question[]> {
   const sb = getSupabaseAdmin();
   const existing = await listQuestions(examId);
   let order = existing.reduce((max, q) => Math.max(max, q.order), 0);
-  const rows = items.map((item) => {
+  const rows: Record<string, unknown>[] = items.map((item) => {
     order += 1;
     return {
       exam_id: examId,
@@ -614,9 +615,16 @@ export async function addQuestions(
       correct_option: item.correctOption,
       marks: item.marks,
       explanation: item.explanation || null,
+      image_url: item.imageUrl?.trim() || null,
     };
   });
-  const { data, error } = await sb.from("questions").insert(rows).select("*");
+  let { data, error } = await sb.from("questions").insert(rows).select("*");
+  if (error && error.message?.includes("image_url")) {
+    for (const r of rows) delete r.image_url;
+    const retry = await sb.from("questions").insert(rows).select("*");
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) throw new Error(error.message);
   return (data ?? []).map(mapQuestion);
 }
@@ -630,6 +638,7 @@ export async function updateQuestion(
     correctOption: OptionKey;
     marks: number;
     explanation?: string;
+    imageUrl?: string | null;
   }>
 ): Promise<Question | null> {
   const sb = getSupabaseAdmin();
@@ -644,14 +653,27 @@ export async function updateQuestion(
   if (patch.correctOption !== undefined) row.correct_option = patch.correctOption;
   if (patch.marks !== undefined) row.marks = patch.marks;
   if (patch.explanation !== undefined) row.explanation = patch.explanation || null;
+  if (patch.imageUrl !== undefined) row.image_url = patch.imageUrl?.trim() || null;
 
-  const { data, error } = await sb
+  let { data, error } = await sb
     .from("questions")
     .update(row)
     .eq("id", qId)
     .eq("exam_id", examId)
     .select("*")
     .maybeSingle();
+  if (error && error.message?.includes("image_url")) {
+    delete row.image_url;
+    const retry = await sb
+      .from("questions")
+      .update(row)
+      .eq("id", qId)
+      .eq("exam_id", examId)
+      .select("*")
+      .maybeSingle();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) throw new Error(error.message);
   return data ? mapQuestion(data) : null;
 }
@@ -1073,6 +1095,7 @@ export async function gradeExamAndSaveResultsInDb(examId: string): Promise<ExamR
         marksAwarded: Number(marksAwarded.toFixed(2)),
         maxMarks: q.marks,
         explanation: q.explanation,
+        ...(q.imageUrl ? { imageUrl: q.imageUrl } : {}),
       };
     });
 

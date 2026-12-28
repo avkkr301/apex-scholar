@@ -14,6 +14,12 @@ const singleQuestionSchema = z.object({
   correctOption: z.enum(["A", "B", "C", "D"]),
   marks: z.number().positive().max(100).optional(),
   explanation: z.string().trim().max(500).optional(),
+  imageUrl: z
+    .string()
+    .trim()
+    .max(1000)
+    .refine((v) => v === "" || /^https?:\/\//i.test(v), "Image URL must start with http:// or https://")
+    .optional(),
 });
 
 const bulkSchema = z.object({

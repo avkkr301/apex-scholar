@@ -12,6 +12,7 @@ export default function robots(): MetadataRoute.Robots {
           "/",
           "/exams",
           "/exams/",
+          "/daily-quiz",
           "/signup",
           "/register",
           "/status",

@@ -1178,5 +1178,39 @@ ALTER TABLE public.registrations
   ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(10, 2) NOT NULL DEFAULT 0;
 
 -- ============================================================================
+-- 12. QUESTION IMAGES / DIAGRAMS + DAILY QUIZ LEADERBOARD
+-- ============================================================================
+ALTER TABLE public.questions
+  ADD COLUMN IF NOT EXISTS image_url TEXT;
+
+CREATE TABLE IF NOT EXISTS public.daily_quiz_scores (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  quiz_date DATE NOT NULL,
+  player_name TEXT NOT NULL,
+  college TEXT NOT NULL,
+  score INTEGER NOT NULL CHECK (score BETWEEN 0 AND 5),
+  time_seconds INTEGER NOT NULL CHECK (time_seconds > 0 AND time_seconds <= 300),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_quiz_scores_date
+  ON public.daily_quiz_scores (quiz_date, score DESC, time_seconds ASC);
+
+ALTER TABLE public.daily_quiz_scores ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "daily_quiz_scores_admin_all" ON public.daily_quiz_scores;
+CREATE POLICY "daily_quiz_scores_admin_all"
+  ON public.daily_quiz_scores FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+GRANT ALL ON TABLE public.daily_quiz_scores TO service_role;
+
+-- Create a public storage bucket for question diagrams (optional if uploading files)
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('question-images', 'question-images', TRUE)
+ON CONFLICT (id) DO NOTHING;
+
+-- ============================================================================
 -- DONE!
 -- ============================================================================

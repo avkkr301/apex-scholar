@@ -181,6 +181,7 @@ export function mapQuestion(row: Row): Question {
     correctOption: (row.correct_option as OptionKey) ?? "A",
     marks: Number(row.marks ?? 4),
     explanation: row.explanation ? String(row.explanation) : undefined,
+    imageUrl: row.image_url ? String(row.image_url) : undefined,
     createdAt: String(row.created_at ?? new Date().toISOString()),
   };
 }

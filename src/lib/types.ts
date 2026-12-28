@@ -112,6 +112,7 @@ export interface Question {
   correctOption: OptionKey;
   marks: number;
   explanation?: string;
+  imageUrl?: string;
   order: number;
   createdAt: string;
 }
@@ -196,6 +197,7 @@ export interface QuestionReviewItem {
   marksAwarded: number;
   maxMarks: number;
   explanation?: string;
+  imageUrl?: string;
 }
 
 export interface ExamResult {

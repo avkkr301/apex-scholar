@@ -1,0 +1,95 @@
+import {
+  listContactMessagesByUser,
+  listExams,
+  listRegistrations,
+  listResults,
+} from "@/lib/repo";
+import { requireAuth, jsonNoStore } from "@/lib/auth-guards";
+
+export interface StudentNotification {
+  id: string;
+  type: "approved" | "rejected" | "result" | "reply";
+  title: string;
+  body: string;
+  href: string;
+  timestamp: string;
+}
+
+export async function GET() {
+  const { session, error } = await requireAuth();
+  if (error) return error;
+
+  try {
+    const [regs, exams, results, tickets] = await Promise.all([
+      listRegistrations({ userId: session.userId }),
+      listExams(),
+      listResults({ userId: session.userId }),
+      listContactMessagesByUser(session.userId),
+    ]);
+
+    const examMap = new Map(exams.map((e) => [e.id, e]));
+    const items: StudentNotification[] = [];
+
+    for (const reg of regs) {
+      const exam = examMap.get(reg.examId);
+      const title = exam?.title ?? "Exam";
+      if (reg.status === "APPROVED") {
+        items.push({
+          id: `reg-approved-${reg.id}`,
+          type: "approved",
+          title: `Seat Confirmed — ${exam?.code ?? reg.regNo}`,
+          body: `Your registration (${reg.regNo}) for ${title} is approved and confirmed.`,
+          href: "/dashboard?tab=applied",
+          timestamp: reg.reviewedAt ?? reg.updatedAt ?? reg.createdAt,
+        });
+      } else if (reg.status === "REJECTED") {
+        items.push({
+          id: `reg-rejected-${reg.id}-${reg.updatedAt}`,
+          type: "rejected",
+          title: `Action Needed — ${exam?.code ?? reg.regNo}`,
+          body: reg.rejectionReason
+            ? `Payment proof rejected: ${reg.rejectionReason}`
+            : `Please re-upload a clear payment screenshot for ${title}.`,
+          href: "/dashboard?tab=applied",
+          timestamp: reg.reviewedAt ?? reg.updatedAt ?? reg.createdAt,
+        });
+      }
+    }
+
+    for (const res of results) {
+      const exam = examMap.get(res.examId);
+      if (!exam?.resultsPublished) continue;
+      items.push({
+        id: `result-${res.id}`,
+        type: "result",
+        title: `Results Published — ${exam.code}`,
+        body: `You ranked #${res.rank}/${res.totalParticipants} in ${exam.title} (${res.score}/${res.totalMarks}). View your scorecard & certificate!`,
+        href: "/dashboard?tab=history",
+        timestamp: res.generatedAt,
+      });
+    }
+
+    for (const t of tickets) {
+      if (!t.adminReply || !t.adminReply.trim()) continue;
+      items.push({
+        id: `reply-${t.ticketId}-${t.repliedAt ?? t.updatedAt}`,
+        type: "reply",
+        title: `Admin Reply — ${t.ticketId}`,
+        body: `${t.subject}: ${t.adminReply.slice(0, 120)}${t.adminReply.length > 120 ? "…" : ""}`,
+        href: "/contact",
+        timestamp: t.repliedAt ?? t.updatedAt ?? t.createdAt,
+      });
+    }
+
+    items.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+
+    return jsonNoStore({
+      notifications: items.slice(0, 20),
+    });
+  } catch (err) {
+    return jsonNoStore(
+      { error: err instanceof Error ? err.message : "Failed to load notifications." },
+      { status: 500 }
+    );
+  }
+}

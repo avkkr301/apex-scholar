@@ -1349,6 +1349,21 @@ export default function ExamArenaPage() {
               {renderFormattedText(currentQ.text, darkMode)}
             </div>
 
+            {currentQ.imageUrl && (
+              <div
+                className={`mt-4 inline-block max-w-full rounded-2xl border p-2.5 ${
+                  darkMode ? "border-slate-700 bg-slate-800" : "border-slate-200 bg-slate-50"
+                }`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={currentQ.imageUrl}
+                  alt={`Diagram for Question ${qIdx + 1}`}
+                  className="max-h-72 max-w-full rounded-xl object-contain"
+                />
+              </div>
+            )}
+
             <div className="mt-6 space-y-3">
               {optOrder.map((canonicalKey, displayIdx) => {
                 const displayLabel = DISPLAY_LABELS[displayIdx];

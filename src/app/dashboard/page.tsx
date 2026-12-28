@@ -36,6 +36,7 @@ import { ResultReviewCard } from "@/components/ResultReviewCard";
 import { ProfileTab, getProfileCompletion } from "@/components/student/ProfileTab";
 import { ProfileGateModal } from "@/components/student/ProfileGateModal";
 import { CountdownTimer } from "@/components/student/CountdownTimer";
+import { NotificationBell } from "@/components/student/NotificationBell";
 import { getMissingProfileFields } from "@/lib/profile";
 import {
   formatDateTime,
@@ -628,6 +629,7 @@ function StudentDashboardContent() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <NotificationBell userId={data.user.id} />
             <button
               type="button"
               onClick={() => loadDashboard(true)}
@@ -702,14 +704,17 @@ function StudentDashboardContent() {
           <aside className="sticky top-22 hidden w-68 shrink-0 flex-col rounded-3xl border border-slate-200 bg-white p-4 shadow-sm lg:flex">
             {/* Profile mini-card */}
             <div className="rounded-2xl bg-gradient-to-br from-[#060B18] to-[#13214A] p-4 text-white">
-              <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#2B4EFF] to-[#6366F1] text-sm font-extrabold text-white shadow-sm">
-                  {getInitials(data.user.name) || "S"}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#2B4EFF] to-[#6366F1] text-sm font-extrabold text-white shadow-sm">
+                    {getInitials(data.user.name) || "S"}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-extrabold">{data.user.name}</p>
+                    <p className="truncate text-[11px] text-slate-300">{data.user.email}</p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-extrabold">{data.user.name}</p>
-                  <p className="truncate text-[11px] text-slate-300">{data.user.email}</p>
-                </div>
+                <NotificationBell userId={data.user.id} />
               </div>
               <div className="mt-3.5">
                 <div className="flex items-center justify-between text-[10px] font-bold text-slate-300">

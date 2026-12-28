@@ -336,6 +336,17 @@ export function ResultReviewCard({
                   </div>
                 </div>
 
+                {q.imageUrl && (
+                  <div className="mt-2.5">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={q.imageUrl}
+                      alt={`Diagram for Q${q.order}`}
+                      className="max-h-48 rounded-xl border border-slate-200 bg-white p-1.5 object-contain"
+                    />
+                  </div>
+                )}
+
                 <div className="mt-3 grid gap-2 sm:grid-cols-2">
                   {OPTION_KEYS.map((key) => {
                     const isRight = q.correctOption === key;

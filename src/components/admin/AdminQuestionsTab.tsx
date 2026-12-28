@@ -1,7 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, Copy, Edit3, Loader2, Plus, Search, Trash2, Upload, X } from "lucide-react";
+import {
+  CheckCircle2,
+  Copy,
+  Edit3,
+  ImagePlus,
+  Loader2,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import type { OptionKey, Question } from "@/lib/types";
 import type { AdminExamRow } from "./AdminExamsTab";
 
@@ -61,7 +72,9 @@ export function AdminQuestionsTab({
     correctOption: "A" as OptionKey,
     marks: 1,
     explanation: "",
+    imageUrl: "",
   });
+  const [uploadingImage, setUploadingImage] = useState(false);
 
   useEffect(() => {
     if (initialExamId) setSelectedExamId(initialExamId);
@@ -103,6 +116,7 @@ export function AdminQuestionsTab({
       correctOption: "A",
       marks: defaultMark,
       explanation: "",
+      imageUrl: "",
     });
   };
 
@@ -124,6 +138,7 @@ export function AdminQuestionsTab({
         correctOption: form.correctOption,
         marks: Number(form.marks) > 0 ? Number(form.marks) : examMarksInput || 1,
         explanation: form.explanation.trim() || undefined,
+        imageUrl: form.imageUrl.trim() || (editingId ? null : undefined),
       };
       const url = editingId
         ? `/api/admin/exams/${selectedExamId}/questions/${editingId}`
@@ -158,6 +173,7 @@ export function AdminQuestionsTab({
       correctOption: q.correctOption,
       marks: q.marks,
       explanation: q.explanation ?? "",
+      imageUrl: q.imageUrl ?? "",
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -531,6 +547,79 @@ export function AdminQuestionsTab({
             />
           </div>
 
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-700">
+              Question Diagram / Image <span className="font-normal text-slate-400">(Optional — Geometry, Puzzles, DI Charts)</span>
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="url"
+                value={form.imageUrl}
+                onChange={(e) => setForm((f) => ({ ...f, imageUrl: e.target.value }))}
+                placeholder="Paste https:// image URL or upload file →"
+                className="min-w-[200px] flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-xs outline-none focus:border-[#2B4EFF]"
+              />
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-[#2B4EFF] hover:bg-indigo-100">
+                {uploadingImage ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <ImagePlus className="h-3.5 w-3.5" />
+                )}
+                {uploadingImage ? "Uploading..." : "Upload Image"}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  className="hidden"
+                  disabled={uploadingImage}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    setUploadingImage(true);
+                    setError(null);
+                    try {
+                      const fd = new FormData();
+                      fd.append("file", file);
+                      const res = await fetch("/api/admin/questions/image", {
+                        method: "POST",
+                        body: fd,
+                      });
+                      const json = await res.json();
+                      if (!res.ok) {
+                        setError(json.error ?? "Failed to upload diagram.");
+                      } else {
+                        setForm((f) => ({ ...f, imageUrl: json.url }));
+                      }
+                    } catch {
+                      setError("Network error while uploading image.");
+                    } finally {
+                      setUploadingImage(false);
+                      e.target.value = "";
+                    }
+                  }}
+                />
+              </label>
+              {form.imageUrl && (
+                <button
+                  type="button"
+                  onClick={() => setForm((f) => ({ ...f, imageUrl: "" }))}
+                  className="rounded-xl bg-rose-50 px-2.5 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+            {form.imageUrl && (
+              <div className="mt-2 inline-block rounded-xl border border-slate-200 bg-slate-50 p-2">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={form.imageUrl}
+                  alt="Question diagram preview"
+                  className="max-h-40 rounded-lg object-contain"
+                />
+              </div>
+            )}
+          </div>
+
           <div className="grid gap-3 sm:grid-cols-2">
             {OPTION_KEYS.map((key) => (
               <div key={key}>
@@ -662,6 +751,16 @@ export function AdminQuestionsTab({
                   </button>
                 </div>
               </div>
+              {q.imageUrl && (
+                <div className="mt-2.5">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={q.imageUrl}
+                    alt={`Diagram for Q${q.order}`}
+                    className="max-h-44 rounded-xl border border-slate-200 bg-slate-50 p-1.5 object-contain"
+                  />
+                </div>
+              )}
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 {OPTION_KEYS.map((k) => {
                   const isCorrect = q.correctOption === k;
@@ -734,12 +833,13 @@ export function AdminQuestionsTab({
               </button>
             </div>
             <p className="text-xs text-slate-500">
-              Paste a JSON array of questions. Example format:
+              Paste a JSON array of questions. <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-700">imageUrl</code> is optional (must be an <code className="font-mono text-[11px]">http://</code> or <code className="font-mono text-[11px]">https://</code> link):
             </p>
             <pre className="mt-2 overflow-x-auto rounded-xl bg-slate-900 p-3 font-mono text-[11px] text-emerald-300">
 {`[
   {
     "text": "What is 2 + 2 * 3?",
+    "imageUrl": "https://example.com/diagram.png",
     "options": { "A": "8", "B": "12", "C": "10", "D": "6" },
     "correctOption": "A",
     "marks": 4,
