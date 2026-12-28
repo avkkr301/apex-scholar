@@ -4,19 +4,44 @@ import { useCallback, useEffect, useState } from "react";
 import {
   CheckCircle2,
   Copy,
+  Download,
   Edit3,
+  History,
   Loader2,
   Plus,
   Power,
   RefreshCw,
+  Search,
   Shuffle,
   Tag,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
-import { formatDateTime, formatINR } from "@/lib/format";
-import type { PromoCode } from "@/lib/types";
+import { csvEscape, formatDateTime, formatINR } from "@/lib/format";
+import type { PromoCode, RegistrationStatus } from "@/lib/types";
 import type { AdminExamRow } from "./AdminExamsTab";
+
+interface PromoRedemptionRow {
+  regId: string;
+  regNo: string;
+  promoCode: string;
+  promoCodeId: string | null;
+  studentName: string;
+  studentEmail: string;
+  studentMobile: string;
+  college: string;
+  examId: string;
+  examCode: string;
+  examTitle: string;
+  originalFee: number;
+  discountAmount: number;
+  finalFee: number;
+  status: RegistrationStatus;
+  redeemedAt: string;
+  registeredAt: string;
+  updatedAt: string;
+}
 
 function toDatetimeLocal(iso?: string | null): string {
   if (!iso) return "";
@@ -76,6 +101,12 @@ export function AdminPromoCodesTab({ exams }: { exams: AdminExamRow[] }) {
 
   const [examFilter, setExamFilter] = useState<string>("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "DISABLED" | "EXPIRED">("ALL");
+  const [viewMode, setViewMode] = useState<"codes" | "redemptions">("codes");
+
+  const [redemptions, setRedemptions] = useState<PromoRedemptionRow[]>([]);
+  const [loadingRedemptions, setLoadingRedemptions] = useState(false);
+  const [redemptionSearch, setRedemptionSearch] = useState("");
+  const [redemptionCodeFilter, setRedemptionCodeFilter] = useState("ALL");
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -112,9 +143,74 @@ export function AdminPromoCodesTab({ exams }: { exams: AdminExamRow[] }) {
     }
   }, []);
 
+  const loadRedemptions = useCallback(async () => {
+    setLoadingRedemptions(true);
+    try {
+      const res = await fetch("/api/admin/promo-codes/redemptions", { cache: "no-store" });
+      const json = await res.json();
+      if (res.ok) {
+        setRedemptions(json.redemptions ?? []);
+      }
+    } catch {
+      // ignore transient error
+    } finally {
+      setLoadingRedemptions(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadCodes();
-  }, [loadCodes]);
+    loadRedemptions();
+  }, [loadCodes, loadRedemptions]);
+
+  const openRedemptionsForCode = (code: string) => {
+    setRedemptionCodeFilter(code.toUpperCase());
+    setRedemptionSearch("");
+    setViewMode("redemptions");
+    loadRedemptions();
+  };
+
+  const handleExportRedemptionsCsv = (rows: PromoRedemptionRow[]) => {
+    if (rows.length === 0) return;
+    const headers = [
+      "Timestamp",
+      "Promo Code",
+      "Reg No",
+      "Student Name",
+      "Email",
+      "Mobile",
+      "College",
+      "Exam Code",
+      "Exam Title",
+      "Original Fee (INR)",
+      "Discount (INR)",
+      "Final Fee (INR)",
+      "Status",
+    ];
+    const dataRows = rows.map((r) => [
+      formatDateTime(r.redeemedAt),
+      r.promoCode,
+      r.regNo,
+      r.studentName,
+      r.studentEmail,
+      r.studentMobile,
+      r.college,
+      r.examCode,
+      r.examTitle,
+      r.originalFee,
+      r.discountAmount,
+      r.finalFee,
+      r.status,
+    ]);
+    const csv = [headers, ...dataRows].map((row) => row.map(csvEscape).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `promo-redemptions-${redemptionCodeFilter === "ALL" ? "all" : redemptionCodeFilter}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const openCreate = (presetExamId = "") => {
     setEditingId(null);
@@ -271,6 +367,27 @@ export function AdminPromoCodesTab({ exams }: { exams: AdminExamRow[] }) {
     return true;
   });
 
+  const filteredRedemptions = redemptions.filter((r) => {
+    if (redemptionCodeFilter !== "ALL" && r.promoCode !== redemptionCodeFilter) return false;
+    if (examFilter !== "ALL" && examFilter !== "GLOBAL" && r.examId !== examFilter) return false;
+    const q = redemptionSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      r.promoCode.toLowerCase().includes(q) ||
+      r.regNo.toLowerCase().includes(q) ||
+      r.studentName.toLowerCase().includes(q) ||
+      r.studentEmail.toLowerCase().includes(q) ||
+      r.studentMobile.toLowerCase().includes(q) ||
+      r.college.toLowerCase().includes(q) ||
+      r.examCode.toLowerCase().includes(q) ||
+      r.examTitle.toLowerCase().includes(q)
+    );
+  });
+
+  const filteredDiscountTotal = Number(
+    filteredRedemptions.reduce((sum, r) => sum + (r.discountAmount || 0), 0).toFixed(2)
+  );
+
   const selectedPreviewExam = form.examId ? examMap.get(form.examId) : exams[0];
   const previewBaseFee = selectedPreviewExam?.fee ?? 199;
   const previewFinal =
@@ -293,11 +410,14 @@ export function AdminPromoCodesTab({ exams }: { exams: AdminExamRow[] }) {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={loading}
-            onClick={loadCodes}
+            disabled={loading || loadingRedemptions}
+            onClick={() => {
+              loadCodes();
+              loadRedemptions();
+            }}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${loading || loadingRedemptions ? "animate-spin" : ""}`} />
             Refresh
           </button>
           <button
@@ -334,7 +454,50 @@ export function AdminPromoCodesTab({ exams }: { exams: AdminExamRow[] }) {
         </div>
       </div>
 
+      {/* View Mode Switcher: Promo Codes vs Redemptions Log */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex gap-1.5 rounded-2xl border border-slate-200 bg-slate-100 p-1">
+          <button
+            type="button"
+            onClick={() => setViewMode("codes")}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+              viewMode === "codes"
+                ? "bg-white text-[#0B1221] shadow-sm"
+                : "text-slate-600 hover:text-[#0B1221]"
+            }`}
+          >
+            <Tag className="h-3.5 w-3.5" /> Promo Codes ({codes.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setViewMode("redemptions");
+              loadRedemptions();
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+              viewMode === "redemptions"
+                ? "bg-white text-[#0B1221] shadow-sm"
+                : "text-slate-600 hover:text-[#0B1221]"
+            }`}
+          >
+            <History className="h-3.5 w-3.5" /> Redemptions Log ({redemptions.length})
+          </button>
+        </div>
+
+        {viewMode === "redemptions" && (
+          <button
+            type="button"
+            disabled={filteredRedemptions.length === 0}
+            onClick={() => handleExportRedemptionsCsv(filteredRedemptions)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+          >
+            <Download className="h-3.5 w-3.5" /> Export CSV
+          </button>
+        )}
+      </div>
+
       {/* Filters */}
+      {viewMode === "codes" ? (
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
           <label className="text-xs font-bold text-slate-600">Exam Filter:</label>
@@ -370,6 +533,60 @@ export function AdminPromoCodesTab({ exams }: { exams: AdminExamRow[] }) {
           ))}
         </div>
       </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="relative min-w-[220px] flex-1 max-w-sm">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={redemptionSearch}
+              onChange={(e) => setRedemptionSearch(e.target.value)}
+              placeholder="Search student, email, Reg No, code..."
+              className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-xs outline-none focus:border-[#2B4EFF]"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={redemptionCodeFilter}
+              onChange={(e) => setRedemptionCodeFilter(e.target.value)}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs font-bold text-[#0B1221]"
+            >
+              <option value="ALL">All Promo Codes</option>
+              {Array.from(
+                new Set([
+                  ...codes.map((c) => c.code),
+                  ...redemptions.map((r) => r.promoCode),
+                ])
+              )
+                .filter(Boolean)
+                .sort()
+                .map((code) => (
+                  <option key={code} value={code}>
+                    {code}
+                  </option>
+                ))}
+            </select>
+
+            <select
+              value={examFilter}
+              onChange={(e) => setExamFilter(e.target.value)}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-[#0B1221]"
+            >
+              <option value="ALL">All Exams</option>
+              {exams.map((ex) => (
+                <option key={ex.id} value={ex.id}>
+                  {ex.code} — {ex.title}
+                </option>
+              ))}
+            </select>
+
+            <span className="rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-extrabold text-emerald-800">
+              Total Discount: {formatINR(filteredDiscountTotal)}
+            </span>
+          </div>
+        </div>
+      )}
 
       {message && (
         <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800">
@@ -382,8 +599,105 @@ export function AdminPromoCodesTab({ exams }: { exams: AdminExamRow[] }) {
         </div>
       )}
 
-      {/* Codes List */}
-      {loading && codes.length === 0 ? (
+      {/* Codes List OR Redemptions History Table */}
+      {viewMode === "redemptions" ? (
+        loadingRedemptions && redemptions.length === 0 ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-500">
+            <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin text-[#2B4EFF]" />
+            Loading redemption history...
+          </div>
+        ) : filteredRedemptions.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
+            <Users className="mx-auto h-9 w-9 text-slate-300" />
+            <p className="mt-2 text-sm font-bold text-[#0B1221]">No promo redemptions yet</p>
+            <p className="mt-1 text-xs text-slate-500">
+              Whenever a student applies a promo code, their name, exam, discount, and exact
+              timestamp will appear here.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Timestamp</th>
+                    <th className="px-4 py-3">Promo Code</th>
+                    <th className="px-4 py-3">Student</th>
+                    <th className="px-4 py-3">Reg. No. &amp; Exam</th>
+                    <th className="px-4 py-3">Fee Breakdown</th>
+                    <th className="px-4 py-3">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredRedemptions.map((r) => (
+                    <tr key={r.regId} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3 align-top whitespace-nowrap font-mono text-[11px] text-slate-600">
+                        {formatDateTime(r.redeemedAt)}
+                      </td>
+                      <td className="px-4 py-3 align-top">
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-[11px] font-extrabold text-[#2B4EFF]">
+                          <Tag className="h-3 w-3" />
+                          {r.promoCode}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 align-top">
+                        <p className="font-bold text-[#0B1221]">{r.studentName}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {r.studentEmail}
+                          {r.studentMobile ? ` • ${r.studentMobile}` : ""}
+                        </p>
+                        <p className="text-[10px] text-slate-400">{r.college}</p>
+                      </td>
+                      <td className="px-4 py-3 align-top">
+                        <p className="font-mono font-extrabold text-[#2B4EFF]">{r.regNo}</p>
+                        <p className="font-semibold text-[#0B1221]">{r.examCode}</p>
+                        <p className="max-w-[180px] truncate text-[10px] text-slate-500">
+                          {r.examTitle}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 align-top whitespace-nowrap">
+                        <p className="text-[11px] text-slate-400 line-through">
+                          {formatINR(r.originalFee)}
+                        </p>
+                        <p className="text-[11px] font-bold text-emerald-700">
+                          −{formatINR(r.discountAmount)}
+                        </p>
+                        <p className="font-mono text-xs font-extrabold text-[#0B1221]">
+                          {r.finalFee === 0 ? "FREE (₹0)" : formatINR(r.finalFee)}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 align-top whitespace-nowrap">
+                        <span
+                          className={`inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                            r.status === "APPROVED"
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                              : r.status === "PENDING_APPROVAL"
+                                ? "border-amber-200 bg-amber-50 text-amber-800"
+                                : r.status === "REJECTED"
+                                  ? "border-rose-200 bg-rose-50 text-rose-700"
+                                  : "border-slate-200 bg-slate-100 text-slate-600"
+                          }`}
+                        >
+                          {r.status === "APPROVED" && r.finalFee === 0
+                            ? "Direct Enrolled (Free)"
+                            : r.status === "APPROVED"
+                              ? "Approved"
+                              : r.status === "PENDING_APPROVAL"
+                                ? "Pending Proof"
+                                : r.status === "REJECTED"
+                                  ? "Rejected"
+                                  : "Awaiting Proof"}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )
+      ) : loading && codes.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-500">
           <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin text-[#2B4EFF]" />
           Loading promo codes...
@@ -465,9 +779,20 @@ export function AdminPromoCodesTab({ exams }: { exams: AdminExamRow[] }) {
                   <div>
                     <div className="mb-1 flex items-center justify-between text-[11px] font-bold">
                       <span className="text-slate-500">Redemptions</span>
-                      <span className="font-mono text-[#0B1221]">
-                        {p.usedCount} / {p.maxUses ? p.maxUses : "∞ Unlimited"}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-[#0B1221]">
+                          {p.usedCount} / {p.maxUses ? p.maxUses : "∞ Unlimited"}
+                        </span>
+                        {p.usedCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => openRedemptionsForCode(p.code)}
+                            className="inline-flex items-center gap-0.5 rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-extrabold text-[#2B4EFF] hover:bg-indigo-100"
+                          >
+                            Who Used →
+                          </button>
+                        )}
+                      </div>
                     </div>
                     {p.maxUses ? (
                       <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
