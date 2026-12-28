@@ -10,6 +10,8 @@ export default function robots(): MetadataRoute.Robots {
         userAgent: "*",
         allow: [
           "/",
+          "/exams",
+          "/exams/",
           "/signup",
           "/register",
           "/status",

@@ -221,6 +221,13 @@ export function ExamDetailsModal({ exam }: { exam: PublicExamPreview }) {
                     </p>
                   </div>
                   <Link
+                    href={`/exams/${encodeURIComponent(exam.code.toLowerCase())}`}
+                    onClick={() => setOpen(false)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+                  >
+                    Open Full Page
+                  </Link>
+                  <Link
                     href={`/signup?examId=${exam.id}`}
                     onClick={() => setOpen(false)}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-5 py-3 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#1E38CC]"

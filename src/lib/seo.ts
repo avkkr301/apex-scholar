@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 export const SEO_CONFIG = {
   siteName: "Apex Scholar Arena",
   shortName: "Apex Scholar",
+  siteUrl: "https://apex-scholar.structurecrm.me",
   defaultTitle: "Apex Scholar Arena | Proctored Online Mock Exams & Rank Tests",
   description:
     "Strictly proctored online competitive mock exams and skill assessments for college students. Timed CBT interface, All-India rank analytics, detailed solutions, and verified merit certificates.",
@@ -36,21 +37,18 @@ function normalizeOrigin(raw?: string | null): string | null {
 }
 
 /**
- * Returns the configured public production origin when available, or null when unset.
+ * Returns the canonical public production origin (`NEXT_PUBLIC_SITE_URL` when set,
+ * otherwise `https://apex-scholar.structurecrm.me`).
  */
-export function getConfiguredSiteUrl(): string | null {
-  return (
-    normalizeOrigin(process.env.NEXT_PUBLIC_SITE_URL) ??
-    normalizeOrigin(process.env.VERCEL_PROJECT_PRODUCTION_URL) ??
-    normalizeOrigin(process.env.VERCEL_URL)
-  );
+export function getConfiguredSiteUrl(): string {
+  return normalizeOrigin(process.env.NEXT_PUBLIC_SITE_URL) ?? SEO_CONFIG.siteUrl;
 }
 
 /**
  * Returns a valid URL instance for Next.js metadataBase without emitting build warnings.
  */
 export function getMetadataBase(): URL {
-  return new URL(getConfiguredSiteUrl() ?? "http://localhost:3000");
+  return new URL(getConfiguredSiteUrl());
 }
 
 export function buildPageMetadata({

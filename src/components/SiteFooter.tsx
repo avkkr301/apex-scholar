@@ -16,7 +16,7 @@ export interface SiteFooterProps {
 }
 
 const PLATFORM_LINKS = [
-  { href: "/#exams", label: "Upcoming Exams" },
+  { href: "/exams", label: "All Exams & Syllabus" },
   { href: "/practice", label: "Free Practice Mock" },
   { href: "/guides", label: "Exam Prep Guides" },
   { href: "/faq", label: "FAQ" },
