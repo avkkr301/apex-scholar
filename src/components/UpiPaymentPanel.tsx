@@ -222,6 +222,37 @@ export function UpiPaymentPanel({
     }
   };
 
+  if (autoEnrolledFree) {
+    return (
+      <div className="rounded-3xl border-2 border-emerald-300 bg-emerald-50/70 p-8 text-center space-y-4">
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-md">
+          <CheckCircle2 className="h-8 w-8" />
+        </div>
+        <div>
+          <h3 className="text-xl font-extrabold text-[#0B1221]">
+            100% Discount Applied — Enrolled!
+          </h3>
+          <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-emerald-900">
+            {promoSuccess ||
+              "Your seat is confirmed directly. No UPI payment or screenshot upload is required!"}
+          </p>
+        </div>
+        <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-white px-4 py-2 font-mono text-sm font-extrabold text-[#0B1221]">
+          {regNo}
+        </div>
+        <div>
+          <button
+            type="button"
+            onClick={onSuccess}
+            className="rounded-xl bg-emerald-600 px-6 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-emerald-700"
+          >
+            View My Confirmed Exam
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {rejectionReason && (

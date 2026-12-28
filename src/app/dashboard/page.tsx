@@ -174,6 +174,12 @@ function StudentDashboardContent() {
     finalFee: number;
     isFree: boolean;
   } | null>(null);
+  const [enrollSubmitError, setEnrollSubmitError] = useState<string | null>(null);
+  const [enrollSuccessInfo, setEnrollSuccessInfo] = useState<{
+    regNo: string;
+    examTitle: string;
+    autoApproved: boolean;
+  } | null>(null);
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
@@ -234,6 +240,8 @@ function StudentDashboardContent() {
   const submitEnrollWithPromo = useCallback(
     async (examId: string, promoCode?: string) => {
       setEnrollingId(examId);
+      setEnrollSubmitError(null);
+      setEnrollSuccessInfo(null);
       setToast(null);
       try {
         const res = await fetch("/api/student/register-exam", {
@@ -244,45 +252,78 @@ function StudentDashboardContent() {
             ...(promoCode ? { promoCode } : {}),
           }),
         });
-        const json = await res.json();
+        const rawText = await res.text();
+        let json: {
+          error?: string;
+          code?: string;
+          autoApproved?: boolean;
+          registration?: { id?: string; regNo?: string };
+          exam?: { title?: string };
+        } = {};
+        try {
+          json = rawText ? JSON.parse(rawText) : {};
+        } catch {
+          json = { error: `Server error (${res.status}). Please try again.` };
+        }
+
         if (!res.ok) {
+          const errMsg = json.error ?? `Enrollment failed (${res.status}). Please try again.`;
           if (json.code === "PROFILE_INCOMPLETE") {
             setEnrollTargetExam(null);
             setPendingApplyExamId(examId);
             setProfileGateOpen(true);
+            setToast({ type: "error", text: errMsg });
+            return;
           }
-          setToast({ type: "error", text: json.error ?? "Could not apply for exam." });
+          // Show error BOTH inside the open modal AND as a toast!
+          setEnrollSubmitError(errMsg);
+          setToast({ type: "error", text: errMsg });
           return;
         }
-        setEnrollTargetExam(null);
-        setEnrollPromoInput("");
-        setEnrollPromoApplied(null);
-        setEnrollPromoError(null);
+
+        const regNo = json.registration?.regNo ?? "CONFIRMED";
+        const examTitle = json.exam?.title ?? "your exam";
+        const autoApproved = Boolean(json.autoApproved);
+
         const refreshed = await fetchDashboardData();
         if (refreshed) {
           setData(refreshed);
           const createdReg = refreshed.registrations.find(
             (r) => r.id === json.registration?.id
           );
-          if (json.autoApproved) {
+          if (autoApproved) {
+            setEnrollSuccessInfo({ regNo, examTitle, autoApproved: true });
             setActiveTab("applied");
             setAppliedFilter("APPROVED");
             setToast({
               type: "success",
-              text: `Directly enrolled! Reg. No.: ${json.registration.regNo}. Your seat is confirmed — no payment proof needed!`,
+              text: `Directly enrolled in ${examTitle}! Reg. No.: ${regNo}. Your seat is confirmed — no payment proof needed!`,
             });
             return;
           }
+          setEnrollTargetExam(null);
+          setEnrollPromoInput("");
+          setEnrollPromoApplied(null);
+          setEnrollPromoError(null);
+          setEnrollSubmitError(null);
           if (createdReg && createdReg.payment) {
             setUploadTarget(createdReg);
           }
+        } else if (autoApproved) {
+          setEnrollSuccessInfo({ regNo, examTitle, autoApproved: true });
+          return;
+        } else {
+          setEnrollTargetExam(null);
         }
+
         setToast({
           type: "success",
-          text: `Applied successfully! Reg. No.: ${json.registration.regNo}. Complete UPI payment to confirm your seat.`,
+          text: `Applied successfully! Reg. No.: ${regNo}. Complete UPI payment to confirm your seat.`,
         });
       } catch {
-        setToast({ type: "error", text: "Network error while applying for exam." });
+        const netErr = "Network error while enrolling. Please check your connection and try again.";
+        setEnrollSubmitError(netErr);
+        setToast({ type: "error", text: netErr });
       } finally {
         setEnrollingId(null);
       }
@@ -331,6 +372,8 @@ function StudentDashboardContent() {
         setEnrollPromoInput("");
         setEnrollPromoError(null);
         setEnrollPromoApplied(null);
+        setEnrollSubmitError(null);
+        setEnrollSuccessInfo(null);
         setEnrollTargetExam(foundExam);
         return;
       }
@@ -2076,6 +2119,46 @@ function StudentDashboardContent() {
       {enrollTargetExam && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/80 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl space-y-4">
+            {enrollSuccessInfo ? (
+              <div className="py-2 text-center space-y-4">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-md">
+                  <CheckCircle2 className="h-8 w-8" />
+                </div>
+                <div>
+                  <h3 className="text-xl font-extrabold text-[#0B1221]">
+                    Enrollment Confirmed!
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                    You are directly enrolled in <strong>{enrollSuccessInfo.examTitle}</strong>. No
+                    payment screenshot is required!
+                  </p>
+                </div>
+                <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5">
+                  <span className="text-[11px] font-bold uppercase text-emerald-700">
+                    Reg. No.:
+                  </span>
+                  <span className="font-mono text-sm font-extrabold text-[#0B1221]">
+                    {enrollSuccessInfo.regNo}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEnrollTargetExam(null);
+                    setEnrollSuccessInfo(null);
+                    setEnrollPromoInput("");
+                    setEnrollPromoApplied(null);
+                    setEnrollPromoError(null);
+                    setEnrollSubmitError(null);
+                    navigateTab("applied");
+                  }}
+                  className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-emerald-700"
+                >
+                  View My Confirmed Exam
+                </button>
+              </div>
+            ) : (
+            <>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="font-mono text-[11px] font-extrabold text-[#2B4EFF]">
@@ -2088,8 +2171,12 @@ function StudentDashboardContent() {
               </div>
               <button
                 type="button"
-                onClick={() => setEnrollTargetExam(null)}
-                className="rounded-xl bg-slate-100 p-2 text-slate-600 hover:bg-slate-200"
+                disabled={enrollingId === enrollTargetExam.id}
+                onClick={() => {
+                  setEnrollTargetExam(null);
+                  setEnrollSubmitError(null);
+                }}
+                className="rounded-xl bg-slate-100 p-2 text-slate-600 hover:bg-slate-200 disabled:opacity-50"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -2171,11 +2258,22 @@ function StudentDashboardContent() {
               )}
             </div>
 
+            {enrollSubmitError && (
+              <div className="flex items-start gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-800">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                <span>{enrollSubmitError}</span>
+              </div>
+            )}
+
             <div className="flex gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setEnrollTargetExam(null)}
-                className="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold text-slate-700"
+                disabled={enrollingId === enrollTargetExam.id}
+                onClick={() => {
+                  setEnrollTargetExam(null);
+                  setEnrollSubmitError(null);
+                }}
+                className="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold text-slate-700 disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -2185,16 +2283,26 @@ function StudentDashboardContent() {
                 onClick={() =>
                   submitEnrollWithPromo(enrollTargetExam.id, enrollPromoApplied?.code)
                 }
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#2B4EFF] py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#1E38CC] disabled:opacity-60"
+                className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-extrabold text-white shadow-sm disabled:opacity-60 ${
+                  enrollPromoApplied?.isFree
+                    ? "bg-emerald-600 hover:bg-emerald-700"
+                    : "bg-[#2B4EFF] hover:bg-[#1E38CC]"
+                }`}
               >
-                {enrollingId === enrollTargetExam.id && (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {enrollingId === enrollTargetExam.id ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Enrolling...
+                  </>
+                ) : enrollPromoApplied?.isFree ? (
+                  "Enroll Directly (Free)"
+                ) : (
+                  "Confirm & Proceed"
                 )}
-                {enrollPromoApplied?.isFree
-                  ? "Enroll Directly (Free)"
-                  : "Confirm & Proceed"}
               </button>
             </div>
+            </>
+            )}
           </div>
         </div>
       )}

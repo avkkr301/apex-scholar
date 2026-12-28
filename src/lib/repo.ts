@@ -821,7 +821,7 @@ export async function createRegistration(
     payment_confirmed: isAutoApproved,
   };
   if (isAutoApproved) {
-    payload.approved_at = new Date().toISOString();
+    payload.reviewed_at = new Date().toISOString();
   }
   if (options?.promoCodeId) payload.promo_code_id = options.promoCodeId;
   if (options?.promoCode) payload.promo_code = options.promoCode.toUpperCase();
@@ -1638,7 +1638,7 @@ export async function applyPromoToRegistration(
   if (update.autoApproveFree && update.finalFee === 0) {
     row.status = "APPROVED";
     row.payment_confirmed = true;
-    row.approved_at = new Date().toISOString();
+    row.reviewed_at = new Date().toISOString();
     row.rejection_reason = null;
   }
   const { data, error } = await sb
