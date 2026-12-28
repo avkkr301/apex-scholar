@@ -22,6 +22,7 @@ import {
   RotateCw,
   Search,
   ShieldCheck,
+  Tag,
   Trophy,
   Users,
   X,
@@ -31,6 +32,7 @@ import {
 } from "lucide-react";
 import { AdminExamsTab, type AdminExamRow } from "@/components/admin/AdminExamsTab";
 import { AdminMessagesTab } from "@/components/admin/AdminMessagesTab";
+import { AdminPromoCodesTab } from "@/components/admin/AdminPromoCodesTab";
 import { AdminQuestionsTab } from "@/components/admin/AdminQuestionsTab";
 import { AdminProctorTab } from "@/components/admin/AdminProctorTab";
 import { AdminResultsTab } from "@/components/admin/AdminResultsTab";
@@ -76,6 +78,7 @@ type AdminTab =
   | "overview"
   | "students"
   | "payments"
+  | "promo-codes"
   | "exams"
   | "questions"
   | "proctor"
@@ -258,6 +261,7 @@ export default function AdminPortalPage() {
       icon: CreditCard,
       badge: data.stats.pendingApproval || undefined,
     },
+    { id: "promo-codes", label: "Promo Codes", icon: Tag },
     { id: "exams", label: "Exams Manager", icon: BookOpenCheck },
     { id: "questions", label: "Questions Bank", icon: FileQuestion },
     { id: "proctor", label: "Live Proctor", icon: Radio },
@@ -594,6 +598,13 @@ export default function AdminPortalPage() {
                               <p className="mt-0.5 font-bold text-slate-800">
                                 {formatINR(reg.feeAmount)}
                               </p>
+                              {reg.promoCode && (
+                                <p className="mt-0.5 inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-700">
+                                  <Tag className="h-2.5 w-2.5" />
+                                  {reg.promoCode}
+                                  {reg.discountAmount ? ` (−${formatINR(reg.discountAmount)})` : ""}
+                                </p>
+                              )}
                             </td>
                             <td className="px-4 py-3 align-top">
                               {reg.utrNumber ? (
@@ -676,6 +687,9 @@ export default function AdminPortalPage() {
             </div>
           </div>
         )}
+
+        {/* TAB: PROMO CODES */}
+        {tab === "promo-codes" && <AdminPromoCodesTab exams={data.exams} />}
 
         {/* TAB: EXAMS */}
         {tab === "exams" && (

@@ -118,12 +118,30 @@ export interface Question {
 
 export type SafeQuestion = Omit<Question, "correctOption" | "explanation">;
 
+export interface PromoCode {
+  id: string;
+  code: string;
+  examId?: string | null;
+  discountPercent: number;
+  maxUses?: number | null;
+  usedCount: number;
+  expiresAt?: string | null;
+  isActive: boolean;
+  description?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Registration {
   id: string;
   regNo: string; // e.g. EXM-2026-0001
   userId: string;
   examId: string;
   feeAmount: number;
+  originalFee?: number;
+  discountAmount?: number;
+  promoCode?: string;
+  promoCodeId?: string;
   status: RegistrationStatus;
   paymentConfirmed: boolean;
   utrNumber?: string;

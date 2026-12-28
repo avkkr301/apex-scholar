@@ -23,6 +23,7 @@ import {
   Search,
   Share2,
   ShieldCheck,
+  Tag,
   Target,
   Trophy,
   Upload,
@@ -159,6 +160,20 @@ function StudentDashboardContent() {
   const [uploadTarget, setUploadTarget] = useState<DashboardReg | null>(null);
   const [profileGateOpen, setProfileGateOpen] = useState(false);
   const [pendingApplyExamId, setPendingApplyExamId] = useState<string | null>(null);
+  const [enrollTargetExam, setEnrollTargetExam] = useState<
+    (Exam & { questionCount: number; totalMarks: number }) | null
+  >(null);
+  const [enrollPromoInput, setEnrollPromoInput] = useState("");
+  const [enrollPromoChecking, setEnrollPromoChecking] = useState(false);
+  const [enrollPromoError, setEnrollPromoError] = useState<string | null>(null);
+  const [enrollPromoApplied, setEnrollPromoApplied] = useState<{
+    code: string;
+    discountPercent: number;
+    originalFee: number;
+    discountAmount: number;
+    finalFee: number;
+    isFree: boolean;
+  } | null>(null);
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
@@ -216,38 +231,48 @@ function StudentDashboardContent() {
     };
   }, [fetchDashboardData]);
 
-  const handleApplyExam = useCallback(
-    async (examId: string, userOverride?: SafeUser) => {
-      const activeUser = userOverride ?? data?.user;
-      if (activeUser && !getMissingProfileFields(activeUser).isComplete) {
-        setPendingApplyExamId(examId);
-        setProfileGateOpen(true);
-        return;
-      }
-
+  const submitEnrollWithPromo = useCallback(
+    async (examId: string, promoCode?: string) => {
       setEnrollingId(examId);
       setToast(null);
       try {
         const res = await fetch("/api/student/register-exam", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ examId }),
+          body: JSON.stringify({
+            examId,
+            ...(promoCode ? { promoCode } : {}),
+          }),
         });
         const json = await res.json();
         if (!res.ok) {
           if (json.code === "PROFILE_INCOMPLETE") {
+            setEnrollTargetExam(null);
             setPendingApplyExamId(examId);
             setProfileGateOpen(true);
           }
           setToast({ type: "error", text: json.error ?? "Could not apply for exam." });
           return;
         }
+        setEnrollTargetExam(null);
+        setEnrollPromoInput("");
+        setEnrollPromoApplied(null);
+        setEnrollPromoError(null);
         const refreshed = await fetchDashboardData();
         if (refreshed) {
           setData(refreshed);
           const createdReg = refreshed.registrations.find(
             (r) => r.id === json.registration?.id
           );
+          if (json.autoApproved) {
+            setActiveTab("applied");
+            setAppliedFilter("APPROVED");
+            setToast({
+              type: "success",
+              text: `Directly enrolled! Reg. No.: ${json.registration.regNo}. Your seat is confirmed — no payment proof needed!`,
+            });
+            return;
+          }
           if (createdReg && createdReg.payment) {
             setUploadTarget(createdReg);
           }
@@ -262,7 +287,57 @@ function StudentDashboardContent() {
         setEnrollingId(null);
       }
     },
-    [data?.user, fetchDashboardData]
+    [fetchDashboardData]
+  );
+
+  const handleValidateEnrollPromo = async () => {
+    if (!enrollTargetExam || !enrollPromoInput.trim()) return;
+    setEnrollPromoChecking(true);
+    setEnrollPromoError(null);
+    setEnrollPromoApplied(null);
+    try {
+      const res = await fetch("/api/promo/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: enrollPromoInput.trim().toUpperCase(),
+          examId: enrollTargetExam.id,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setEnrollPromoError(json.error ?? "Invalid promo code.");
+        return;
+      }
+      setEnrollPromoApplied(json);
+    } catch {
+      setEnrollPromoError("Network error while checking promo code.");
+    } finally {
+      setEnrollPromoChecking(false);
+    }
+  };
+
+  const handleApplyExam = useCallback(
+    async (examId: string, userOverride?: SafeUser) => {
+      const activeUser = userOverride ?? data?.user;
+      if (activeUser && !getMissingProfileFields(activeUser).isComplete) {
+        setPendingApplyExamId(examId);
+        setProfileGateOpen(true);
+        return;
+      }
+
+      const foundExam = data?.availableExams.find((e) => e.id === examId);
+      if (foundExam) {
+        setEnrollPromoInput("");
+        setEnrollPromoError(null);
+        setEnrollPromoApplied(null);
+        setEnrollTargetExam(foundExam);
+        return;
+      }
+
+      await submitEnrollWithPromo(examId);
+    },
+    [data?.availableExams, data?.user, submitEnrollWithPromo]
   );
 
   // Auto-open profile completion popup once when a student lands with an incomplete profile
@@ -1974,7 +2049,7 @@ function StudentDashboardContent() {
                 setUploadTarget(null);
                 setToast({
                   type: "success",
-                  text: "Screenshot submitted! Admin will verify and approve your exam shortly.",
+                  text: "Submitted! Check Applied Exams for your confirmation status.",
                 });
                 loadDashboard(true);
                 setActiveTab("applied");
@@ -1993,6 +2068,133 @@ function StudentDashboardContent() {
                 window.scrollTo({ top: 0, behavior: "smooth" });
               }}
             />
+          </div>
+        </div>
+      )}
+
+      {/* CONFIRM REGISTRATION + OPTIONAL PROMO CODE MODAL */}
+      {enrollTargetExam && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="font-mono text-[11px] font-extrabold text-[#2B4EFF]">
+                  {enrollTargetExam.code}
+                </p>
+                <h3 className="mt-0.5 text-lg font-extrabold text-[#0B1221]">
+                  Confirm Exam Registration
+                </h3>
+                <p className="text-xs text-slate-500">{enrollTargetExam.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEnrollTargetExam(null)}
+                className="rounded-xl bg-slate-100 p-2 text-slate-600 hover:bg-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-slate-600">Registration Fee</span>
+                <span
+                  className={
+                    enrollPromoApplied
+                      ? "font-mono text-slate-400 line-through"
+                      : "font-mono text-base font-extrabold text-[#0B1221]"
+                  }
+                >
+                  {enrollTargetExam.fee > 0 ? formatINR(enrollTargetExam.fee) : "FREE"}
+                </span>
+              </div>
+              {enrollPromoApplied && (
+                <>
+                  <div className="flex items-center justify-between text-emerald-700 font-bold">
+                    <span className="inline-flex items-center gap-1">
+                      <Tag className="h-3.5 w-3.5" />
+                      {enrollPromoApplied.code} ({enrollPromoApplied.discountPercent}% OFF)
+                    </span>
+                    <span className="font-mono">
+                      −{formatINR(enrollPromoApplied.discountAmount)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between border-t border-slate-200 pt-2">
+                    <span className="font-extrabold text-[#0B1221]">Amount Payable</span>
+                    <span className="font-mono text-lg font-extrabold text-emerald-700">
+                      {enrollPromoApplied.isFree
+                        ? "FREE (₹0)"
+                        : formatINR(enrollPromoApplied.finalFee)}
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Promo Code Input */}
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700">
+                Have a Promo Code? <span className="font-normal text-slate-400">(Optional)</span>
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={enrollPromoInput}
+                  onChange={(e) => {
+                    setEnrollPromoInput(
+                      e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, "")
+                    );
+                    setEnrollPromoApplied(null);
+                    setEnrollPromoError(null);
+                  }}
+                  placeholder="Enter code (e.g. FREE100)"
+                  className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-xs font-bold uppercase outline-none focus:border-[#2B4EFF]"
+                />
+                <button
+                  type="button"
+                  disabled={enrollPromoChecking || !enrollPromoInput.trim()}
+                  onClick={handleValidateEnrollPromo}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1221] px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {enrollPromoChecking && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  Apply
+                </button>
+              </div>
+              {enrollPromoError && (
+                <p className="text-xs font-bold text-rose-600">{enrollPromoError}</p>
+              )}
+              {enrollPromoApplied?.isFree && (
+                <p className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-bold text-emerald-800">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                  100% discount applied! You&apos;ll be directly enrolled — no payment proof needed.
+                </p>
+              )}
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEnrollTargetExam(null)}
+                className="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={enrollingId === enrollTargetExam.id}
+                onClick={() =>
+                  submitEnrollWithPromo(enrollTargetExam.id, enrollPromoApplied?.code)
+                }
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#2B4EFF] py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#1E38CC] disabled:opacity-60"
+              >
+                {enrollingId === enrollTargetExam.id && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                )}
+                {enrollPromoApplied?.isFree
+                  ? "Enroll Directly (Free)"
+                  : "Confirm & Proceed"}
+              </button>
+            </div>
           </div>
         </div>
       )}

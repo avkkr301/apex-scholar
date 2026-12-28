@@ -7,6 +7,7 @@ import type {
   ExamResult,
   ExamStatus,
   OptionKey,
+  PromoCode,
   Question,
   QuestionReviewItem,
   Registration,
@@ -184,6 +185,23 @@ export function mapQuestion(row: Row): Question {
   };
 }
 
+export function mapPromoCode(row: Row): PromoCode {
+  return {
+    id: String(row.id),
+    code: String(row.code ?? "").toUpperCase(),
+    examId: row.exam_id ? String(row.exam_id) : null,
+    discountPercent: Number(row.discount_percent ?? 0),
+    maxUses:
+      row.max_uses !== null && row.max_uses !== undefined ? Number(row.max_uses) : null,
+    usedCount: Number(row.used_count ?? 0),
+    expiresAt: row.expires_at ? String(row.expires_at) : null,
+    isActive: row.is_active !== false,
+    description: row.description ? String(row.description) : null,
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+    updatedAt: String(row.updated_at ?? new Date().toISOString()),
+  };
+}
+
 export function mapRegistration(row: Row): Registration {
   const pathVal = row.screenshot_path ? String(row.screenshot_path) : undefined;
   return {
@@ -192,6 +210,16 @@ export function mapRegistration(row: Row): Registration {
     userId: String(row.user_id),
     examId: String(row.exam_id),
     feeAmount: Number(row.fee_amount ?? 0),
+    originalFee:
+      row.original_fee !== null && row.original_fee !== undefined
+        ? Number(row.original_fee)
+        : undefined,
+    discountAmount:
+      row.discount_amount !== null && row.discount_amount !== undefined
+        ? Number(row.discount_amount)
+        : undefined,
+    promoCode: row.promo_code ? String(row.promo_code) : undefined,
+    promoCodeId: row.promo_code_id ? String(row.promo_code_id) : undefined,
     status: (row.status as RegistrationStatus) ?? "AWAITING_SCREENSHOT",
     paymentConfirmed: Boolean(row.payment_confirmed),
     utrNumber: row.utr_number ? String(row.utr_number) : undefined,

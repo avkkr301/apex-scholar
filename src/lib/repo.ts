@@ -4,6 +4,7 @@ import {
   mapContactMessage,
   mapExam,
   mapProfile,
+  mapPromoCode,
   mapQuestion,
   mapRegistration,
   mapResult,
@@ -20,6 +21,7 @@ import type {
   ExamStatus,
   OptionKey,
   PrizeTier,
+  PromoCode,
   Question,
   Registration,
   SafeUser,
@@ -799,21 +801,48 @@ export async function getRegistrationByRegNo(regNo: string): Promise<Registratio
 export async function createRegistration(
   userId: string,
   examId: string,
-  feeAmount: number
+  feeAmount: number,
+  options?: {
+    promoCodeId?: string;
+    promoCode?: string;
+    originalFee?: number;
+    discountAmount?: number;
+    autoApproveFree?: boolean;
+  }
 ): Promise<Registration> {
   const sb = getSupabaseAdmin();
-  const { data, error } = await sb
-    .from("registrations")
-    .insert({
-      reg_no: "", // Trigger trg_assign_reg_no auto-assigns EXM-YYYY-0001
-      user_id: userId,
-      exam_id: examId,
-      fee_amount: feeAmount,
-      status: "AWAITING_SCREENSHOT",
-      payment_confirmed: false,
-    })
-    .select("*")
-    .single();
+  const isAutoApproved = Boolean(options?.autoApproveFree) && feeAmount === 0;
+  const payload: Record<string, unknown> = {
+    reg_no: "", // Trigger trg_assign_reg_no auto-assigns EXM-YYYY-0001
+    user_id: userId,
+    exam_id: examId,
+    fee_amount: feeAmount,
+    status: isAutoApproved ? "APPROVED" : "AWAITING_SCREENSHOT",
+    payment_confirmed: isAutoApproved,
+  };
+  if (isAutoApproved) {
+    payload.approved_at = new Date().toISOString();
+  }
+  if (options?.promoCodeId) payload.promo_code_id = options.promoCodeId;
+  if (options?.promoCode) payload.promo_code = options.promoCode.toUpperCase();
+  if (options?.originalFee !== undefined) payload.original_fee = options.originalFee;
+  if (options?.discountAmount !== undefined) payload.discount_amount = options.discountAmount;
+
+  let { data, error } = await sb.from("registrations").insert(payload).select("*").single();
+  if (
+    error &&
+    (error.message?.includes("promo_code") ||
+      error.message?.includes("original_fee") ||
+      error.message?.includes("discount_amount"))
+  ) {
+    delete payload.promo_code_id;
+    delete payload.promo_code;
+    delete payload.original_fee;
+    delete payload.discount_amount;
+    const retry = await sb.from("registrations").insert(payload).select("*").single();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) throw new Error(error.message);
   return mapRegistration(data);
 }
@@ -1374,4 +1403,250 @@ export async function deleteSampleLeaderboard(id: string): Promise<boolean> {
     .eq("id", id);
   if (error) throw new Error(error.message);
   return (count ?? 0) > 0;
+}
+
+// ============================================================================
+// PROMO CODES (DISCOUNTS, 100% DIRECT ENROLL, AUTO-EXPIRY)
+// ============================================================================
+
+export function calculatePromoDiscount(
+  originalFee: number,
+  discountPercent: number
+): { originalFee: number; discountAmount: number; finalFee: number; isFree: boolean } {
+  const safeOriginal = Math.max(0, Number(originalFee) || 0);
+  const safePct = Math.max(0, Math.min(100, Number(discountPercent) || 0));
+  if (safePct >= 100) {
+    return {
+      originalFee: safeOriginal,
+      discountAmount: safeOriginal,
+      finalFee: 0,
+      isFree: true,
+    };
+  }
+  const discountAmount = Math.min(
+    safeOriginal,
+    Number(((safeOriginal * safePct) / 100).toFixed(2))
+  );
+  const finalFee = Math.max(0, Number((safeOriginal - discountAmount).toFixed(2)));
+  return {
+    originalFee: safeOriginal,
+    discountAmount,
+    finalFee,
+    isFree: finalFee === 0,
+  };
+}
+
+export async function listPromoCodes(): Promise<PromoCode[]> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("promo_codes")
+    .select("*")
+    .order("created_at", { ascending: false });
+  if (error) {
+    if (error.message?.includes("promo_codes") || error.code === "42P01") {
+      return [];
+    }
+    throw new Error(error.message);
+  }
+  return (data ?? []).map(mapPromoCode);
+}
+
+export async function getPromoCodeByCode(rawCode: string): Promise<PromoCode | null> {
+  const clean = rawCode.trim().toUpperCase();
+  if (!clean) return null;
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("promo_codes")
+    .select("*")
+    .eq("code", clean)
+    .maybeSingle();
+  if (error) {
+    if (error.message?.includes("promo_codes") || error.code === "42P01") {
+      return null;
+    }
+    throw new Error(error.message);
+  }
+  return data ? mapPromoCode(data) : null;
+}
+
+export function validatePromoEligibility(
+  promo: PromoCode | null,
+  examId: string
+): { ok: true; promo: PromoCode } | { ok: false; error: string } {
+  if (!promo) {
+    return { ok: false, error: "Invalid promo code. Please check the spelling and try again." };
+  }
+  if (!promo.isActive) {
+    return { ok: false, error: "This promo code has been disabled by the administrator." };
+  }
+  if (promo.examId && promo.examId !== examId) {
+    return { ok: false, error: "This promo code is not valid for the selected exam." };
+  }
+  if (promo.expiresAt && new Date(promo.expiresAt).getTime() <= Date.now()) {
+    return { ok: false, error: "This promo code has expired." };
+  }
+  if (promo.maxUses !== null && promo.maxUses !== undefined && promo.usedCount >= promo.maxUses) {
+    return { ok: false, error: "This promo code has reached its maximum usage limit." };
+  }
+  return { ok: true, promo };
+}
+
+/**
+ * Safely increments used_count using an optimistic conditional UPDATE so concurrent
+ * requests cannot exceed max_uses.
+ */
+export async function claimPromoCodeUse(promo: PromoCode): Promise<boolean> {
+  const sb = getSupabaseAdmin();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const fresh = await getPromoCodeByCode(promo.code);
+    if (!fresh) return false;
+    const check = validatePromoEligibility(fresh, fresh.examId ?? "");
+    if (!check.ok && fresh.examId) {
+      // Only check non-exam rules here
+      if (!fresh.isActive) return false;
+      if (fresh.expiresAt && new Date(fresh.expiresAt).getTime() <= Date.now()) return false;
+      if (fresh.maxUses !== null && fresh.maxUses !== undefined && fresh.usedCount >= fresh.maxUses) {
+        return false;
+      }
+    }
+    if (!fresh.isActive) return false;
+    if (fresh.expiresAt && new Date(fresh.expiresAt).getTime() <= Date.now()) return false;
+    if (fresh.maxUses !== null && fresh.maxUses !== undefined && fresh.usedCount >= fresh.maxUses) {
+      return false;
+    }
+
+    const { data, error } = await sb
+      .from("promo_codes")
+      .update({ used_count: fresh.usedCount + 1, updated_at: new Date().toISOString() })
+      .eq("id", fresh.id)
+      .eq("used_count", fresh.usedCount)
+      .eq("is_active", true)
+      .select("id")
+      .maybeSingle();
+
+    if (error) throw new Error(error.message);
+    if (data) return true;
+  }
+  return false;
+}
+
+export async function releasePromoCodeUse(promoId: string): Promise<void> {
+  const sb = getSupabaseAdmin();
+  const { data } = await sb
+    .from("promo_codes")
+    .select("used_count")
+    .eq("id", promoId)
+    .maybeSingle();
+  if (!data) return;
+  const nextCount = Math.max(0, Number(data.used_count ?? 0) - 1);
+  await sb
+    .from("promo_codes")
+    .update({ used_count: nextCount, updated_at: new Date().toISOString() })
+    .eq("id", promoId);
+}
+
+export async function createPromoCode(input: {
+  code: string;
+  examId?: string | null;
+  discountPercent: number;
+  maxUses?: number | null;
+  expiresAt?: string | null;
+  isActive: boolean;
+  description?: string | null;
+}): Promise<PromoCode> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("promo_codes")
+    .insert({
+      code: input.code.trim().toUpperCase(),
+      exam_id: input.examId || null,
+      discount_percent: input.discountPercent,
+      max_uses: input.maxUses ?? null,
+      used_count: 0,
+      expires_at: input.expiresAt || null,
+      is_active: input.isActive,
+      description: input.description?.trim() || null,
+    })
+    .select("*")
+    .single();
+  if (error) throw new Error(error.message);
+  return mapPromoCode(data);
+}
+
+export async function updatePromoCode(
+  id: string,
+  patch: Partial<{
+    code: string;
+    examId: string | null;
+    discountPercent: number;
+    maxUses: number | null;
+    expiresAt: string | null;
+    isActive: boolean;
+    description: string | null;
+  }>
+): Promise<PromoCode | null> {
+  const sb = getSupabaseAdmin();
+  const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (patch.code !== undefined) row.code = patch.code.trim().toUpperCase();
+  if (patch.examId !== undefined) row.exam_id = patch.examId || null;
+  if (patch.discountPercent !== undefined) row.discount_percent = patch.discountPercent;
+  if (patch.maxUses !== undefined) row.max_uses = patch.maxUses;
+  if (patch.expiresAt !== undefined) row.expires_at = patch.expiresAt;
+  if (patch.isActive !== undefined) row.is_active = patch.isActive;
+  if (patch.description !== undefined) row.description = patch.description?.trim() || null;
+
+  const { data, error } = await sb
+    .from("promo_codes")
+    .update(row)
+    .eq("id", id)
+    .select("*")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapPromoCode(data) : null;
+}
+
+export async function deletePromoCode(id: string): Promise<boolean> {
+  const sb = getSupabaseAdmin();
+  const { error, count } = await sb
+    .from("promo_codes")
+    .delete({ count: "exact" })
+    .eq("id", id);
+  if (error) throw new Error(error.message);
+  return (count ?? 0) > 0;
+}
+
+export async function applyPromoToRegistration(
+  regId: string,
+  update: {
+    promoCodeId: string;
+    promoCode: string;
+    originalFee: number;
+    discountAmount: number;
+    finalFee: number;
+    autoApproveFree: boolean;
+  }
+): Promise<Registration | null> {
+  const sb = getSupabaseAdmin();
+  const row: Record<string, unknown> = {
+    promo_code_id: update.promoCodeId,
+    promo_code: update.promoCode.toUpperCase(),
+    original_fee: update.originalFee,
+    discount_amount: update.discountAmount,
+    fee_amount: update.finalFee,
+    updated_at: new Date().toISOString(),
+  };
+  if (update.autoApproveFree && update.finalFee === 0) {
+    row.status = "APPROVED";
+    row.payment_confirmed = true;
+    row.approved_at = new Date().toISOString();
+    row.rejection_reason = null;
+  }
+  const { data, error } = await sb
+    .from("registrations")
+    .update(row)
+    .eq("id", regId)
+    .select("*")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapRegistration(data) : null;
 }

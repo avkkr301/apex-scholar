@@ -1141,5 +1141,42 @@ CREATE POLICY "sample_leaderboards_admin_all"
 GRANT ALL ON TABLE public.sample_leaderboards TO service_role;
 
 -- ============================================================================
+-- 11. PROMO CODES (PERCENTAGE DISCOUNTS, 100% DIRECT ENROLL, AUTO-EXPIRY)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.promo_codes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  code TEXT UNIQUE NOT NULL,
+  exam_id UUID REFERENCES public.exams(id) ON DELETE CASCADE,
+  discount_percent NUMERIC(5, 2) NOT NULL CHECK (discount_percent > 0 AND discount_percent <= 100),
+  max_uses INTEGER CHECK (max_uses IS NULL OR max_uses >= 1),
+  used_count INTEGER NOT NULL DEFAULT 0 CHECK (used_count >= 0),
+  expires_at TIMESTAMPTZ,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  description TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_promo_codes_code ON public.promo_codes (code);
+CREATE INDEX IF NOT EXISTS idx_promo_codes_exam_id ON public.promo_codes (exam_id);
+
+ALTER TABLE public.promo_codes ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "promo_codes_admin_all" ON public.promo_codes;
+CREATE POLICY "promo_codes_admin_all"
+  ON public.promo_codes FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+GRANT ALL ON TABLE public.promo_codes TO service_role;
+
+-- Track applied promo codes on registrations
+ALTER TABLE public.registrations
+  ADD COLUMN IF NOT EXISTS promo_code_id UUID REFERENCES public.promo_codes(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS promo_code TEXT,
+  ADD COLUMN IF NOT EXISTS original_fee NUMERIC(10, 2),
+  ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(10, 2) NOT NULL DEFAULT 0;
+
+-- ============================================================================
 -- DONE!
 -- ============================================================================

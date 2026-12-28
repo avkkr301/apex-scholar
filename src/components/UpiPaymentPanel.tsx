@@ -10,6 +10,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Smartphone,
+  Tag,
   Upload,
 } from "lucide-react";
 import { formatINR } from "@/lib/format";
@@ -18,6 +19,9 @@ import { compressScreenshot, formatBytes } from "@/lib/image-compress";
 export interface PaymentQrData {
   upiPayeeName: string;
   amount: number;
+  originalAmount?: number;
+  discountAmount?: number;
+  promoCode?: string;
   note: string;
   qrDataUrl: string;
 }
@@ -53,7 +57,59 @@ export function UpiPaymentPanel({
   const [copied, setCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [promoOpen, setPromoOpen] = useState(false);
+  const [promoInput, setPromoInput] = useState("");
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [promoError, setPromoError] = useState<string | null>(null);
+  const [promoSuccess, setPromoSuccess] = useState<string | null>(null);
+  const [autoEnrolledFree, setAutoEnrolledFree] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const handleApplyPromo = async () => {
+    const code = promoInput.trim().toUpperCase();
+    if (!code || promoBusy) return;
+    setPromoBusy(true);
+    setPromoError(null);
+    setPromoSuccess(null);
+    try {
+      const res = await fetch(`/api/registrations/${registrationId}/apply-promo`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code,
+          ...(lookupCredentials
+            ? { regNo: lookupCredentials.regNo, contact: lookupCredentials.contact }
+            : {}),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setPromoError(json.error ?? "Invalid promo code.");
+        return;
+      }
+      if (json.autoApproved) {
+        setAutoEnrolledFree(true);
+        setPromoSuccess(
+          `Promo code ${json.promo.code} applied (100% OFF)! You are directly enrolled — no payment proof needed.`
+        );
+        setTimeout(() => {
+          onSuccess();
+        }, 1200);
+        return;
+      }
+      if (json.payment?.qrDataUrl) {
+        setLivePayment(json.payment as PaymentQrData);
+      }
+      setPromoSuccess(
+        `Applied ${json.promo.code} (${json.promo.discountPercent}% OFF)! Pay updated fee ${formatINR(json.promo.finalFee)} only.`
+      );
+      setPromoInput("");
+    } catch {
+      setPromoError("Network error while applying promo code.");
+    } finally {
+      setPromoBusy(false);
+    }
+  };
 
   const fetchLatestQr = useCallback(async () => {
     setRefreshingQr(true);
@@ -208,7 +264,68 @@ export function UpiPaymentPanel({
           <div className="text-3xl font-extrabold tracking-tight text-[#0B1221]">
             {formatINR(livePayment.amount)}
           </div>
-          <p className="mt-1 text-xs font-medium text-slate-500">Exact Exam Registration Fee</p>
+          {livePayment.originalAmount && livePayment.discountAmount ? (
+            <div className="mt-1 flex flex-wrap items-center justify-center gap-1.5 text-xs">
+              <span className="text-slate-400 line-through">
+                {formatINR(livePayment.originalAmount)}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">
+                <Tag className="h-3 w-3" />
+                {livePayment.promoCode} (−{formatINR(livePayment.discountAmount)})
+              </span>
+            </div>
+          ) : null}
+          <p className="mt-1 text-xs font-medium text-slate-500">
+            {livePayment.promoCode ? "Discounted Registration Fee" : "Exact Exam Registration Fee"}
+          </p>
+
+          {/* Optional Promo Code box for unpaid registrations */}
+          {!livePayment.promoCode && !autoEnrolledFree && (
+            <div className="mt-3 rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-2.5 text-left">
+              {!promoOpen ? (
+                <button
+                  type="button"
+                  onClick={() => setPromoOpen(true)}
+                  className="flex w-full items-center justify-center gap-1.5 text-xs font-bold text-[#2B4EFF] hover:underline"
+                >
+                  <Tag className="h-3.5 w-3.5" /> Have a Promo Code? Apply Discount
+                </button>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={promoInput}
+                      onChange={(e) =>
+                        setPromoInput(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ""))
+                      }
+                      placeholder="Enter promo code"
+                      className="flex-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 font-mono text-xs font-bold uppercase outline-none focus:border-[#2B4EFF]"
+                    />
+                    <button
+                      type="button"
+                      disabled={promoBusy || !promoInput.trim()}
+                      onClick={handleApplyPromo}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#2B4EFF] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1E38CC] disabled:opacity-50"
+                    >
+                      {promoBusy && <Loader2 className="h-3 w-3 animate-spin" />}
+                      Apply
+                    </button>
+                  </div>
+                  {promoError && (
+                    <p className="text-[11px] font-bold text-rose-600">{promoError}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {promoSuccess && (
+            <div className="mt-3 flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-bold text-emerald-800">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+              <span>{promoSuccess}</span>
+            </div>
+          )}
 
           <div className="mt-4 space-y-2 text-left">
             <div className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-center">

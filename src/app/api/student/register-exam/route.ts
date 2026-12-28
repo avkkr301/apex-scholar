@@ -1,11 +1,16 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  calculatePromoDiscount,
+  claimPromoCodeUse,
   createRegistration,
   getExamById,
+  getPromoCodeByCode,
   getSettings,
   getUserById,
   listRegistrations,
+  releasePromoCodeUse,
+  validatePromoEligibility,
 } from "@/lib/repo";
 import { getMissingProfileFields } from "@/lib/profile";
 import { requireAuth, jsonNoStore } from "@/lib/auth-guards";
@@ -13,6 +18,7 @@ import { generateUpiQrDataUrl, resolveUpiAmount } from "@/lib/upi";
 
 const schema = z.object({
   examId: z.string().trim().min(1),
+  promoCode: z.string().trim().max(40).optional(),
 });
 
 export async function POST(req: Request) {
@@ -25,6 +31,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Please select a valid exam." }, { status: 400 });
   }
 
+  let claimedPromoId: string | null = null;
   try {
     const user = await getUserById(session.userId);
     if (!user) {
@@ -57,8 +64,56 @@ export async function POST(req: Request) {
     }
 
     const settings = await getSettings();
-    const feeAmount = resolveUpiAmount(settings, exam.fee);
-    const registration = await createRegistration(session.userId, exam.id, feeAmount);
+    const originalFee = resolveUpiAmount(settings, exam.fee);
+    let feeAmount = originalFee;
+    let discountAmount = 0;
+    let appliedPromoCode: string | undefined;
+    let appliedPromoId: string | undefined;
+    let autoApproveFree = originalFee === 0;
+
+    if (parsed.data.promoCode && parsed.data.promoCode.trim().length > 0) {
+      const promo = await getPromoCodeByCode(parsed.data.promoCode);
+      const check = validatePromoEligibility(promo, exam.id);
+      if (!check.ok) {
+        return NextResponse.json({ error: check.error }, { status: 400 });
+      }
+      const claimed = await claimPromoCodeUse(check.promo);
+      if (!claimed) {
+        return NextResponse.json(
+          { error: "This promo code just reached its usage limit or was disabled." },
+          { status: 409 }
+        );
+      }
+      claimedPromoId = check.promo.id;
+      const calc = calculatePromoDiscount(originalFee, check.promo.discountPercent);
+      feeAmount = calc.finalFee;
+      discountAmount = calc.discountAmount;
+      appliedPromoCode = check.promo.code;
+      appliedPromoId = check.promo.id;
+      autoApproveFree = calc.isFree;
+    }
+
+    const registration = await createRegistration(session.userId, exam.id, feeAmount, {
+      promoCodeId: appliedPromoId,
+      promoCode: appliedPromoCode,
+      originalFee,
+      discountAmount,
+      autoApproveFree,
+    });
+    // Clear rollback marker now that registration succeeded
+    claimedPromoId = null;
+
+    if (autoApproveFree) {
+      return jsonNoStore(
+        {
+          registration,
+          autoApproved: true,
+          exam: { id: exam.id, title: exam.title, code: exam.code, fee: 0 },
+          payment: null,
+        },
+        { status: 201 }
+      );
+    }
 
     const note = `${settings.upiNotePrefix} ${registration.regNo}`;
     const qrDataUrl = await generateUpiQrDataUrl({
@@ -71,10 +126,14 @@ export async function POST(req: Request) {
     return jsonNoStore(
       {
         registration,
+        autoApproved: false,
         exam: { id: exam.id, title: exam.title, code: exam.code, fee: feeAmount },
         payment: {
           upiPayeeName: settings.upiPayeeName,
           amount: feeAmount,
+          originalAmount: discountAmount > 0 ? originalFee : undefined,
+          discountAmount: discountAmount > 0 ? discountAmount : undefined,
+          promoCode: appliedPromoCode,
           note,
           qrDataUrl,
         },
@@ -82,6 +141,9 @@ export async function POST(req: Request) {
       { status: 201 }
     );
   } catch (err) {
+    if (claimedPromoId) {
+      await releasePromoCodeUse(claimedPromoId).catch(() => {});
+    }
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Enrollment failed." },
       { status: 500 }
