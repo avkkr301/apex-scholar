@@ -1358,7 +1358,7 @@ export default function ExamArenaPage() {
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={currentQ.imageUrl}
-                  alt={`Diagram for Question ${qIdx + 1}`}
+                  alt={`Diagram for Question ${currentIndex + 1}`}
                   className="max-h-72 max-w-full rounded-xl object-contain"
                 />
               </div>
