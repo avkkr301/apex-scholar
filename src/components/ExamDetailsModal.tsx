@@ -56,6 +56,22 @@ export function ExamDetailsModal({ exam }: { exam: PublicExamPreview }) {
 
   const shareText = `Check out ${exam.title} (${exam.code}) on Apex Scholar Arena — a timed, proctored online mock exam with instant rank analytics, full solutions, and verified merit certificate. Date: ${formatDateTime(exam.examDate)}.`;
 
+  // Ensure displayed instructions never contradict the admin-configured negative marking
+  const cleanedInstructions = exam.instructions.filter((rule) => {
+    if (exam.negativeMarks > 0 && /no\s+negative\s+mark/i.test(rule)) return false;
+    return true;
+  });
+  const markingInstruction =
+    exam.negativeMarks > 0
+      ? `Negative marking applies: −${exam.negativeMarks} mark(s) deducted for each incorrect answer.`
+      : "No negative marking in this exam — attempt all questions confidently.";
+  const displayInstructions = [
+    markingInstruction,
+    ...cleanedInstructions.filter(
+      (r) => !(exam.negativeMarks === 0 && /no\s+negative\s+mark/i.test(r))
+    ),
+  ];
+
   const handleWhatsAppShare = () => {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
     const url = `${origin}/signup?examId=${exam.id}`;
@@ -161,21 +177,19 @@ export function ExamDetailsModal({ exam }: { exam: PublicExamPreview }) {
                 </div>
 
                 {/* Instructions & Rules */}
-                {exam.instructions.length > 0 && (
-                  <div>
-                    <p className="mb-2 text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                      Syllabus Notes &amp; Exam Instructions
-                    </p>
-                    <ul className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs leading-relaxed text-slate-700">
-                      {exam.instructions.map((rule, idx) => (
-                        <li key={idx} className="flex items-start gap-2.5">
-                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                          <span>{rule}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
+                <div>
+                  <p className="mb-2 text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                    Syllabus Notes &amp; Exam Instructions
+                  </p>
+                  <ul className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs leading-relaxed text-slate-700">
+                    {displayInstructions.map((rule, idx) => (
+                      <li key={idx} className="flex items-start gap-2.5">
+                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        <span>{rule}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
 
                 <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 px-4 py-3 text-xs leading-relaxed text-indigo-950">
                   <strong>Evaluation &amp; Proctoring:</strong> Ranks are sorted by{" "}

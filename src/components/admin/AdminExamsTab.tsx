@@ -178,7 +178,10 @@ export function AdminExamsTab({
         instructions: form.instructionsText
           .split("\n")
           .map((s) => s.trim())
-          .filter(Boolean),
+          .filter(Boolean)
+          .filter((line) =>
+            Number(form.negativeMarks) > 0 ? !/no\s+negative\s+mark/i.test(line) : true
+          ),
         status: form.status,
         featured: form.featured,
         visibleOnLanding: form.visibleOnLanding,
@@ -725,15 +728,24 @@ export function AdminExamsTab({
                 onChange={(v) => setForm((f) => ({ ...f, prizeDetails: v }))}
               />
 
-              <div>
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
                 <label className="mb-1 block text-xs font-bold text-slate-700">
                   Exam Instructions (one per line)
                 </label>
+                <p className="mb-1.5 text-[11px] text-slate-500">
+                  Negative marking line is synced automatically from{" "}
+                  <strong>
+                    {Number(form.negativeMarks) > 0
+                      ? `−${form.negativeMarks} marks`
+                      : "No negative marking"}
+                  </strong>{" "}
+                  — no need to type it manually.
+                </p>
                 <textarea
                   rows={3}
                   value={form.instructionsText}
                   onChange={(e) => setForm((f) => ({ ...f, instructionsText: e.target.value }))}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs outline-none focus:border-[#2B4EFF]"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-[#2B4EFF]"
                 />
               </div>
 

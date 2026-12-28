@@ -1085,12 +1085,22 @@ export default function ExamArenaPage() {
               Anti-Cheat Rules & Features
             </p>
             <ul className="mt-3 space-y-2 text-xs leading-relaxed text-slate-200">
-              {data.exam.instructions.map((rule, i) => (
-                <li key={i} className="flex items-start gap-2.5">
-                  <span className="mt-0.5 font-mono font-bold text-amber-400">{i + 1}.</span>
-                  {rule}
-                </li>
-              ))}
+              <li className="flex items-start gap-2.5">
+                <span className="mt-0.5 font-mono font-bold text-amber-400">1.</span>
+                <span>
+                  {data.exam.negativeMarks > 0
+                    ? `Negative marking applies: −${data.exam.negativeMarks} mark(s) deducted for each incorrect answer.`
+                    : "No negative marking in this exam — attempt all questions confidently."}
+                </span>
+              </li>
+              {data.exam.instructions
+                .filter((rule) => !/negative\s+mark/i.test(rule))
+                .map((rule, i) => (
+                  <li key={i} className="flex items-start gap-2.5">
+                    <span className="mt-0.5 font-mono font-bold text-amber-400">{i + 2}.</span>
+                    {rule}
+                  </li>
+                ))}
               <li className="flex items-start gap-2.5 text-emerald-200">
                 <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
                 Tip: Use keyboard shortcuts (<strong>A–D</strong> or <strong>1–4</strong> to pick,{" "}
