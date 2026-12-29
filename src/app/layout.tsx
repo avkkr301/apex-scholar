@@ -67,15 +67,12 @@ export const metadata: Metadata = {
       "max-video-preview": -1,
     },
   },
-  ...(process.env.GOOGLE_SITE_VERIFICATION || process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION
-    ? {
-        verification: {
-          google:
-            process.env.GOOGLE_SITE_VERIFICATION ||
-            process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION,
-        },
-      }
-    : {}),
+  verification: {
+    google:
+      process.env.GOOGLE_SITE_VERIFICATION ||
+      process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION ||
+      "nxoa7GJwf1AQ1UOPazrudgFgtwdrIQXeY9x3EOwKTKY",
+  },
 };
 
 export default function RootLayout({
