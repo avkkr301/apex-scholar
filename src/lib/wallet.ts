@@ -1,9 +1,12 @@
 import { getSupabaseAdmin } from "./supabase";
 import { getPrizeForRank } from "./prizes";
-import { listExams, listResults, listUsers } from "./repo";
+import { getSettings, listExams, listResults, listUsers } from "./repo";
+import { generateUpiQrDataUrl } from "./upi";
 import type {
   SafeUser,
   WalletSummary,
+  WalletTopupRequest,
+  WalletTopupStatus,
   WalletTransaction,
   WalletTxnSource,
   WalletTxnType,
@@ -24,6 +27,7 @@ function isMissingWalletTable(err: { code?: string; message?: string } | null): 
     err.code === "42P01" ||
     msg.includes("wallet_transactions") ||
     msg.includes("withdrawal_requests") ||
+    msg.includes("wallet_topup_requests") ||
     msg.includes("Could not find the table")
   );
 }
@@ -32,7 +36,12 @@ export function mapWalletTransaction(row: Row): WalletTransaction {
   const type: WalletTxnType = row.type === "DEBIT" ? "DEBIT" : "CREDIT";
   const rawSource = String(row.source ?? "ADMIN_ADJUST");
   const source: WalletTxnSource =
-    rawSource === "EXAM_WIN" || rawSource === "WITHDRAWAL" ? rawSource : "ADMIN_ADJUST";
+    rawSource === "EXAM_WIN" ||
+    rawSource === "WITHDRAWAL" ||
+    rawSource === "TOPUP" ||
+    rawSource === "EXAM_FEE"
+      ? rawSource
+      : "ADMIN_ADJUST";
 
   return {
     id: String(row.id),
@@ -75,11 +84,45 @@ export function mapWithdrawalRequest(row: Row): WithdrawalRequest {
   };
 }
 
+export function mapWalletTopupRequest(row: Row): WalletTopupRequest {
+  const rawStatus = String(row.status ?? "AWAITING_SCREENSHOT");
+  const status: WalletTopupStatus =
+    rawStatus === "PENDING_APPROVAL" ||
+    rawStatus === "APPROVED" ||
+    rawStatus === "REJECTED"
+      ? rawStatus
+      : "AWAITING_SCREENSHOT";
+  const pathVal = row.screenshot_path ? String(row.screenshot_path) : null;
+
+  return {
+    id: String(row.id),
+    requestNo: String(row.request_no ?? ""),
+    userId: String(row.user_id),
+    amount: roundMoney(Number(row.amount ?? 0)),
+    status,
+    utrNumber: row.utr_number ? String(row.utr_number) : null,
+    screenshotFilename: pathVal ? encodeURIComponent(pathVal) : null,
+    screenshotOriginalName: row.screenshot_original_name
+      ? String(row.screenshot_original_name)
+      : null,
+    screenshotUploadedAt: row.screenshot_uploaded_at
+      ? String(row.screenshot_uploaded_at)
+      : null,
+    rejectionReason: row.rejection_reason ? String(row.rejection_reason) : null,
+    reviewedAt: row.reviewed_at ? String(row.reviewed_at) : null,
+    reviewedBy: row.reviewed_by ? String(row.reviewed_by) : null,
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+    updatedAt: String(row.updated_at ?? new Date().toISOString()),
+  };
+}
+
 function computeBalances(
   transactions: WalletTransaction[],
   withdrawals: WithdrawalRequest[]
 ) {
   let totalWon = 0;
+  let totalTopups = 0;
+  let totalSpentOnExams = 0;
   let totalCredited = 0;
   let totalWithdrawn = 0;
   let totalDebited = 0;
@@ -88,9 +131,11 @@ function computeBalances(
     if (txn.type === "CREDIT") {
       totalCredited += txn.amount;
       if (txn.source === "EXAM_WIN") totalWon += txn.amount;
+      if (txn.source === "TOPUP") totalTopups += txn.amount;
     } else {
       totalDebited += txn.amount;
       if (txn.source === "WITHDRAWAL") totalWithdrawn += txn.amount;
+      if (txn.source === "EXAM_FEE") totalSpentOnExams += txn.amount;
     }
   }
 
@@ -104,6 +149,8 @@ function computeBalances(
 
   return {
     totalWon: roundMoney(totalWon),
+    totalTopups: roundMoney(totalTopups),
+    totalSpentOnExams: roundMoney(totalSpentOnExams),
     totalCredited: roundMoney(totalCredited),
     totalWithdrawn: roundMoney(totalWithdrawn),
     totalDebited: roundMoney(totalDebited),
@@ -115,7 +162,7 @@ function computeBalances(
 
 export async function getUserWalletSummary(userId: string): Promise<WalletSummary> {
   const sb = getSupabaseAdmin();
-  const [txRes, wdRes] = await Promise.all([
+  const [txRes, wdRes, topRes] = await Promise.all([
     sb
       .from("wallet_transactions")
       .select("*")
@@ -126,12 +173,20 @@ export async function getUserWalletSummary(userId: string): Promise<WalletSummar
       .select("*")
       .eq("user_id", userId)
       .order("created_at", { ascending: false }),
+    sb
+      .from("wallet_topup_requests")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false }),
   ]);
 
   if (isMissingWalletTable(txRes.error) || isMissingWalletTable(wdRes.error)) {
     return {
       tableReady: false,
+      topupsReady: false,
       totalWon: 0,
+      totalTopups: 0,
+      totalSpentOnExams: 0,
       totalCredited: 0,
       totalWithdrawn: 0,
       totalDebited: 0,
@@ -140,10 +195,44 @@ export async function getUserWalletSummary(userId: string): Promise<WalletSummar
       availableBalance: 0,
       transactions: [],
       withdrawals: [],
+      topups: [],
     };
   }
   if (txRes.error) throw new Error(txRes.error.message);
   if (wdRes.error) throw new Error(wdRes.error.message);
+
+  const topupsReady = !isMissingWalletTable(topRes.error);
+  const rawTopups =
+    topupsReady && !topRes.error ? (topRes.data ?? []).map(mapWalletTopupRequest) : [];
+
+  const needQr = rawTopups.some(
+    (t) => t.status === "AWAITING_SCREENSHOT" || t.status === "REJECTED"
+  );
+  let topups = rawTopups;
+  if (needQr) {
+    const settings = await getSettings();
+    topups = await Promise.all(
+      rawTopups.map(async (t) => {
+        if (t.status !== "AWAITING_SCREENSHOT" && t.status !== "REJECTED") return t;
+        const note = `${settings.upiNotePrefix} ${t.requestNo}`;
+        const qrDataUrl = await generateUpiQrDataUrl({
+          upiId: settings.upiId,
+          payeeName: settings.upiPayeeName,
+          amount: t.amount,
+          note,
+        });
+        return {
+          ...t,
+          payment: {
+            upiPayeeName: settings.upiPayeeName,
+            amount: t.amount,
+            note,
+            qrDataUrl,
+          },
+        };
+      })
+    );
+  }
 
   const transactions = (txRes.data ?? []).map(mapWalletTransaction);
   const withdrawals = (wdRes.data ?? []).map(mapWithdrawalRequest);
@@ -151,9 +240,11 @@ export async function getUserWalletSummary(userId: string): Promise<WalletSummar
 
   return {
     tableReady: true,
+    topupsReady,
     ...balances,
     transactions,
     withdrawals,
+    topups,
   };
 }
 
@@ -165,6 +256,250 @@ export async function countPendingWithdrawals(): Promise<number> {
     .eq("status", "PENDING");
   if (error) return 0;
   return count ?? 0;
+}
+
+export async function countPendingTopups(): Promise<number> {
+  const sb = getSupabaseAdmin();
+  const { count, error } = await sb
+    .from("wallet_topup_requests")
+    .select("id", { count: "exact", head: true })
+    .eq("status", "PENDING_APPROVAL");
+  if (error) return 0;
+  return count ?? 0;
+}
+
+export async function getTopupRequestById(id: string): Promise<WalletTopupRequest | null> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("wallet_topup_requests")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) {
+    if (isMissingWalletTable(error)) return null;
+    throw new Error(error.message);
+  }
+  return data ? mapWalletTopupRequest(data) : null;
+}
+
+export async function listAllWalletTopups(): Promise<WalletTopupRequest[]> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("wallet_topup_requests")
+    .select("*")
+    .order("created_at", { ascending: false });
+  if (error) {
+    if (isMissingWalletTable(error)) return [];
+    throw new Error(error.message);
+  }
+  return (data ?? []).map(mapWalletTopupRequest);
+}
+
+export async function createTopupRequest(input: {
+  userId: string;
+  amount: number;
+}): Promise<WalletTopupRequest> {
+  const amount = roundMoney(input.amount);
+  if (!Number.isFinite(amount) || amount < 1 || amount > 100000) {
+    throw new Error("Enter an amount between ₹1 and ₹1,00,000.");
+  }
+
+  const year = new Date().getFullYear();
+  const shortCode = Math.random().toString(36).slice(2, 6).toUpperCase();
+  const requestNo = `TOP-${year}-${shortCode}${Date.now().toString().slice(-3)}`;
+
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("wallet_topup_requests")
+    .insert({
+      request_no: requestNo,
+      user_id: input.userId,
+      amount,
+      status: "AWAITING_SCREENSHOT",
+    })
+    .select("*")
+    .single();
+  if (error) throw new Error(error.message);
+
+  const settings = await getSettings();
+  const note = `${settings.upiNotePrefix} ${requestNo}`;
+  const qrDataUrl = await generateUpiQrDataUrl({
+    upiId: settings.upiId,
+    payeeName: settings.upiPayeeName,
+    amount,
+    note,
+  });
+
+  return {
+    ...mapWalletTopupRequest(data),
+    payment: {
+      upiPayeeName: settings.upiPayeeName,
+      amount,
+      note,
+      qrDataUrl,
+    },
+  };
+}
+
+export async function updateTopupPaymentProof(
+  id: string,
+  input: {
+    utrNumber?: string;
+    screenshotPath: string;
+    screenshotOriginalName: string;
+  }
+): Promise<WalletTopupRequest> {
+  const sb = getSupabaseAdmin();
+  const now = new Date().toISOString();
+  const { data, error } = await sb
+    .from("wallet_topup_requests")
+    .update({
+      utr_number: input.utrNumber?.trim() || null,
+      screenshot_path: input.screenshotPath,
+      screenshot_original_name: input.screenshotOriginalName,
+      screenshot_uploaded_at: now,
+      status: "PENDING_APPROVAL",
+      rejection_reason: null,
+      updated_at: now,
+    })
+    .eq("id", id)
+    .select("*")
+    .single();
+  if (error) throw new Error(error.message);
+  return mapWalletTopupRequest(data);
+}
+
+export async function adminReviewTopup(input: {
+  id: string;
+  status: "APPROVED" | "REJECTED";
+  rejectionReason?: string;
+  adminId: string;
+}): Promise<{ request: WalletTopupRequest; credited: boolean }> {
+  const sb = getSupabaseAdmin();
+  const { data: existing, error: fetchErr } = await sb
+    .from("wallet_topup_requests")
+    .select("*")
+    .eq("id", input.id)
+    .maybeSingle();
+  if (fetchErr) throw new Error(fetchErr.message);
+  if (!existing) throw new Error("Top-up request not found.");
+
+  const reqObj = mapWalletTopupRequest(existing);
+  if (reqObj.status !== "PENDING_APPROVAL") {
+    throw new Error(`This top-up request is already ${reqObj.status.replace("_", " ").toLowerCase()}.`);
+  }
+
+  const nowIso = new Date().toISOString();
+  const { data: updatedRows, error: updErr } = await sb
+    .from("wallet_topup_requests")
+    .update({
+      status: input.status,
+      rejection_reason:
+        input.status === "REJECTED"
+          ? input.rejectionReason?.trim() ||
+            "Payment screenshot could not be verified. Please re-upload a clear screenshot."
+          : null,
+      reviewed_at: nowIso,
+      reviewed_by: input.adminId,
+      updated_at: nowIso,
+    })
+    .eq("id", input.id)
+    .eq("status", "PENDING_APPROVAL")
+    .select("*");
+  if (updErr) throw new Error(updErr.message);
+  if (!updatedRows || updatedRows.length === 0) {
+    throw new Error("This top-up request was already reviewed.");
+  }
+
+  const updated = mapWalletTopupRequest(updatedRows[0]);
+  let credited = false;
+
+  if (input.status === "APPROVED") {
+    const utrNote = updated.utrNumber ? ` • UTR: ${updated.utrNumber}` : "";
+    const { error: txErr } = await sb.from("wallet_transactions").insert({
+      user_id: updated.userId,
+      type: "CREDIT",
+      source: "TOPUP",
+      amount: updated.amount,
+      description: `Wallet balance added via UPI (${updated.requestNo}${utrNote})`,
+      reference_key: `topup:${updated.id}`,
+      created_by: input.adminId,
+    });
+
+    if (txErr) {
+      if (txErr.code !== "23505" && !txErr.message?.toLowerCase().includes("duplicate")) {
+        await sb
+          .from("wallet_topup_requests")
+          .update({
+            status: "PENDING_APPROVAL",
+            reviewed_at: null,
+            reviewed_by: null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", input.id);
+        throw new Error(`Failed to credit wallet balance: ${txErr.message}`);
+      }
+    } else {
+      credited = true;
+    }
+  }
+
+  return { request: updated, credited };
+}
+
+/**
+ * Safely deducts an exam fee from the student's available wallet balance.
+ * Uses unique reference_key = `exam_fee:<registrationId>` so double-debit is impossible.
+ */
+export async function debitWalletForExam(input: {
+  userId: string;
+  examId: string;
+  examCode: string;
+  examTitle: string;
+  registrationId: string;
+  regNo: string;
+  amount: number;
+}): Promise<{ transaction: WalletTransaction; newAvailableBalance: number }> {
+  const amount = roundMoney(input.amount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error("Invalid exam fee amount.");
+  }
+
+  const summary = await getUserWalletSummary(input.userId);
+  if (!summary.tableReady) {
+    throw new Error("Wallet system is not activated yet. Please pay via UPI QR.");
+  }
+  if (summary.availableBalance < amount) {
+    throw new Error(
+      `Insufficient wallet balance. Available: ₹${summary.availableBalance.toLocaleString("en-IN")}, Required: ₹${amount.toLocaleString("en-IN")}. Please add ₹${roundMoney(amount - summary.availableBalance).toLocaleString("en-IN")} more to your wallet.`
+    );
+  }
+
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("wallet_transactions")
+    .insert({
+      user_id: input.userId,
+      type: "DEBIT",
+      source: "EXAM_FEE",
+      amount,
+      description: `Exam fee paid via Wallet — ${input.examCode} (${input.examTitle}) • Reg: ${input.regNo}`,
+      exam_id: input.examId,
+      reference_key: `exam_fee:${input.registrationId}`,
+    })
+    .select("*")
+    .single();
+  if (error) {
+    if (error.code === "23505") {
+      throw new Error("Exam fee has already been deducted from your wallet.");
+    }
+    throw new Error(error.message);
+  }
+
+  return {
+    transaction: mapWalletTransaction(data),
+    newAvailableBalance: Math.max(0, roundMoney(summary.availableBalance - amount)),
+  };
 }
 
 export async function createWithdrawalRequest(input: {
@@ -410,6 +745,10 @@ export interface AdminWalletTxnRow extends WalletTransaction {
   student: Pick<SafeUser, "id" | "name" | "email" | "mobile" | "college" | "course"> | null;
 }
 
+export interface AdminTopupRow extends WalletTopupRequest {
+  student: Pick<SafeUser, "id" | "name" | "email" | "mobile" | "college" | "course"> | null;
+}
+
 export interface AdminUserWalletBalance {
   userId: string;
   name: string;
@@ -417,6 +756,8 @@ export interface AdminUserWalletBalance {
   mobile: string;
   college: string;
   totalWon: number;
+  totalTopups: number;
+  totalSpentOnExams: number;
   totalCredited: number;
   totalWithdrawn: number;
   totalDebited: number;
@@ -428,23 +769,30 @@ export interface AdminUserWalletBalance {
 
 export async function getAdminWalletOverview() {
   const sb = getSupabaseAdmin();
-  const [txRes, wdRes, users] = await Promise.all([
+  const [txRes, wdRes, topRes, users] = await Promise.all([
     sb.from("wallet_transactions").select("*").order("created_at", { ascending: false }),
     sb.from("withdrawal_requests").select("*").order("created_at", { ascending: false }),
+    sb.from("wallet_topup_requests").select("*").order("created_at", { ascending: false }),
     listUsers(),
   ]);
 
   if (isMissingWalletTable(txRes.error) || isMissingWalletTable(wdRes.error)) {
     return {
       tableReady: false,
+      topupsReady: false,
       stats: {
         totalWinningsCredited: 0,
+        totalTopupsCredited: 0,
+        totalExamFeesFromWallet: 0,
         totalCredits: 0,
         totalWithdrawnApproved: 0,
         pendingRequestsCount: 0,
         pendingAmount: 0,
+        pendingTopupsCount: 0,
+        pendingTopupsAmount: 0,
         netOutstandingBalance: 0,
       },
+      topups: [] as AdminTopupRow[],
       withdrawals: [] as AdminWithdrawalRow[],
       transactions: [] as AdminWalletTxnRow[],
       userBalances: [] as AdminUserWalletBalance[],
@@ -455,6 +803,8 @@ export async function getAdminWalletOverview() {
   }
   if (txRes.error) throw new Error(txRes.error.message);
   if (wdRes.error) throw new Error(wdRes.error.message);
+
+  const topupsReady = !isMissingWalletTable(topRes.error);
 
   const userMap = new Map(users.map((u) => [u.id, u]));
   const pickStudent = (userId: string) => {
@@ -472,6 +822,13 @@ export async function getAdminWalletOverview() {
 
   const rawTxns = (txRes.data ?? []).map(mapWalletTransaction);
   const rawWds = (wdRes.data ?? []).map(mapWithdrawalRequest);
+  const rawTops =
+    topupsReady && !topRes.error ? (topRes.data ?? []).map(mapWalletTopupRequest) : [];
+
+  const topups: AdminTopupRow[] = rawTops.map((t) => ({
+    ...t,
+    student: pickStudent(t.userId),
+  }));
 
   const withdrawals: AdminWithdrawalRow[] = rawWds.map((w) => ({
     ...w,
@@ -502,25 +859,37 @@ export async function getAdminWalletOverview() {
   }
 
   let totalWinningsCredited = 0;
+  let totalTopupsCredited = 0;
+  let totalExamFeesFromWallet = 0;
   let totalCredits = 0;
   let totalWithdrawnApproved = 0;
   let totalDebits = 0;
   let pendingRequestsCount = 0;
   let pendingAmount = 0;
+  let pendingTopupsCount = 0;
+  let pendingTopupsAmount = 0;
 
   for (const t of rawTxns) {
     if (t.type === "CREDIT") {
       totalCredits += t.amount;
       if (t.source === "EXAM_WIN") totalWinningsCredited += t.amount;
+      if (t.source === "TOPUP") totalTopupsCredited += t.amount;
     } else {
       totalDebits += t.amount;
       if (t.source === "WITHDRAWAL") totalWithdrawnApproved += t.amount;
+      if (t.source === "EXAM_FEE") totalExamFeesFromWallet += t.amount;
     }
   }
   for (const w of rawWds) {
     if (w.status === "PENDING") {
       pendingRequestsCount += 1;
       pendingAmount += w.amount;
+    }
+  }
+  for (const tp of rawTops) {
+    if (tp.status === "PENDING_APPROVAL") {
+      pendingTopupsCount += 1;
+      pendingTopupsAmount += tp.amount;
     }
   }
 
@@ -544,14 +913,20 @@ export async function getAdminWalletOverview() {
 
   return {
     tableReady: true,
+    topupsReady,
     stats: {
       totalWinningsCredited: roundMoney(totalWinningsCredited),
+      totalTopupsCredited: roundMoney(totalTopupsCredited),
+      totalExamFeesFromWallet: roundMoney(totalExamFeesFromWallet),
       totalCredits: roundMoney(totalCredits),
       totalWithdrawnApproved: roundMoney(totalWithdrawnApproved),
       pendingRequestsCount,
       pendingAmount: roundMoney(pendingAmount),
+      pendingTopupsCount,
+      pendingTopupsAmount: roundMoney(pendingTopupsAmount),
       netOutstandingBalance: Math.max(0, roundMoney(totalCredits - totalDebits)),
     },
+    topups,
     withdrawals,
     transactions,
     userBalances,

@@ -70,6 +70,8 @@ interface AdminOverviewData {
     publishedExams: number;
     newMessagesCount?: number;
     pendingWithdrawalsCount?: number;
+    pendingTopupsCount?: number;
+    pendingWalletActionsCount?: number;
     revenueApproved: number;
   };
   exams: AdminExamRow[];
@@ -275,7 +277,7 @@ export default function AdminPortalPage() {
       id: "wallet",
       label: "Wallet & Payouts",
       icon: Wallet,
-      badge: data.stats.pendingWithdrawalsCount || undefined,
+      badge: data.stats.pendingWalletActionsCount || data.stats.pendingWithdrawalsCount || undefined,
     },
     {
       id: "messages",

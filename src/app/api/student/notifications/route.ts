@@ -102,6 +102,20 @@ export async function GET() {
           timestamp: tx.createdAt,
         });
       }
+      for (const tp of (wallet.topups ?? []).slice(0, 10)) {
+        if (tp.status === "REJECTED") {
+          items.push({
+            id: `topup-rejected-${tp.id}-${tp.updatedAt}`,
+            type: "withdrawal_rejected",
+            title: `Add Balance Rejected — ₹${tp.amount.toLocaleString("en-IN")}`,
+            body: tp.rejectionReason
+              ? `${tp.requestNo}: ${tp.rejectionReason} Please re-upload a clear screenshot.`
+              : `${tp.requestNo} was rejected. Please re-upload payment proof in your wallet.`,
+            href: "/dashboard?tab=wallet",
+            timestamp: tp.reviewedAt ?? tp.updatedAt ?? tp.createdAt,
+          });
+        }
+      }
       for (const wd of wallet.withdrawals.slice(0, 10)) {
         if (wd.status === "APPROVED") {
           items.push({

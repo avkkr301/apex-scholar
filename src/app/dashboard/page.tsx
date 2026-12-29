@@ -102,6 +102,8 @@ interface DashboardData {
   approvedExams: DashboardReg[];
   results: DashboardResult[];
   availableExams: (Exam & { questionCount: number; totalMarks: number })[];
+  walletAvailableBalance?: number;
+  walletTableReady?: boolean;
 }
 
 type TabId = "overview" | "exams" | "applied" | "history" | "wallet" | "profile";
@@ -184,6 +186,7 @@ function StudentDashboardContent() {
     autoApproved: boolean;
   } | null>(null);
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
+  const [payingWalletRegId, setPayingWalletRegId] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const autoAppliedRef = useRef(false);
@@ -241,7 +244,7 @@ function StudentDashboardContent() {
   }, [fetchDashboardData]);
 
   const submitEnrollWithPromo = useCallback(
-    async (examId: string, promoCode?: string) => {
+    async (examId: string, promoCode?: string, payWithWallet = false) => {
       setEnrollingId(examId);
       setEnrollSubmitError(null);
       setEnrollSuccessInfo(null);
@@ -253,6 +256,7 @@ function StudentDashboardContent() {
           body: JSON.stringify({
             examId,
             ...(promoCode ? { promoCode } : {}),
+            ...(payWithWallet ? { payWithWallet: true } : {}),
           }),
         });
         const rawText = await res.text();
@@ -260,6 +264,7 @@ function StudentDashboardContent() {
           error?: string;
           code?: string;
           autoApproved?: boolean;
+          paidViaWallet?: boolean;
           registration?: { id?: string; regNo?: string };
           exam?: { title?: string };
         } = {};
@@ -300,7 +305,9 @@ function StudentDashboardContent() {
             setAppliedFilter("APPROVED");
             setToast({
               type: "success",
-              text: `Directly enrolled in ${examTitle}! Reg. No.: ${regNo}. Your seat is confirmed — no payment proof needed!`,
+              text: json.paidViaWallet
+                ? `Paid via Wallet & directly enrolled in ${examTitle}! Reg. No.: ${regNo}. Seat confirmed instantly!`
+                : `Directly enrolled in ${examTitle}! Reg. No.: ${regNo}. Your seat is confirmed — no payment proof needed!`,
             });
             return;
           }
@@ -333,6 +340,34 @@ function StudentDashboardContent() {
     },
     [fetchDashboardData]
   );
+
+  const handlePayExistingRegWithWallet = async (reg: DashboardReg) => {
+    setPayingWalletRegId(reg.id);
+    setToast(null);
+    try {
+      const res = await fetch(`/api/student/registrations/${reg.id}/pay-wallet`, {
+        method: "POST",
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: json.error ?? "Failed to pay using wallet.",
+        });
+        return;
+      }
+      const refreshed = await fetchDashboardData();
+      if (refreshed) setData(refreshed);
+      setToast({
+        type: "success",
+        text: `Paid ${formatINR(reg.feeAmount)} from Wallet for ${reg.exam?.title ?? reg.regNo}! Seat confirmed instantly — no screenshot required.`,
+      });
+    } catch {
+      setToast({ type: "error", text: "Network error while paying with wallet." });
+    } finally {
+      setPayingWalletRegId(null);
+    }
+  };
 
   const handleValidateEnrollPromo = async () => {
     if (!enrollTargetExam || !enrollPromoInput.trim()) return;
@@ -596,6 +631,11 @@ function StudentDashboardContent() {
       id: "wallet",
       label: "My Wallet & Redeem",
       icon: Wallet,
+      badge:
+        (data.walletAvailableBalance ?? 0) > 0
+          ? `₹${Math.floor(data.walletAvailableBalance ?? 0).toLocaleString("en-IN")}`
+          : undefined,
+      badgeTone: "emerald",
     },
     {
       id: "profile",
@@ -1790,6 +1830,25 @@ function StudentDashboardContent() {
                                 </a>
                               )}
 
+                              {needsUpload &&
+                                reg.feeAmount > 0 &&
+                                data.walletTableReady &&
+                                (data.walletAvailableBalance ?? 0) >= reg.feeAmount && (
+                                  <button
+                                    type="button"
+                                    disabled={payingWalletRegId === reg.id}
+                                    onClick={() => handlePayExistingRegWithWallet(reg)}
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
+                                  >
+                                    {payingWalletRegId === reg.id ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    ) : (
+                                      <Wallet className="h-3.5 w-3.5" />
+                                    )}
+                                    Pay {formatINR(reg.feeAmount)} via Wallet
+                                  </button>
+                                )}
+
                               {needsUpload && reg.payment && (
                                 <button
                                   type="button"
@@ -2028,7 +2087,16 @@ function StudentDashboardContent() {
             )}
 
             {/* ============ TAB: MY WALLET & REDEEM ============ */}
-            {activeTab === "wallet" && <WalletTab defaultName={data.user.name} />}
+            {activeTab === "wallet" && (
+              <WalletTab
+                defaultName={data.user.name}
+                onBalanceChange={(newBal) =>
+                  setData((prev) =>
+                    prev ? { ...prev, walletAvailableBalance: newBal } : prev
+                  )
+                }
+              />
+            )}
 
             {/* ============ TAB 5: MY PROFILE ============ */}
             {activeTab === "profile" && (
@@ -2280,6 +2348,75 @@ function StudentDashboardContent() {
               </div>
             )}
 
+            {/* Pay via Wallet Option */}
+            {(() => {
+              const payable = enrollPromoApplied
+                ? enrollPromoApplied.finalFee
+                : enrollTargetExam.fee;
+              if (payable <= 0 || !data.walletTableReady) return null;
+              const bal = data.walletAvailableBalance ?? 0;
+              const canPayWithWallet = bal >= payable;
+              return (
+                <div
+                  className={`rounded-2xl border p-3.5 ${
+                    canPayWithWallet
+                      ? "border-emerald-300 bg-emerald-50/70"
+                      : "border-slate-200 bg-slate-50"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-extrabold text-[#0B1221]">
+                      <Wallet
+                        className={`h-4 w-4 ${canPayWithWallet ? "text-emerald-600" : "text-slate-500"}`}
+                      />
+                      Wallet Balance
+                    </span>
+                    <span className="font-mono text-sm font-extrabold text-[#0B1221]">
+                      {formatINR(bal)}
+                    </span>
+                  </div>
+                  {canPayWithWallet ? (
+                    <button
+                      type="button"
+                      disabled={enrollingId === enrollTargetExam.id}
+                      onClick={() =>
+                        submitEnrollWithPromo(
+                          enrollTargetExam.id,
+                          enrollPromoApplied?.code,
+                          true
+                        )
+                      }
+                      className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
+                    >
+                      {enrollingId === enrollTargetExam.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="h-4 w-4" />
+                      )}
+                      Pay {formatINR(payable)} from Wallet &amp; Enroll Instantly
+                    </button>
+                  ) : (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="text-slate-600">
+                        Need <strong>{formatINR(payable - bal)}</strong> more to enroll via wallet.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEnrollTargetExam(null);
+                          setEnrollSubmitError(null);
+                          navigateTab("wallet");
+                        }}
+                        className="font-extrabold text-[#2B4EFF] hover:underline"
+                      >
+                        Add Balance →
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             <div className="flex gap-2 pt-1">
               <button
                 type="button"
@@ -2296,7 +2433,7 @@ function StudentDashboardContent() {
                 type="button"
                 disabled={enrollingId === enrollTargetExam.id}
                 onClick={() =>
-                  submitEnrollWithPromo(enrollTargetExam.id, enrollPromoApplied?.code)
+                  submitEnrollWithPromo(enrollTargetExam.id, enrollPromoApplied?.code, false)
                 }
                 className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-extrabold text-white shadow-sm disabled:opacity-60 ${
                   enrollPromoApplied?.isFree
@@ -2312,7 +2449,7 @@ function StudentDashboardContent() {
                 ) : enrollPromoApplied?.isFree ? (
                   "Enroll Directly (Free)"
                 ) : (
-                  "Confirm & Proceed"
+                  "Pay via UPI QR"
                 )}
               </button>
             </div>

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { downloadScreenshot, getUserById, listRegistrations } from "@/lib/repo";
+import { listAllWalletTopups } from "@/lib/wallet";
 import { getSession } from "@/lib/session";
 
 export async function GET(
@@ -13,11 +14,20 @@ export async function GET(
   }
 
   const session = await getSession();
-  const regs = await listRegistrations();
+  const [regs, topups] = await Promise.all([
+    listRegistrations(),
+    listAllWalletTopups().catch(() => []),
+  ]);
   const reg = regs.find((r) => {
     const raw = r.screenshotFilename ? decodeURIComponent(r.screenshotFilename) : "";
     return raw === storagePath;
   });
+  const topup = !reg
+    ? topups.find((t) => {
+        const raw = t.screenshotFilename ? decodeURIComponent(t.screenshotFilename) : "";
+        return raw === storagePath;
+      })
+    : undefined;
 
   const url = new URL(req.url);
   const regNoParam = (url.searchParams.get("regNo") ?? "").toUpperCase();
@@ -27,6 +37,8 @@ export async function GET(
   if (session?.role === "admin") {
     allowed = true;
   } else if (session && reg && reg.userId === session.userId) {
+    allowed = true;
+  } else if (session && topup && topup.userId === session.userId) {
     allowed = true;
   } else if (reg && regNoParam && contactParam && reg.regNo.toUpperCase() === regNoParam) {
     const owner = await getUserById(reg.userId);

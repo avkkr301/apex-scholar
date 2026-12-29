@@ -1285,6 +1285,46 @@ CREATE POLICY "wallet_transactions_admin_all"
 GRANT ALL ON TABLE public.withdrawal_requests TO service_role;
 GRANT ALL ON TABLE public.wallet_transactions TO service_role;
 
+-- Allow TOPUP (Add Balance) and EXAM_FEE (Pay Exam via Wallet) ledger sources
+ALTER TABLE public.wallet_transactions
+  DROP CONSTRAINT IF EXISTS wallet_transactions_source_check;
+
+ALTER TABLE public.wallet_transactions
+  ADD CONSTRAINT wallet_transactions_source_check
+  CHECK (source IN ('EXAM_WIN', 'WITHDRAWAL', 'ADMIN_ADJUST', 'TOPUP', 'EXAM_FEE'));
+
+-- Wallet Add-Balance (Top-Up via Admin UPI QR + Screenshot) Requests
+CREATE TABLE IF NOT EXISTS public.wallet_topup_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  request_no TEXT NOT NULL UNIQUE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  amount NUMERIC(10, 2) NOT NULL CHECK (amount > 0),
+  status TEXT NOT NULL DEFAULT 'AWAITING_SCREENSHOT'
+    CHECK (status IN ('AWAITING_SCREENSHOT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED')),
+  utr_number TEXT,
+  screenshot_path TEXT,
+  screenshot_original_name TEXT,
+  screenshot_uploaded_at TIMESTAMPTZ,
+  rejection_reason TEXT,
+  reviewed_at TIMESTAMPTZ,
+  reviewed_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_wallet_topup_requests_user_status
+  ON public.wallet_topup_requests (user_id, status, created_at DESC);
+
+ALTER TABLE public.wallet_topup_requests ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "wallet_topup_requests_admin_all" ON public.wallet_topup_requests;
+CREATE POLICY "wallet_topup_requests_admin_all"
+  ON public.wallet_topup_requests FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+GRANT ALL ON TABLE public.wallet_topup_requests TO service_role;
+
 -- ============================================================================
 -- DONE!
 -- ============================================================================

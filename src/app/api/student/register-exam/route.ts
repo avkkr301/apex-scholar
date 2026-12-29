@@ -13,12 +13,15 @@ import {
   validatePromoEligibility,
 } from "@/lib/repo";
 import { getMissingProfileFields } from "@/lib/profile";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { debitWalletForExam, getUserWalletSummary } from "@/lib/wallet";
 import { requireAuth, jsonNoStore } from "@/lib/auth-guards";
 import { generateUpiQrDataUrl, resolveUpiAmount } from "@/lib/upi";
 
 const schema = z.object({
   examId: z.string().trim().min(1),
   promoCode: z.string().trim().max(40).optional(),
+  payWithWallet: z.boolean().optional(),
 });
 
 export async function POST(req: Request) {
@@ -93,13 +96,87 @@ export async function POST(req: Request) {
       autoApproveFree = calc.isFree;
     }
 
+    // Pre-check wallet balance BEFORE claiming promo code or creating registration
+    const wantsWalletPay = Boolean(parsed.data.payWithWallet) && !autoApproveFree;
+    if (wantsWalletPay) {
+      const walletSummary = await getUserWalletSummary(session.userId);
+      if (!walletSummary.tableReady) {
+        if (claimedPromoId) await releasePromoCodeUse(claimedPromoId).catch(() => {});
+        return NextResponse.json(
+          { error: "Wallet system is not activated yet. Please pay via UPI QR." },
+          { status: 400 }
+        );
+      }
+      if (walletSummary.availableBalance < feeAmount) {
+        if (claimedPromoId) await releasePromoCodeUse(claimedPromoId).catch(() => {});
+        const shortfall = Math.round((feeAmount - walletSummary.availableBalance) * 100) / 100;
+        return NextResponse.json(
+          {
+            error: `Insufficient wallet balance (Available: ₹${walletSummary.availableBalance.toLocaleString("en-IN")}, Required: ₹${feeAmount.toLocaleString("en-IN")}). Please add ₹${shortfall.toLocaleString("en-IN")} more to your wallet or pay via UPI QR.`,
+            code: "INSUFFICIENT_WALLET",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     const registration = await createRegistration(session.userId, exam.id, feeAmount, {
       promoCodeId: appliedPromoId,
       promoCode: appliedPromoCode,
       originalFee,
       discountAmount,
-      autoApproveFree,
+      autoApproveFree: autoApproveFree || wantsWalletPay,
     });
+
+    if (wantsWalletPay) {
+      try {
+        const { newAvailableBalance } = await debitWalletForExam({
+          userId: session.userId,
+          examId: exam.id,
+          examCode: exam.code,
+          examTitle: exam.title,
+          registrationId: registration.id,
+          regNo: registration.regNo,
+          amount: feeAmount,
+        });
+        const sb = getSupabaseAdmin();
+        await sb
+          .from("registrations")
+          .update({ utr_number: `WALLET-${registration.regNo}` })
+          .eq("id", registration.id);
+
+        claimedPromoId = null;
+        return jsonNoStore(
+          {
+            registration: { ...registration, utrNumber: `WALLET-${registration.regNo}` },
+            autoApproved: true,
+            paidViaWallet: true,
+            newAvailableBalance,
+            exam: { id: exam.id, title: exam.title, code: exam.code, fee: feeAmount },
+            payment: null,
+          },
+          { status: 201 }
+        );
+      } catch (walletErr) {
+        // Roll back registration and promo claim cleanly so zero orphan state
+        const sb = getSupabaseAdmin();
+        await sb.from("registrations").delete().eq("id", registration.id);
+        if (claimedPromoId) {
+          await releasePromoCodeUse(claimedPromoId).catch(() => {});
+          claimedPromoId = null;
+        }
+        return NextResponse.json(
+          {
+            error:
+              walletErr instanceof Error
+                ? walletErr.message
+                : "Wallet deduction failed. Please try again.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     // Clear rollback marker now that registration succeeded
     claimedPromoId = null;
 

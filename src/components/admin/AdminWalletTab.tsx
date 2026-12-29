@@ -8,20 +8,26 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  Eye,
   IndianRupee,
   Loader2,
   Plus,
+  QrCode,
   RefreshCw,
+  RotateCw,
   Search,
   Sparkles,
   Users,
   Wallet,
   X,
   XCircle,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { formatDateTime, formatINR } from "@/lib/format";
-import type { WithdrawalStatus } from "@/lib/types";
+import type { WalletTopupStatus, WithdrawalStatus } from "@/lib/types";
 import type {
+  AdminTopupRow,
   AdminUserWalletBalance,
   AdminWalletTxnRow,
   AdminWithdrawalRow,
@@ -29,21 +35,27 @@ import type {
 
 interface AdminWalletOverviewData {
   tableReady: boolean;
+  topupsReady?: boolean;
   stats: {
     totalWinningsCredited: number;
+    totalTopupsCredited: number;
+    totalExamFeesFromWallet: number;
     totalCredits: number;
     totalWithdrawnApproved: number;
     pendingRequestsCount: number;
     pendingAmount: number;
+    pendingTopupsCount: number;
+    pendingTopupsAmount: number;
     netOutstandingBalance: number;
   };
+  topups: AdminTopupRow[];
   withdrawals: AdminWithdrawalRow[];
   transactions: AdminWalletTxnRow[];
   userBalances: AdminUserWalletBalance[];
   students: { id: string; name: string; email: string; college: string }[];
 }
 
-type WalletSubTab = "withdrawals" | "transactions" | "balances";
+type WalletSubTab = "topups" | "withdrawals" | "transactions" | "balances";
 
 function getWithdrawalBadge(status: WithdrawalStatus): { label: string; cls: string } {
   switch (status) {
@@ -66,15 +78,43 @@ function getWithdrawalBadge(status: WithdrawalStatus): { label: string; cls: str
   }
 }
 
+function getTopupBadge(status: WalletTopupStatus): { label: string; cls: string } {
+  switch (status) {
+    case "APPROVED":
+      return {
+        label: "Approved & Credited",
+        cls: "border-emerald-200 bg-emerald-50 text-emerald-700",
+      };
+    case "PENDING_APPROVAL":
+      return {
+        label: "Pending Verification",
+        cls: "border-amber-200 bg-amber-50 text-amber-800",
+      };
+    case "REJECTED":
+      return {
+        label: "Rejected",
+        cls: "border-rose-200 bg-rose-50 text-rose-700",
+      };
+    case "AWAITING_SCREENSHOT":
+    default:
+      return {
+        label: "Awaiting Screenshot",
+        cls: "border-slate-200 bg-slate-100 text-slate-600",
+      };
+  }
+}
+
 export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
   const [data, setData] = useState<AdminWalletOverviewData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [subTab, setSubTab] = useState<WalletSubTab>("withdrawals");
+  const [subTab, setSubTab] = useState<WalletSubTab>("topups");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [syncingWinners, setSyncingWinners] = useState(false);
 
   // Filters
+  const [tpFilter, setTpFilter] = useState<"ALL" | WalletTopupStatus>("ALL");
+  const [tpSearch, setTpSearch] = useState("");
   const [wdFilter, setWdFilter] = useState<"ALL" | WithdrawalStatus>("ALL");
   const [wdSearch, setWdSearch] = useState("");
   const [txTypeFilter, setTxTypeFilter] = useState<"ALL" | "CREDIT" | "DEBIT">("ALL");
@@ -82,7 +122,15 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
   const [txSearch, setTxSearch] = useState("");
   const [balSearch, setBalSearch] = useState("");
 
-  // Review Modal
+  // Top-up Screenshot & Review Modal
+  const [topupProofModal, setTopupProofModal] = useState<AdminTopupRow | null>(null);
+  const [imgZoom, setImgZoom] = useState(1);
+  const [imgRotate, setImgRotate] = useState(0);
+  const [topupRejectModal, setTopupRejectModal] = useState<AdminTopupRow | null>(null);
+  const [topupRejectReason, setTopupRejectReason] = useState("");
+  const [topupBusyId, setTopupBusyId] = useState<string | null>(null);
+
+  // Withdrawal Review Modal
   const [reviewTarget, setReviewTarget] = useState<AdminWithdrawalRow | null>(null);
   const [reviewAction, setReviewAction] = useState<"APPROVED" | "REJECTED">("APPROVED");
   const [payoutUtr, setPayoutUtr] = useState("");
@@ -131,7 +179,7 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
         return;
       }
       setMessage(
-        `Checked ${json.examsChecked} published exam(s) — credited ${json.creditedCount} new winner wallet payout(s)! (Existing credits skipped safely.)`
+        `Checked ${json.examsChecked} published exam(s) — credited ${json.creditedCount} new winner wallet payout(s)!`
       );
       await loadData();
       onChanged?.();
@@ -139,6 +187,42 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
       setError("Network error while syncing winners.");
     } finally {
       setSyncingWinners(false);
+    }
+  };
+
+  const handleModerateTopup = async (
+    req: AdminTopupRow,
+    status: "APPROVED" | "REJECTED",
+    reason?: string
+  ) => {
+    setTopupBusyId(req.id);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await fetch(`/api/admin/wallet/topups/${req.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status, rejectionReason: reason }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error ?? "Failed to process top-up request.");
+        return;
+      }
+      setTopupProofModal(null);
+      setTopupRejectModal(null);
+      setTopupRejectReason("");
+      setMessage(
+        status === "APPROVED"
+          ? `Approved ${req.requestNo} and credited +${formatINR(req.amount)} to ${req.student?.name ?? "student"}'s wallet!`
+          : `Rejected ${req.requestNo}. No balance was credited.`
+      );
+      await loadData();
+      onChanged?.();
+    } catch {
+      setError("Network error while processing top-up.");
+    } finally {
+      setTopupBusyId(null);
     }
   };
 
@@ -173,8 +257,8 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
       }
       setMessage(
         reviewAction === "APPROVED"
-          ? `Approved ${reviewTarget.requestNo} (${formatINR(reviewTarget.amount)}) and automatically deducted from ${reviewTarget.student?.name ?? "student"}'s wallet!`
-          : `Rejected ${reviewTarget.requestNo}. No amount was deducted from the wallet.`
+          ? `Approved ${reviewTarget.requestNo} (${formatINR(reviewTarget.amount)}) and auto-deducted from ${reviewTarget.student?.name ?? "student"}'s wallet!`
+          : `Rejected ${reviewTarget.requestNo}. No amount was deducted.`
       );
       setReviewTarget(null);
       await loadData();
@@ -221,6 +305,21 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
       setAdjustBusy(false);
     }
   };
+
+  const filteredTopups = useMemo(() => {
+    if (!data) return [];
+    const q = tpSearch.trim().toLowerCase();
+    return (data.topups ?? []).filter((t) => {
+      if (tpFilter !== "ALL" && t.status !== tpFilter) return false;
+      if (!q) return true;
+      return (
+        t.requestNo.toLowerCase().includes(q) ||
+        (t.utrNumber ?? "").toLowerCase().includes(q) ||
+        (t.student?.name ?? "").toLowerCase().includes(q) ||
+        (t.student?.email ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [data, tpFilter, tpSearch]);
 
   const filteredWithdrawals = useMemo(() => {
     if (!data) return [];
@@ -309,11 +408,11 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-extrabold text-[#0B1221]">
-            Winnings Wallet, Redemptions &amp; All User Transactions
+            Wallet Top-Ups, Redemptions &amp; All User Transactions
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            Review student redemption requests, auto-deduct balances upon approval, and audit
-            every user transaction.
+            Verify student Add-Balance UPI screenshots, approve redemptions with auto-deduction,
+            and audit every transaction.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -349,20 +448,19 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
             onClick={loadData}
             disabled={loading}
             className="rounded-xl border border-slate-300 bg-white p-2 text-slate-600 hover:bg-slate-50"
-            title="Refresh wallet data"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           </button>
         </div>
       </div>
 
-      {!data.tableReady && (
+      {(!data.tableReady || data.topupsReady === false) && (
         <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
           <span>
-            Wallet tables (<code className="font-mono">withdrawal_requests</code> &amp;{" "}
-            <code className="font-mono">wallet_transactions</code>) are not created in Supabase yet.
-            Run Section 13 from <code className="font-mono">supabase/schema.sql</code> to activate.
+            Please run the latest wallet SQL migration in Supabase to enable{" "}
+            <code className="font-mono">wallet_topup_requests</code> and{" "}
+            <code className="font-mono">TOPUP / EXAM_FEE</code> transaction sources.
           </span>
         </div>
       )}
@@ -379,36 +477,44 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
       )}
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm">
-          <p className="flex items-center gap-1.5 text-xs font-bold text-emerald-700">
-            <IndianRupee className="h-4 w-4" /> Total Winnings Credited
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+        <div className="rounded-2xl border border-indigo-200 bg-white p-4 shadow-sm">
+          <p className="flex items-center gap-1.5 text-[11px] font-bold text-[#2B4EFF]">
+            <QrCode className="h-3.5 w-3.5" /> Added (Top-Ups)
           </p>
-          <p className="mt-1.5 text-2xl font-extrabold text-[#0B1221]">
+          <p className="mt-1.5 text-xl font-extrabold text-[#0B1221]">
+            {formatINR(data.stats.totalTopupsCredited ?? 0)}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm">
+          <p className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700">
+            <IndianRupee className="h-3.5 w-3.5" /> Winnings Credited
+          </p>
+          <p className="mt-1.5 text-xl font-extrabold text-[#0B1221]">
             {formatINR(data.stats.totalWinningsCredited)}
           </p>
         </div>
         <div className="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
-          <p className="flex items-center gap-1.5 text-xs font-bold text-amber-700">
-            <Clock className="h-4 w-4" /> Pending Payouts ({data.stats.pendingRequestsCount})
+          <p className="flex items-center gap-1.5 text-[11px] font-bold text-amber-700">
+            <Clock className="h-3.5 w-3.5" /> Pending Actions
           </p>
-          <p className="mt-1.5 text-2xl font-extrabold text-amber-700">
-            {formatINR(data.stats.pendingAmount)}
+          <p className="mt-1.5 text-xl font-extrabold text-amber-700">
+            {(data.stats.pendingTopupsCount ?? 0) + data.stats.pendingRequestsCount}
           </p>
         </div>
-        <div className="rounded-2xl border border-indigo-200 bg-white p-4 shadow-sm">
-          <p className="flex items-center gap-1.5 text-xs font-bold text-[#2B4EFF]">
-            <CheckCircle2 className="h-4 w-4" /> Approved &amp; Redeemed
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <p className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
+            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> Redeemed Out
           </p>
-          <p className="mt-1.5 text-2xl font-extrabold text-[#0B1221]">
+          <p className="mt-1.5 text-xl font-extrabold text-[#0B1221]">
             {formatINR(data.stats.totalWithdrawnApproved)}
           </p>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <p className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
-            <Wallet className="h-4 w-4" /> Net User Balances
+          <p className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
+            <Wallet className="h-3.5 w-3.5" /> Net User Balances
           </p>
-          <p className="mt-1.5 text-2xl font-extrabold text-[#0B1221]">
+          <p className="mt-1.5 text-xl font-extrabold text-[#0B1221]">
             {formatINR(data.stats.netOutstandingBalance)}
           </p>
         </div>
@@ -416,6 +522,23 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
 
       {/* Sub-Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+        <button
+          type="button"
+          onClick={() => setSubTab("topups")}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+            subTab === "topups"
+              ? "bg-[#0B1221] text-white"
+              : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <QrCode className="h-3.5 w-3.5" />
+          Add Balance Requests
+          {(data.stats.pendingTopupsCount ?? 0) > 0 && (
+            <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-extrabold text-[#0B1221]">
+              {data.stats.pendingTopupsCount}
+            </span>
+          )}
+        </button>
         <button
           type="button"
           onClick={() => setSubTab("withdrawals")}
@@ -443,7 +566,7 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
           }`}
         >
           <ArrowDownLeft className="h-3.5 w-3.5" />
-          All User Transactions ({data.transactions.length})
+          All Transactions ({data.transactions.length})
         </button>
         <button
           type="button"
@@ -459,7 +582,143 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
         </button>
       </div>
 
-      {/* SUB-TAB 1: REDEMPTION REQUESTS */}
+      {/* SUB-TAB 1: ADD BALANCE (TOP-UP) REQUESTS */}
+      {subTab === "topups" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              ["ALL", "PENDING_APPROVAL", "APPROVED", "REJECTED", "AWAITING_SCREENSHOT"] as const
+            ).map((status) => (
+              <button
+                key={status}
+                type="button"
+                onClick={() => setTpFilter(status)}
+                className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
+                  tpFilter === status
+                    ? "bg-[#2B4EFF] text-white"
+                    : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                {status.replace("_", " ")}
+              </button>
+            ))}
+            <div className="relative min-w-[200px] flex-1">
+              <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={tpSearch}
+                onChange={(e) => setTpSearch(e.target.value)}
+                placeholder="Search request no, student, UTR..."
+                className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-xs outline-none focus:border-[#2B4EFF]"
+              />
+            </div>
+          </div>
+
+          {filteredTopups.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">
+              No Add-Balance requests match the selected filter.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredTopups.map((tp) => {
+                const badge = getTopupBadge(tp.status);
+                return (
+                  <div
+                    key={tp.id}
+                    className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-extrabold text-[#2B4EFF]">
+                          {tp.requestNo}
+                        </span>
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${badge.cls}`}
+                        >
+                          {badge.label}
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          {formatDateTime(tp.createdAt)}
+                        </span>
+                      </div>
+                      <p className="text-sm font-extrabold text-[#0B1221]">
+                        {tp.student?.name ?? "Unknown Student"}{" "}
+                        <span className="text-xs font-normal text-slate-500">
+                          ({tp.student?.email})
+                        </span>
+                      </p>
+                      <p className="text-xs text-slate-600">
+                        {tp.utrNumber ? (
+                          <>
+                            UTR: <strong className="font-mono text-[#0B1221]">{tp.utrNumber}</strong>
+                          </>
+                        ) : (
+                          "No UTR entered"
+                        )}
+                        {tp.student?.mobile && ` • ${tp.student.mobile}`}
+                      </p>
+                      {tp.rejectionReason && (
+                        <p className="text-xs font-semibold text-rose-700">
+                          Reason: {tp.rejectionReason}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col items-end gap-2">
+                      <p className="text-2xl font-extrabold text-[#0B1221]">
+                        {formatINR(tp.amount)}
+                      </p>
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        {tp.screenshotFilename && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setImgZoom(1);
+                              setImgRotate(0);
+                              setTopupProofModal(tp);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Eye className="h-3.5 w-3.5" /> View Proof
+                          </button>
+                        )}
+                        {tp.status === "PENDING_APPROVAL" && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={topupBusyId === tp.id}
+                              onClick={() => {
+                                setTopupRejectModal(tp);
+                                setTopupRejectReason("");
+                              }}
+                              className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                            >
+                              Reject
+                            </button>
+                            <button
+                              type="button"
+                              disabled={topupBusyId === tp.id}
+                              onClick={() => handleModerateTopup(tp, "APPROVED")}
+                              className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                              {topupBusyId === tp.id && (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              )}
+                              Approve &amp; Credit
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SUB-TAB 2: REDEMPTION REQUESTS */}
       {subTab === "withdrawals" && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -575,7 +834,7 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
         </div>
       )}
 
-      {/* SUB-TAB 2: ALL USER TRANSACTIONS */}
+      {/* SUB-TAB 3: ALL USER TRANSACTIONS */}
       {subTab === "transactions" && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -692,7 +951,7 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
         </div>
       )}
 
-      {/* SUB-TAB 3: USER BALANCES */}
+      {/* SUB-TAB 4: USER BALANCES */}
       {subTab === "balances" && (
         <div className="space-y-4">
           <div className="relative max-w-md">
@@ -709,8 +968,7 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
           <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
             {filteredBalances.length === 0 ? (
               <div className="p-10 text-center text-xs text-slate-500">
-                No students with wallet activity yet. Click &ldquo;Sync Published Winners&rdquo; or credit a
-                student to begin.
+                No students with wallet activity yet.
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -718,9 +976,10 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
                   <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                     <tr>
                       <th className="px-4 py-3">Student</th>
-                      <th className="px-4 py-3 text-right">Total Won</th>
+                      <th className="px-4 py-3 text-right">Added</th>
+                      <th className="px-4 py-3 text-right">Won</th>
+                      <th className="px-4 py-3 text-right">Exam Fees</th>
                       <th className="px-4 py-3 text-right">Redeemed</th>
-                      <th className="px-4 py-3 text-right">Pending</th>
                       <th className="px-4 py-3 text-right">Available</th>
                       <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
@@ -734,16 +993,19 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
                             {u.email} • {u.college}
                           </p>
                         </td>
+                        <td className="px-4 py-3 text-right font-bold text-[#2B4EFF]">
+                          {formatINR(u.totalTopups ?? 0)}
+                        </td>
                         <td className="px-4 py-3 text-right font-bold text-emerald-700">
                           {formatINR(u.totalWon)}
                         </td>
-                        <td className="px-4 py-3 text-right font-bold text-slate-700">
+                        <td className="px-4 py-3 text-right font-semibold text-slate-700">
+                          {formatINR(u.totalSpentOnExams ?? 0)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-semibold text-slate-700">
                           {formatINR(u.totalWithdrawn)}
                         </td>
-                        <td className="px-4 py-3 text-right font-bold text-amber-700">
-                          {formatINR(u.pendingWithdrawal)}
-                        </td>
-                        <td className="px-4 py-3 text-right font-extrabold text-[#2B4EFF]">
+                        <td className="px-4 py-3 text-right font-extrabold text-[#0B1221]">
                           {formatINR(u.availableBalance)}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-right">
@@ -764,6 +1026,145 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
                 </table>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* TOP-UP SCREENSHOT LIGHTBOX */}
+      {topupProofModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/80 p-4 backdrop-blur-sm">
+          <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="mb-3 flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-lg font-extrabold text-[#0B1221]">
+                  Top-Up Proof — {topupProofModal.requestNo}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {topupProofModal.student?.name} • {formatINR(topupProofModal.amount)}
+                  {topupProofModal.utrNumber && ` • UTR: ${topupProofModal.utrNumber}`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTopupProofModal(null)}
+                className="rounded-xl bg-slate-100 p-2"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mb-3 flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setImgZoom((z) => Math.max(0.5, z - 0.25))}
+                className="rounded-lg border border-slate-300 bg-slate-50 p-1.5"
+              >
+                <ZoomOut className="h-4 w-4" />
+              </button>
+              <span className="min-w-[50px] text-center text-xs font-bold">
+                {Math.round(imgZoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setImgZoom((z) => Math.min(3, z + 0.25))}
+                className="rounded-lg border border-slate-300 bg-slate-50 p-1.5"
+              >
+                <ZoomIn className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setImgRotate((r) => (r + 90) % 360)}
+                className="rounded-lg border border-slate-300 bg-slate-50 p-1.5"
+              >
+                <RotateCw className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex min-h-[260px] max-h-[55vh] items-center justify-center overflow-auto rounded-2xl border border-slate-200 bg-slate-100 p-4">
+              {topupProofModal.screenshotFilename && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={`/api/uploads/${topupProofModal.screenshotFilename}`}
+                  alt="Top-up payment screenshot"
+                  style={{
+                    transform: `scale(${imgZoom}) rotate(${imgRotate}deg)`,
+                    transition: "transform 0.15s ease",
+                  }}
+                  className="max-h-[48vh] rounded-lg object-contain"
+                />
+              )}
+            </div>
+
+            {topupProofModal.status === "PENDING_APPROVAL" && (
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTopupRejectModal(topupProofModal);
+                    setTopupProofModal(null);
+                    setTopupRejectReason("");
+                  }}
+                  className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                >
+                  Reject
+                </button>
+                <button
+                  type="button"
+                  disabled={topupBusyId === topupProofModal.id}
+                  onClick={() => handleModerateTopup(topupProofModal, "APPROVED")}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                >
+                  {topupBusyId === topupProofModal.id && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  )}
+                  Approve &amp; Credit {formatINR(topupProofModal.amount)}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* REJECT TOP-UP MODAL */}
+      {topupRejectModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+            <h3 className="text-lg font-extrabold text-[#0B1221]">
+              Reject Top-Up — {topupRejectModal.requestNo}
+            </h3>
+            <p className="mt-1 text-xs text-slate-500">
+              {topupRejectModal.student?.name} • {formatINR(topupRejectModal.amount)}
+            </p>
+            <textarea
+              rows={3}
+              value={topupRejectReason}
+              onChange={(e) => setTopupRejectReason(e.target.value)}
+              placeholder="Explain why the screenshot was rejected (e.g., UTR missing or blurry image)..."
+              className="mt-4 w-full rounded-xl border border-slate-300 p-3 text-xs outline-none focus:border-rose-500"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setTopupRejectModal(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={topupBusyId === topupRejectModal.id}
+                onClick={() =>
+                  handleModerateTopup(
+                    topupRejectModal,
+                    "REJECTED",
+                    topupRejectReason.trim() || undefined
+                  )
+                }
+                className="rounded-xl bg-rose-600 px-5 py-2 text-xs font-bold text-white hover:bg-rose-700"
+              >
+                Confirm Reject
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -813,8 +1214,7 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
               <div className="mt-4 space-y-3">
                 <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-800">
                   Once confirmed, <strong>{formatINR(reviewTarget.amount)}</strong> will be
-                  automatically deducted from the student&apos;s wallet ledger and recorded as a
-                  completed withdrawal transaction.
+                  automatically deducted from the student&apos;s wallet ledger.
                 </p>
                 <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">

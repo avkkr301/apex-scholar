@@ -10,6 +10,7 @@ import {
   listToppersByExam,
 } from "@/lib/repo";
 import { requireAuth, jsonNoStore } from "@/lib/auth-guards";
+import { getUserWalletSummary } from "@/lib/wallet";
 import { generateUpiQrDataUrl, resolveUpiAmount } from "@/lib/upi";
 
 export async function GET() {
@@ -17,7 +18,7 @@ export async function GET() {
   if (error) return error;
 
   try {
-    const [user, settings, myRegs, allExams, myAttempts, myResults] =
+    const [user, settings, myRegs, allExams, myAttempts, myResults, walletSummary] =
       await Promise.all([
         getUserById(session.userId),
         getSettings(),
@@ -25,6 +26,7 @@ export async function GET() {
         listExams(),
         listAttempts({ userId: session.userId, includeViolations: false }),
         listResults({ userId: session.userId }),
+        getUserWalletSummary(session.userId).catch(() => null),
       ]);
 
     if (!user) {
@@ -149,6 +151,10 @@ export async function GET() {
       approvedExams: registrationsWithDetails.filter((r) => r.status === "APPROVED" && r.exam),
       results: myPublishedResults,
       availableExams,
+      walletAvailableBalance: walletSummary?.tableReady
+        ? walletSummary.availableBalance
+        : 0,
+      walletTableReady: Boolean(walletSummary?.tableReady),
     });
   } catch (err) {
     return NextResponse.json(

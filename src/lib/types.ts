@@ -284,8 +284,41 @@ export interface SampleLeaderboard {
 }
 
 export type WalletTxnType = "CREDIT" | "DEBIT";
-export type WalletTxnSource = "EXAM_WIN" | "WITHDRAWAL" | "ADMIN_ADJUST";
+export type WalletTxnSource =
+  | "EXAM_WIN"
+  | "WITHDRAWAL"
+  | "ADMIN_ADJUST"
+  | "TOPUP"
+  | "EXAM_FEE";
 export type WithdrawalStatus = "PENDING" | "APPROVED" | "REJECTED";
+export type WalletTopupStatus =
+  | "AWAITING_SCREENSHOT"
+  | "PENDING_APPROVAL"
+  | "APPROVED"
+  | "REJECTED";
+
+export interface WalletTopupRequest {
+  id: string;
+  requestNo: string;
+  userId: string;
+  amount: number;
+  status: WalletTopupStatus;
+  utrNumber?: string | null;
+  screenshotFilename?: string | null;
+  screenshotOriginalName?: string | null;
+  screenshotUploadedAt?: string | null;
+  rejectionReason?: string | null;
+  reviewedAt?: string | null;
+  reviewedBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  payment?: {
+    upiPayeeName: string;
+    amount: number;
+    note: string;
+    qrDataUrl: string;
+  } | null;
+}
 
 export interface WalletTransaction {
   id: string;
@@ -319,7 +352,10 @@ export interface WithdrawalRequest {
 
 export interface WalletSummary {
   tableReady: boolean;
+  topupsReady?: boolean;
   totalWon: number;
+  totalTopups?: number;
+  totalSpentOnExams?: number;
   totalCredited: number;
   totalWithdrawn: number;
   totalDebited: number;
@@ -328,6 +364,7 @@ export interface WalletSummary {
   availableBalance: number;
   transactions: WalletTransaction[];
   withdrawals: WithdrawalRequest[];
+  topups?: WalletTopupRequest[];
 }
 
 export interface Database {
