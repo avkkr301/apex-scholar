@@ -180,6 +180,7 @@ export function mapLiveClass(
     durationMinutes: Number(row.duration_minutes ?? 60),
     status,
     maxStudents: Number(row.max_students ?? 50),
+    isLocked: Boolean(row.is_locked),
     startedAt: row.started_at ? String(row.started_at) : null,
     endedAt: row.ended_at ? String(row.ended_at) : null,
     createdAt: String(row.created_at ?? new Date().toISOString()),

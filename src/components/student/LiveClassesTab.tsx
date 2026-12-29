@@ -4,17 +4,21 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  Award,
+  Bell,
   BookOpen,
   Calendar,
   Camera,
   CheckCircle2,
   Clock,
+  FileText,
   GraduationCap,
   Loader2,
   Lock,
   Megaphone,
   Radio,
   RefreshCw,
+  Tag,
   Upload,
   Video,
   Wallet,
@@ -23,6 +27,7 @@ import {
 import { formatDateTime, formatINR } from "@/lib/format";
 import { compressScreenshot } from "@/lib/image-compress";
 import { DAY_SHORT_LABELS, formatTime12h } from "@/lib/live-class-format";
+import { CourseResourcesModal } from "@/components/live/CourseResourcesModal";
 import type { Course, CourseEnrollment, LiveClass } from "@/lib/types";
 
 interface PaymentData {
@@ -56,6 +61,17 @@ export function LiveClassesTab() {
   const [submitting, setSubmitting] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [compressNote, setCompressNote] = useState<string | null>(null);
+  const [promoInput, setPromoInput] = useState("");
+  const [promoApplying, setPromoApplying] = useState(false);
+  const [promoMsg, setPromoMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [resourcesCourse, setResourcesCourse] = useState<Course | null>(null);
+  const [notifPermission, setNotifPermission] = useState<string>("default");
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && "Notification" in window) {
+      setNotifPermission(Notification.permission);
+    }
+  }, []);
 
   const loadData = useCallback(async (silent = false) => {
     if (silent) setRefreshing(true);
@@ -86,7 +102,7 @@ export function LiveClassesTab() {
 
   const startEnrollment = async (
     course: Course,
-    opts?: { payWithWallet?: boolean; applyPartialWallet?: boolean }
+    opts?: { payWithWallet?: boolean; applyPartialWallet?: boolean; promoCode?: string }
   ) => {
     setBusyCourseId(course.id);
     setModalError(null);
@@ -232,6 +248,21 @@ export function LiveClassesTab() {
 
   const liveNow = classes.filter((c) => c.status === "LIVE");
   const upcoming = classes.filter((c) => c.status === "SCHEDULED");
+  const startingSoon = upcoming.filter((c) => {
+    const diff = new Date(c.scheduledAt).getTime() - Date.now();
+    return diff > 0 && diff <= 15 * 60_000;
+  });
+
+  const enableBrowserAlerts = async () => {
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+    const perm = await Notification.requestPermission().catch(() => "denied");
+    setNotifPermission(perm);
+    if (perm === "granted") {
+      new Notification("Apex Scholar Arena", {
+        body: "Live class reminders enabled! You'll be alerted before class starts.",
+      });
+    }
+  };
 
   const getCourseAccess = (courseId?: string | null) => {
     if (!courseId) return { locked: false, course: undefined };
@@ -272,16 +303,59 @@ export function LiveClassesTab() {
             Enroll directly in free batches or pay paid course fees via Wallet / UPI QR. Join from mobile or laptop with your camera.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => loadData(true)}
-          disabled={refreshing}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-          Refresh
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/live/check"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-[#2B4EFF] hover:bg-indigo-100"
+          >
+            <Camera className="h-3.5 w-3.5" /> Test Cam &amp; Mic
+          </Link>
+          {typeof window !== "undefined" && "Notification" in window && notifPermission !== "granted" && (
+            <button
+              type="button"
+              onClick={enableBrowserAlerts}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
+            >
+              <Bell className="h-3.5 w-3.5" /> Class Alerts
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => loadData(true)}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+        </div>
       </div>
+
+      {/* 15-Minute Pre-Class Reminder Banner */}
+      {startingSoon.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 to-orange-50 px-4 py-3 text-xs font-bold text-amber-900 shadow-sm">
+          <div className="flex items-center gap-2">
+            <Bell className="h-4 w-4 animate-bounce text-amber-600" />
+            <span>
+              Starting soon:{" "}
+              <strong>{startingSoon[0]!.title}</strong> starts in{" "}
+              {Math.max(
+                1,
+                Math.round(
+                  (new Date(startingSoon[0]!.scheduledAt).getTime() - Date.now()) / 60_000
+                )
+              )}{" "}
+              min!
+            </span>
+          </div>
+          <Link
+            href={`/live/${startingSoon[0]!.id}`}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-1.5 text-[11px] font-extrabold text-[#0B1221] hover:bg-amber-400"
+          >
+            <Camera className="h-3.5 w-3.5" /> Join Waiting Lobby
+          </Link>
+        </div>
+      )}
 
       {!tableReady && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs font-semibold text-amber-900">
@@ -473,6 +547,23 @@ export function LiveClassesTab() {
 
                         {/* Bottom Aligned Action Row */}
                         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">
+                          {isApproved && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setResourcesCourse(c)}
+                                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs font-bold text-[#2B4EFF] hover:bg-indigo-100"
+                              >
+                                <FileText className="h-3.5 w-3.5" /> Replays &amp; Notes
+                              </button>
+                              <Link
+                                href={`/courses/${c.id}/certificate`}
+                                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                              >
+                                <Award className="h-3.5 w-3.5" /> Certificate
+                              </Link>
+                            </>
+                          )}
                           {isApproved ? (
                             isLive ? (
                               <Link
@@ -611,6 +702,12 @@ export function LiveClassesTab() {
                 <span className="text-slate-600">Course Fee</span>
                 <span className="font-bold">{formatINR(checkout.enrollment.originalFee)}</span>
               </div>
+              {(checkout.enrollment.discountAmount ?? 0) > 0 && (
+                <div className="flex justify-between font-bold text-emerald-700">
+                  <span>Promo Discount {checkout.enrollment.promoCode ? `(${checkout.enrollment.promoCode})` : ""}</span>
+                  <span>−{formatINR(checkout.enrollment.discountAmount ?? 0)}</span>
+                </div>
+              )}
               {checkout.enrollment.walletAmountUsed > 0 && (
                 <div className="flex justify-between text-emerald-700 font-bold">
                   <span>Wallet Applied</span>
@@ -622,6 +719,67 @@ export function LiveClassesTab() {
                 <span className="text-[#2B4EFF]">{formatINR(checkout.enrollment.feeAmount)}</span>
               </div>
             </div>
+
+            {/* Course Promo Code Input */}
+            {!checkout.enrollment.promoCode && checkout.enrollment.feeAmount > 0 && (
+              <div className="mt-3 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-3">
+                <div className="flex items-center gap-2">
+                  <Tag className="h-4 w-4 shrink-0 text-[#2B4EFF]" />
+                  <input
+                    type="text"
+                    value={promoInput}
+                    onChange={(e) => {
+                      setPromoInput(e.target.value.toUpperCase());
+                      setPromoMsg(null);
+                    }}
+                    placeholder="Have a promo code?"
+                    className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs font-bold uppercase outline-none focus:border-[#2B4EFF]"
+                  />
+                  <button
+                    type="button"
+                    disabled={promoApplying || !promoInput.trim()}
+                    onClick={async () => {
+                      setPromoApplying(true);
+                      setPromoMsg(null);
+                      try {
+                        const res = await fetch("/api/promo/validate-course", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            code: promoInput.trim(),
+                            courseId: checkout.course.id,
+                          }),
+                        });
+                        const json = await res.json().catch(() => ({}));
+                        if (!res.ok) {
+                          setPromoMsg({ type: "err", text: json.error ?? "Invalid promo code." });
+                          return;
+                        }
+                        setPromoMsg({
+                          type: "ok",
+                          text: `Applied ${json.code} (${json.discountPercent}% OFF)! Updating payable amount...`,
+                        });
+                        await startEnrollment(checkout.course, { promoCode: String(json.code) });
+                      } finally {
+                        setPromoApplying(false);
+                      }
+                    }}
+                    className="shrink-0 rounded-xl bg-[#2B4EFF] px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-[#1E38CC] disabled:opacity-60"
+                  >
+                    {promoApplying ? "..." : "Apply"}
+                  </button>
+                </div>
+                {promoMsg && (
+                  <p
+                    className={`mt-1.5 text-[11px] font-bold ${
+                      promoMsg.type === "ok" ? "text-emerald-700" : "text-rose-600"
+                    }`}
+                  >
+                    {promoMsg.text}
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Wallet Instant Checkout / Partial Split */}
             {checkout.walletBalance > 0 && checkout.enrollment.feeAmount > 0 && (
@@ -735,6 +893,16 @@ export function LiveClassesTab() {
             )}
           </div>
         </div>
+      )}
+      {/* Course Recorded Replays & Daily PDF Notes Modal */}
+      {resourcesCourse && (
+        <CourseResourcesModal
+          open={Boolean(resourcesCourse)}
+          courseId={resourcesCourse.id}
+          courseTitle={resourcesCourse.title}
+          canManage={false}
+          onClose={() => setResourcesCourse(null)}
+        />
       )}
     </div>
   );

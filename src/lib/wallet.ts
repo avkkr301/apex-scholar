@@ -43,7 +43,8 @@ export function mapWalletTransaction(row: Row): WalletTransaction {
     rawSource === "WITHDRAWAL" ||
     rawSource === "TOPUP" ||
     rawSource === "EXAM_FEE" ||
-    rawSource === "COURSE_FEE"
+    rawSource === "COURSE_FEE" ||
+    rawSource === "REFERRAL_BONUS"
       ? rawSource
       : "ADMIN_ADJUST";
 

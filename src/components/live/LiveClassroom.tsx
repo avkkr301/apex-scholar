@@ -12,12 +12,14 @@ import {
   Hand,
   LayoutGrid,
   Loader2,
+  Lock,
   Maximize2,
   Megaphone,
   MessageSquare,
   Mic,
   MicOff,
   MonitorUp,
+  PenTool,
   PhoneOff,
   Radio,
   RefreshCw,
@@ -25,14 +27,20 @@ import {
   ShieldCheck,
   Square,
   SwitchCamera,
+  Unlock,
+  UserX,
   Users,
   Video,
   VideoOff,
   Volume2,
+  Wifi,
   X,
 } from "lucide-react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
+import { EndClassConfirmModal } from "./EndClassConfirmModal";
+import { SessionSummaryModal, type SessionSummaryData } from "./SessionSummaryModal";
+import { LiveWhiteboard, type WhiteboardStroke } from "./LiveWhiteboard";
 import type { LiveClass, LiveClassStatus, UserRole } from "@/lib/types";
 
 interface ViewerInfo {
@@ -60,6 +68,7 @@ interface PeerState {
   handRaised: boolean;
   stream: MediaStream | null;
   connectionState: string;
+  networkQuality?: "good" | "fair" | "poor";
 }
 
 interface ChatMessage {
@@ -266,6 +275,18 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [endClassModalOpen, setEndClassModalOpen] = useState(false);
   const [endClassError, setEndClassError] = useState<string | null>(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [summaryData, setSummaryData] = useState<SessionSummaryData | null>(null);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [roomLocked, setRoomLocked] = useState(Boolean(initialClass.isLocked));
+  const [kickedNotice, setKickedNotice] = useState<string | null>(null);
+  const [audioOnlySaver, setAudioOnlySaver] = useState(false);
+  const [whiteboardOpen, setWhiteboardOpen] = useState(false);
+  const wbStrokeHandlerRef = useRef<((s: WhiteboardStroke) => void) | null>(null);
+  const wbClearHandlerRef = useRef<(() => void) | null>(null);
+  const iceServersRef = useRef<RTCIceServer[]>(getIceServers());
+  const [turnActive, setTurnActive] = useState(false);
   const [audioBlockedNotice, setAudioBlockedNotice] = useState(false);
   const [announcementBanner, setAnnouncementBanner] = useState<string | null>(
     initialClass.courseAnnouncement ?? null
@@ -803,7 +824,7 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
       const existing = pcsRef.current.get(remotePeerId);
       if (existing) return existing;
 
-      const pc = new RTCPeerConnection({ iceServers: getIceServers() });
+      const pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
       pcsRef.current.set(remotePeerId, pc);
 
       // Attach local camera & mic tracks
@@ -1153,11 +1174,73 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
         if (!chatOpenRef.current) setUnreadChat((c) => c + 1);
       });
 
+      // Load server-side TURN relay credentials if configured (fixes Indian 4G/5G CGNAT!)
+      try {
+        const iceRes = await fetch("/api/live-classes/ice-servers", { cache: "no-store" });
+        if (iceRes.ok) {
+          const iceJson = await iceRes.json();
+          if (Array.isArray(iceJson.iceServers) && iceJson.iceServers.length > 0) {
+            iceServersRef.current = iceJson.iceServers as RTCIceServer[];
+            setTurnActive(Boolean(iceJson.turnConfigured));
+          }
+        }
+      } catch {
+        // Keep default STUN servers
+      }
+
       // Peer leave notification
       channel.on("broadcast", { event: "leave" }, ({ payload }) => {
         const p = payload as Record<string, unknown>;
         const fromId = String(p.fromPeerId ?? "");
         if (fromId) removePeer(fromId);
+      });
+
+      // Teacher force-camera-off command
+      channel.on("broadcast", { event: "teacher-cam-off" }, ({ payload }) => {
+        const p = payload as Record<string, unknown>;
+        if (isHost) return;
+        if (String(p.toPeerId ?? "") === peerIdRef.current) {
+          localStreamRef.current?.getVideoTracks().forEach((t) => (t.enabled = false));
+          setCamOn(false);
+          broadcast("state", {
+            micOn: micOnRef.current,
+            camOn: false,
+            speaking: speakingRef.current,
+            handRaised: handRef.current,
+          });
+        }
+      });
+
+      // Teacher kick/remove student command
+      channel.on("broadcast", { event: "teacher-kick" }, ({ payload }) => {
+        const p = payload as Record<string, unknown>;
+        if (isHost) return;
+        if (String(p.toPeerId ?? "") === peerIdRef.current) {
+          localStreamRef.current?.getTracks().forEach((t) => t.stop());
+          pcsRef.current.forEach((pc) => pc.close());
+          pcsRef.current.clear();
+          setKickedNotice("The teacher removed you from this live session.");
+          setPhase("lobby");
+        }
+      });
+
+      // Room lock toggle
+      channel.on("broadcast", { event: "room-lock" }, ({ payload }) => {
+        const p = payload as Record<string, unknown>;
+        setRoomLocked(Boolean(p.locked));
+      });
+
+      // Collaborative Whiteboard real-time sync
+      channel.on("broadcast", { event: "whiteboard-toggle" }, ({ payload }) => {
+        const p = payload as Record<string, unknown>;
+        setWhiteboardOpen(Boolean(p.open));
+      });
+      channel.on("broadcast", { event: "whiteboard-draw" }, ({ payload }) => {
+        const p = payload as Record<string, unknown>;
+        if (p.stroke) wbStrokeHandlerRef.current?.(p.stroke as WhiteboardStroke);
+      });
+      channel.on("broadcast", { event: "whiteboard-clear" }, () => {
+        wbClearHandlerRef.current?.();
       });
 
       channel.subscribe((status) => {
@@ -1206,6 +1289,39 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
     }, 30_000);
     return () => window.clearInterval(id);
   }, [phase, liveClass.id]);
+
+  // Network quality monitor (WebRTC getStats RTT every 5s -> green/yellow/red dot)
+  useEffect(() => {
+    if (phase !== "room") return;
+    const id = window.setInterval(() => {
+      pcsRef.current.forEach(async (pc, remoteId) => {
+        try {
+          const stats = await pc.getStats();
+          let rttMs: number | null = null;
+          stats.forEach((report) => {
+            if (
+              report.type === "candidate-pair" &&
+              (report as RTCStats & { state?: string; currentRoundTripTime?: number }).state === "succeeded"
+            ) {
+              const rtt = (report as RTCStats & { currentRoundTripTime?: number }).currentRoundTripTime;
+              if (typeof rtt === "number") rttMs = rtt * 1000;
+            }
+          });
+          if (rttMs !== null) {
+            const q: "good" | "fair" | "poor" = rttMs < 150 ? "good" : rttMs < 350 ? "fair" : "poor";
+            setPeers((prev) => {
+              const cur = prev[remoteId];
+              if (!cur || cur.networkQuality === q) return prev;
+              return { ...prev, [remoteId]: { ...cur, networkQuality: q } };
+            });
+          }
+        } catch {
+          // ignore stats glitch
+        }
+      });
+    }, 5_000);
+    return () => window.clearInterval(id);
+  }, [phase]);
 
   // Clean shutdown on unmount / tab close
   useEffect(() => {
@@ -1390,6 +1506,19 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
         broadcast("class-status", { status: json.liveClass.status });
       }
       setEndClassModalOpen(false);
+      if (status === "ENDED" && isHost) {
+        setSummaryOpen(true);
+        setSummaryLoading(true);
+        setSummaryError(null);
+        fetch(`/api/live-classes/${liveClass.id}/summary`, { cache: "no-store" })
+          .then(async (r) => {
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(j.error ?? "Failed to load attendance summary.");
+            setSummaryData(j.summary as SessionSummaryData);
+          })
+          .catch((e) => setSummaryError(e instanceof Error ? e.message : "Summary unavailable."))
+          .finally(() => setSummaryLoading(false));
+      }
       return true;
     } catch {
       setEndClassError("Network error while updating class status. Please try again.");
@@ -1662,9 +1791,22 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
               )}
             </ul>
 
+            {kickedNotice && (
+              <div className="mb-3 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200">
+                {kickedNotice}
+              </div>
+            )}
+
+            {roomLocked && !isHost && (
+              <div className="mb-3 flex items-center gap-2 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-200">
+                <Lock className="h-4 w-4 shrink-0" />
+                This classroom is currently locked by the teacher.
+              </div>
+            )}
+
             <button
               type="button"
-              disabled={joining}
+              disabled={joining || (roomLocked && !isHost)}
               onClick={enterRoom}
               className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#2B4EFF] px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-[#2B4EFF]/30 transition hover:bg-[#1E38CC] disabled:opacity-60"
             >
@@ -1750,6 +1892,55 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
                 >
                   <Square className="h-3 w-3 fill-current" /> Stop / End Class
                 </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !whiteboardOpen;
+                  setWhiteboardOpen(next);
+                  broadcast("whiteboard-toggle", { open: next });
+                }}
+                className={`hidden items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition md:inline-flex ${
+                  whiteboardOpen
+                    ? "border-amber-400 bg-amber-400 text-[#0B1221]"
+                    : "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
+                }`}
+                title="Toggle collaborative live whiteboard"
+              >
+                <PenTool className="h-3.5 w-3.5" /> Board
+              </button>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  const next = !roomLocked;
+                  setRoomLocked(next);
+                  broadcast("room-lock", { locked: next });
+                  await fetch(`/api/live-classes/${liveClass.id}`, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ isLocked: next }),
+                  }).catch(() => null);
+                }}
+                className={`hidden items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition lg:inline-flex ${
+                  roomLocked
+                    ? "border-rose-400/50 bg-rose-500/20 text-rose-200"
+                    : "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
+                }`}
+                title={roomLocked ? "Unlock room for students" : "Lock room against latecomers"}
+              >
+                {roomLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                {roomLocked ? "Locked" : "Lock"}
+              </button>
+
+              {turnActive && (
+                <span
+                  className="hidden items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-2 py-1 text-[10px] font-extrabold text-emerald-300 xl:inline-flex"
+                  title="TURN relay active for mobile 4G/5G networks"
+                >
+                  <Wifi className="h-3 w-3" /> HD Relay
+                </span>
               )}
 
               <button
@@ -1851,7 +2042,27 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
       {/* Main Content Stage + Optional Chat Drawer */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <main className="relative min-w-0 flex-1 overflow-y-auto p-3 sm:p-4">
-          {isHost ? (
+          {whiteboardOpen ? (
+            <div className="flex h-full flex-col gap-3">
+              <div className="min-h-[320px] flex-1">
+                <LiveWhiteboard
+                  canDraw={isHost}
+                  incomingStrokeRef={wbStrokeHandlerRef}
+                  incomingClearRef={wbClearHandlerRef}
+                  onEmitStroke={(stroke) => broadcast("whiteboard-draw", { stroke })}
+                  onEmitClear={() => broadcast("whiteboard-clear", {})}
+                  onClose={
+                    isHost
+                      ? () => {
+                          setWhiteboardOpen(false);
+                          broadcast("whiteboard-toggle", { open: false });
+                        }
+                      : undefined
+                  }
+                />
+              </div>
+            </div>
+          ) : isHost ? (
             /* ================= TEACHER VIEW: ALL STUDENT CAMS + CLICK-TO-SPOTLIGHT ================= */
             spotlightPeer ? (
               <div className="flex h-full flex-col gap-3">
@@ -1899,13 +2110,34 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => muteStudent(spotlightPeer.peerId)}
                         className="inline-flex items-center gap-1 rounded-xl bg-black/70 px-3 py-1.5 text-xs font-bold text-amber-300 hover:bg-black/90 backdrop-blur"
                       >
                         <MicOff className="h-3.5 w-3.5" /> Mute
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          broadcast("teacher-cam-off", { toPeerId: spotlightPeer.peerId })
+                        }
+                        className="inline-flex items-center gap-1 rounded-xl bg-black/70 px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-black/90 backdrop-blur"
+                        title="Turn off student camera"
+                      >
+                        <VideoOff className="h-3.5 w-3.5" /> Cam Off
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          broadcast("teacher-kick", { toPeerId: spotlightPeer.peerId });
+                          removePeer(spotlightPeer.peerId);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl bg-rose-600/90 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700"
+                        title="Remove student from live room"
+                      >
+                        <UserX className="h-3.5 w-3.5" /> Remove
                       </button>
                       <button
                         type="button"
@@ -2034,9 +2266,21 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
                               </span>
                             )}
                           </div>
-                          <span className="rounded-lg bg-black/60 p-1 text-white opacity-0 transition group-hover:opacity-100">
-                            <Maximize2 className="h-3.5 w-3.5" />
-                          </span>
+                          <div className="flex items-center gap-1">
+                            <span
+                              className={`h-2.5 w-2.5 rounded-full ring-2 ring-black/60 ${
+                                sp.networkQuality === "poor"
+                                  ? "bg-red-500"
+                                  : sp.networkQuality === "fair"
+                                    ? "bg-amber-400"
+                                    : "bg-emerald-400"
+                              }`}
+                              title={`Signal: ${sp.networkQuality ?? "good"}`}
+                            />
+                            <span className="rounded-lg bg-black/60 p-1 text-white opacity-0 transition group-hover:opacity-100">
+                              <Maximize2 className="h-3.5 w-3.5" />
+                            </span>
+                          </div>
                         </div>
 
                         {/* Bottom Student Name Overlay */}
@@ -2301,19 +2545,49 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
             </button>
           </>
         ) : (
-          <button
-            type="button"
-            onClick={toggleHand}
-            className={`flex h-11 items-center gap-1.5 rounded-2xl px-3.5 text-xs font-bold transition ${
-              handRaised
-                ? "bg-amber-400 text-[#0B1221]"
-                : "bg-white/10 text-white hover:bg-white/20"
-            }`}
-            title="Raise Hand"
-          >
-            <Hand className="h-5 w-5" />
-            <span className="hidden sm:inline">{handRaised ? "Hand Up" : "Raise Hand"}</span>
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={toggleHand}
+              className={`flex h-11 items-center gap-1.5 rounded-2xl px-3.5 text-xs font-bold transition ${
+                handRaised
+                  ? "bg-amber-400 text-[#0B1221]"
+                  : "bg-white/10 text-white hover:bg-white/20"
+              }`}
+              title="Raise Hand"
+            >
+              <Hand className="h-5 w-5" />
+              <span className="hidden sm:inline">{handRaised ? "Hand Up" : "Raise Hand"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !audioOnlySaver;
+                setAudioOnlySaver(next);
+                if (next) {
+                  localStreamRef.current?.getVideoTracks().forEach((t) => (t.enabled = false));
+                  setCamOn(false);
+                  broadcast("state", {
+                    micOn: micOnRef.current,
+                    camOn: false,
+                    speaking: speakingRef.current,
+                    handRaised: handRef.current,
+                  });
+                } else {
+                  toggleCam();
+                }
+              }}
+              className={`flex h-11 items-center gap-1.5 rounded-2xl px-3 text-xs font-bold transition ${
+                audioOnlySaver
+                  ? "bg-emerald-600 text-white"
+                  : "bg-white/10 text-slate-200 hover:bg-white/20"
+              }`}
+              title="Audio-only data saver mode for slow 4G/5G"
+            >
+              <Wifi className="h-4 w-4" />
+              <span className="hidden md:inline">{audioOnlySaver ? "Audio Saver ON" : "Data Saver"}</span>
+            </button>
+          </>
         )}
 
         <button
@@ -2347,126 +2621,27 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
         </button>
       </footer>
 
-      {/* Professional Stop / End Live Class Confirmation Modal */}
-      {endClassModalOpen && isHost && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="end-live-class-title"
-          onClick={() => {
-            if (!updatingStatus) setEndClassModalOpen(false);
-          }}
-        >
-          <div
-            className="w-full max-w-md overflow-hidden rounded-3xl border border-red-500/30 bg-[#0B1221] text-white shadow-2xl shadow-red-950/50"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Top Accent Bar */}
-            <div className="h-1.5 w-full bg-gradient-to-r from-red-600 via-rose-500 to-amber-500" />
+      {/* Reusable Professional Stop / End Live Class Modal */}
+      <EndClassConfirmModal
+        open={endClassModalOpen && isHost}
+        title={liveClass.title}
+        roomCode={liveClass.roomCode}
+        onlineCount={studentPeers.length}
+        loading={updatingStatus}
+        error={endClassError}
+        onCancel={() => setEndClassModalOpen(false)}
+        onConfirm={() => updateClassStatus("ENDED")}
+      />
 
-            <div className="p-6">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-3.5">
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-red-500/30 bg-red-500/15 text-red-400">
-                    <Square className="h-5 w-5 fill-current" />
-                  </div>
-                  <div className="min-w-0">
-                    <h3 id="end-live-class-title" className="text-lg font-extrabold tracking-tight text-white">
-                      End Live Class?
-                    </h3>
-                    <p className="mt-0.5 truncate text-xs font-semibold text-slate-400">
-                      {liveClass.title}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={updatingStatus}
-                  onClick={() => setEndClassModalOpen(false)}
-                  className="rounded-xl p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
-                  aria-label="Close dialog"
-                >
-                  <X className="h-4.5 w-4.5" />
-                </button>
-              </div>
-
-              {/* Live Session Snapshot */}
-              <div className="mt-5 grid grid-cols-2 gap-3 rounded-2xl border border-white/10 bg-white/5 p-3.5">
-                <div>
-                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                    Connected Students
-                  </p>
-                  <p className="mt-1 flex items-center gap-1.5 text-base font-extrabold text-white tabular-nums">
-                    <Users className="h-4 w-4 text-emerald-400" />
-                    {studentPeers.length} online
-                  </p>
-                </div>
-                <div className="border-l border-white/10 pl-3">
-                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                    Session Status
-                  </p>
-                  <p className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-red-500/20 px-2.5 py-0.5 text-xs font-extrabold text-red-300">
-                    <Radio className="h-3 w-3 animate-pulse" />
-                    LIVE • {liveClass.roomCode}
-                  </p>
-                </div>
-              </div>
-
-              {/* Consequences */}
-              <ul className="mt-4 space-y-2 rounded-2xl border border-amber-400/20 bg-amber-500/10 p-3.5 text-xs text-amber-100">
-                <li className="flex items-start gap-2">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
-                  <span>
-                    The live stream will stop immediately for all connected students.
-                  </span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" />
-                  <span>
-                    Daily auto-start will <strong>NOT</strong> reopen this class again today. You can manually restart anytime.
-                  </span>
-                </li>
-              </ul>
-
-              {endClassError && (
-                <div className="mt-3 flex items-start gap-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <span>{endClassError}</span>
-                </div>
-              )}
-
-              {/* Actions */}
-              <div className="mt-6 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
-                <button
-                  type="button"
-                  disabled={updatingStatus}
-                  onClick={() => setEndClassModalOpen(false)}
-                  className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-white/5 px-5 py-2.5 text-xs font-bold text-slate-200 transition hover:bg-white/10 disabled:opacity-50"
-                >
-                  Keep Class Live
-                </button>
-                <button
-                  type="button"
-                  disabled={updatingStatus}
-                  onClick={() => updateClassStatus("ENDED")}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-xs font-extrabold text-white shadow-lg shadow-red-600/30 transition hover:bg-red-700 disabled:opacity-60"
-                >
-                  {updatingStatus ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" /> Ending Class...
-                    </>
-                  ) : (
-                    <>
-                      <Square className="h-3 w-3 fill-current" /> Yes, End Class Now
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Post-Class Attendance Summary Modal (with Present/Absent + CSV Export) */}
+      <SessionSummaryModal
+        open={summaryOpen && isHost}
+        loading={summaryLoading}
+        data={summaryData}
+        error={summaryError}
+        onClose={() => setSummaryOpen(false)}
+        onExitRoom={leaveRoom}
+      />
 
       {/* Teacher Live Announcement Broadcast Modal */}
       {announceOpen && isHost && (

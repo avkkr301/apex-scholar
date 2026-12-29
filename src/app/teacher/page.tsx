@@ -12,6 +12,7 @@ import {
   Clock,
   Copy,
   Download,
+  FileText,
   GraduationCap,
   Loader2,
   LogOut,
@@ -34,6 +35,8 @@ import {
   NextClassCountdown,
   getNextDailyOccurrenceMs,
 } from "@/components/teacher/NextClassCountdown";
+import { EndClassConfirmModal } from "@/components/live/EndClassConfirmModal";
+import { CourseResourcesModal } from "@/components/live/CourseResourcesModal";
 import type { TeacherStudentRow } from "@/app/api/teacher/students/route";
 import { formatDateOnly, formatDateTime } from "@/lib/format";
 import { DAY_SHORT_LABELS, formatTime12h } from "@/lib/live-class-format";
@@ -95,6 +98,13 @@ export default function TeacherPortalPage() {
     description: "",
   });
   const [savingCourseEdit, setSavingCourseEdit] = useState(false);
+  const [resourcesCourse, setResourcesCourse] = useState<Course | null>(null);
+  const [endTarget, setEndTarget] = useState<{
+    title: string;
+    roomCode?: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [endingClass, setEndingClass] = useState(false);
 
   // Create class modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -1095,12 +1105,34 @@ export default function TeacherPortalPage() {
                             <button
                               type="button"
                               disabled={busyId === c.id}
-                              onClick={() => stopCourseLiveClass(c)}
+                              onClick={() =>
+                                setEndTarget({
+                                  title: c.title,
+                                  roomCode: c.code,
+                                  onConfirm: async () => {
+                                    setEndingClass(true);
+                                    try {
+                                      await stopCourseLiveClass(c);
+                                    } finally {
+                                      setEndingClass(false);
+                                      setEndTarget(null);
+                                    }
+                                  },
+                                })
+                              }
                               className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-3.5 py-2.5 text-xs font-extrabold text-white hover:bg-red-700"
                             >
                               <Square className="h-3 w-3" /> Stop / End
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => setResourcesCourse(c)}
+                            className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5 text-xs font-bold text-[#2B4EFF] hover:bg-indigo-100"
+                            title="Manage recorded replays & PDF notes"
+                          >
+                            <FileText className="h-3.5 w-3.5" /> Replays / Notes
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -1359,7 +1391,21 @@ export default function TeacherPortalPage() {
                             <button
                               type="button"
                               disabled={busyId === cls.id}
-                              onClick={() => setStatus(cls, "ENDED")}
+                              onClick={() =>
+                                setEndTarget({
+                                  title: cls.title,
+                                  roomCode: cls.roomCode,
+                                  onConfirm: async () => {
+                                    setEndingClass(true);
+                                    try {
+                                      await setStatus(cls, "ENDED");
+                                    } finally {
+                                      setEndingClass(false);
+                                      setEndTarget(null);
+                                    }
+                                  },
+                                })
+                              }
                               className="flex-1 inline-flex items-center justify-center gap-1 rounded-xl bg-red-600 px-2.5 py-1.5 text-[11px] font-extrabold text-white hover:bg-red-700"
                             >
                               <Square className="h-3 w-3" /> Stop / End
@@ -1838,6 +1884,30 @@ export default function TeacherPortalPage() {
             )}
           </div>
         </div>
+      )}
+      {/* Reusable End Live Class Confirmation Modal */}
+      <EndClassConfirmModal
+        open={Boolean(endTarget)}
+        title={endTarget?.title ?? ""}
+        roomCode={endTarget?.roomCode}
+        loading={endingClass}
+        onCancel={() => {
+          if (!endingClass) setEndTarget(null);
+        }}
+        onConfirm={() => {
+          endTarget?.onConfirm();
+        }}
+      />
+
+      {/* Course Replays & Daily PDF Notes Manager */}
+      {resourcesCourse && (
+        <CourseResourcesModal
+          open={Boolean(resourcesCourse)}
+          courseId={resourcesCourse.id}
+          courseTitle={resourcesCourse.title}
+          canManage={true}
+          onClose={() => setResourcesCourse(null)}
+        />
       )}
     </div>
   );

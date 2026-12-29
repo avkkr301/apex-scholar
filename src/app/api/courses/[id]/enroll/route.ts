@@ -12,10 +12,16 @@ import {
 } from "@/lib/course-enrollments";
 import { getUserWalletSummary } from "@/lib/wallet";
 import { jsonNoStore, requireAuth } from "@/lib/auth-guards";
+import {
+  calculatePromoDiscount,
+  claimPromoCodeUse,
+  getPromoCodeByCode,
+} from "@/lib/repo";
 
 const enrollSchema = z.object({
   payWithWallet: z.boolean().optional().default(false),
   applyPartialWallet: z.boolean().optional().default(false),
+  promoCode: z.string().trim().max(40).optional(),
 });
 
 export async function POST(
@@ -28,9 +34,9 @@ export async function POST(
   const { id: courseId } = await context.params;
   const body = await req.json().catch(() => ({}));
   const parsed = enrollSchema.safeParse(body);
-  const { payWithWallet, applyPartialWallet } = parsed.success
+  const { payWithWallet, applyPartialWallet, promoCode } = parsed.success
     ? parsed.data
-    : { payWithWallet: false, applyPartialWallet: false };
+    : { payWithWallet: false, applyPartialWallet: false, promoCode: undefined };
 
   try {
     const sb = getSupabaseAdmin();
@@ -140,6 +146,7 @@ export async function POST(
     if (
       enrollment.status === "AWAITING_SCREENSHOT" &&
       enrollment.walletAmountUsed <= 0 &&
+      !enrollment.promoCode &&
       enrollment.originalFee !== fee
     ) {
       const { data: synced } = await sb
@@ -153,6 +160,54 @@ export async function POST(
         .select("*")
         .single();
       if (synced) enrollment = mapCourseEnrollment(synced as Record<string, unknown>);
+    }
+
+    // Apply promo code discount on unpaid course enrollment (global promo codes)
+    if (
+      promoCode &&
+      enrollment.status !== "APPROVED" &&
+      enrollment.feeAmount > 0 &&
+      !enrollment.promoCode
+    ) {
+      const promo = await getPromoCodeByCode(promoCode);
+      if (!promo || !promo.isActive) {
+        return NextResponse.json({ error: "Invalid or disabled promo code." }, { status: 400 });
+      }
+      if (promo.expiresAt && new Date(promo.expiresAt).getTime() <= Date.now()) {
+        return NextResponse.json({ error: "This promo code has expired." }, { status: 400 });
+      }
+      if (promo.maxUses !== null && promo.maxUses !== undefined && promo.usedCount >= promo.maxUses) {
+        return NextResponse.json({ error: "Promo code usage limit reached." }, { status: 400 });
+      }
+      if (promo.examId) {
+        return NextResponse.json(
+          { error: "This promo code is for a specific exam only, not courses." },
+          { status: 400 }
+        );
+      }
+      const claimed = await claimPromoCodeUse(promo);
+      if (!claimed) {
+        return NextResponse.json({ error: "Promo code could not be claimed. Limit may be reached." }, { status: 400 });
+      }
+      const calc = calculatePromoDiscount(enrollment.feeAmount, promo.discountPercent);
+      const { data: discounted, error: dErr } = await sb
+        .from("course_enrollments")
+        .update({
+          promo_code: promo.code,
+          discount_amount: calc.discountAmount,
+          fee_amount: calc.finalFee,
+          status: calc.isFree ? "APPROVED" : enrollment.status,
+          payment_confirmed: calc.isFree ? true : enrollment.paymentConfirmed,
+          utr_number: calc.isFree ? `PROMO-${promo.code}` : enrollment.utrNumber,
+          reviewed_at: calc.isFree ? new Date().toISOString() : enrollment.reviewedAt,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", enrollment.id)
+        .select("*")
+        .single();
+      if (!dErr && discounted) {
+        enrollment = mapCourseEnrollment(discounted as Record<string, unknown>);
+      }
     }
 
     // Handle FREE course immediately

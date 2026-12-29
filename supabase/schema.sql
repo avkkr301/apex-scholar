@@ -1627,5 +1627,85 @@ CREATE POLICY "course_enrollments_admin_all"
 GRANT ALL ON TABLE public.course_enrollments TO service_role;
 
 -- ============================================================================
+-- COURSE RECORDED REPLAYS, DAILY PDF NOTES & LIVE MODERATION
+-- ============================================================================
+ALTER TABLE public.live_classes
+  ADD COLUMN IF NOT EXISTS is_locked BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS public.course_resources (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  course_id UUID NOT NULL REFERENCES public.courses(id) ON DELETE CASCADE,
+  live_class_id UUID REFERENCES public.live_classes(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('REPLAY', 'NOTES')),
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  notes TEXT,
+  created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_course_resources_course
+  ON public.course_resources (course_id, created_at DESC);
+
+ALTER TABLE public.course_resources ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "course_resources_admin_all" ON public.course_resources;
+CREATE POLICY "course_resources_admin_all"
+  ON public.course_resources FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+GRANT ALL ON TABLE public.course_resources TO service_role;
+
+-- Course Promo Code columns on course_enrollments
+ALTER TABLE public.course_enrollments
+  ADD COLUMN IF NOT EXISTS promo_code TEXT,
+  ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (discount_amount >= 0);
+
+-- Optional course targeting on promo_codes (100% backwards-compatible with exams)
+DO $$ BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_name = 'promo_codes'
+  ) THEN
+    ALTER TABLE public.promo_codes
+      ADD COLUMN IF NOT EXISTS course_id UUID REFERENCES public.courses(id) ON DELETE SET NULL;
+  END IF;
+END $$;
+
+-- ============================================================================
+-- STUDENT REFERRAL PROGRAM (WALLET CREDIT ON FIRST APPROVED ENROLLMENT)
+-- ============================================================================
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS referral_code TEXT UNIQUE,
+  ADD COLUMN IF NOT EXISTS referred_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL;
+
+ALTER TABLE public.wallet_transactions
+  DROP CONSTRAINT IF EXISTS wallet_transactions_source_check;
+ALTER TABLE public.wallet_transactions
+  ADD CONSTRAINT wallet_transactions_source_check
+  CHECK (source IN ('EXAM_WIN', 'WITHDRAWAL', 'ADMIN_ADJUST', 'TOPUP', 'EXAM_FEE', 'COURSE_FEE', 'REFERRAL_BONUS'));
+
+CREATE TABLE IF NOT EXISTS public.referrals (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  referrer_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  referee_id UUID NOT NULL UNIQUE REFERENCES public.profiles(id) ON DELETE CASCADE,
+  referral_code TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'CREDITED')),
+  bonus_amount NUMERIC(10, 2) NOT NULL DEFAULT 50 CHECK (bonus_amount >= 0),
+  credited_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_referrals_referrer
+  ON public.referrals (referrer_id, created_at DESC);
+
+ALTER TABLE public.referrals ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "referrals_admin_all" ON public.referrals;
+CREATE POLICY "referrals_admin_all"
+  ON public.referrals FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+GRANT ALL ON TABLE public.referrals TO service_role;
+
+-- ============================================================================
 -- DONE!
 -- ============================================================================

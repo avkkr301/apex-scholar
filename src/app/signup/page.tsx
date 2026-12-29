@@ -22,6 +22,7 @@ function SignupContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectExamId = searchParams.get("examId") ?? "";
+  const refCode = (searchParams.get("ref") ?? "").trim().toUpperCase();
 
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -80,6 +81,7 @@ function SignupContent() {
           email: form.email,
           mobile: form.mobile,
           password: form.password,
+          referralCode: refCode || undefined,
         }),
       });
       const data = await res.json();

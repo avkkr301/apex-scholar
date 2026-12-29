@@ -615,17 +615,25 @@ async function LandingContent() {
                         )}
                       </div>
 
-                      <Link
-                        href="/dashboard?tab=live-classes"
-                        className={`inline-flex w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-6 py-3 text-xs font-extrabold text-white shadow-sm transition sm:w-auto ${
-                          isLive
-                            ? "bg-red-600 hover:bg-red-700"
-                            : "bg-[#2B4EFF] hover:bg-[#1E38CC]"
-                        }`}
-                      >
-                        {isLive ? "Join Live Batch" : "Enroll in Dashboard"}
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </Link>
+                      <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+                        <Link
+                          href={`/courses/${encodeURIComponent(course.code.toLowerCase())}`}
+                          className="inline-flex w-full items-center justify-center whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs font-bold text-slate-700 transition hover:bg-slate-100 sm:w-auto"
+                        >
+                          Details
+                        </Link>
+                        <Link
+                          href="/dashboard?tab=live-classes"
+                          className={`inline-flex w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-6 py-3 text-xs font-extrabold text-white shadow-sm transition sm:w-auto ${
+                            isLive
+                              ? "bg-red-600 hover:bg-red-700"
+                              : "bg-[#2B4EFF] hover:bg-[#1E38CC]"
+                          }`}
+                        >
+                          {isLive ? "Join Live Batch" : "Enroll in Dashboard"}
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                      </div>
                     </div>
                   </div>
                 </article>

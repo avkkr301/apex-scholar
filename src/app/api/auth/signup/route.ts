@@ -4,12 +4,14 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { getUserByEmail, getUserById } from "@/lib/repo";
 import { setSessionCookie } from "@/lib/session";
 import { isHttpsRequest, jsonNoStore } from "@/lib/auth-guards";
+import { linkReferralOnSignup } from "@/lib/referrals";
 
 const signupSchema = z.object({
   name: z.string().trim().min(2, "Full name must be at least 2 characters"),
   email: z.string().trim().email("Enter a valid email address"),
   mobile: z.string().trim().regex(/^[0-9]{10}$/, "Enter a valid 10-digit mobile number"),
   password: z.string().min(6, "Password must be at least 6 characters"),
+  referralCode: z.string().trim().max(24).optional(),
 });
 
 export async function POST(req: Request) {
@@ -83,6 +85,10 @@ export async function POST(req: Request) {
     }
 
     const profile = await getUserById(userId);
+
+    if (data.referralCode) {
+      await linkReferralOnSignup({ refereeId: userId, rawCode: data.referralCode });
+    }
 
     await setSessionCookie(
       {

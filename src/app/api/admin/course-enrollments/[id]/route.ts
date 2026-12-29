@@ -6,6 +6,7 @@ import {
   mapCourseEnrollment,
   refundWalletForCourse,
 } from "@/lib/course-enrollments";
+import { creditReferralBonusIfEligible } from "@/lib/referrals";
 import { jsonNoStore, requireAdmin } from "@/lib/auth-guards";
 
 const patchSchema = z.object({
@@ -94,6 +95,13 @@ export async function PATCH(
         description: `Refunded wallet portion for rejected course enrollment (${String(existing.enrollment_no)})`,
         referenceKey: `course-refund-${id}-amt-${refundAmountToCredit}-${String(existing.reviewed_at ?? "init")}`,
         adminId: session.userId,
+      });
+    }
+
+    if (d.status === "APPROVED") {
+      await creditReferralBonusIfEligible({
+        refereeId: String(existing.user_id),
+        reason: `Course Enrollment ${String(existing.enrollment_no)}`,
       });
     }
 

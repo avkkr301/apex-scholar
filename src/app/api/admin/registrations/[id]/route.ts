@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRegistrationById, moderateRegistration } from "@/lib/repo";
 import { refundPartialWalletFromRegistration } from "@/lib/wallet";
+import { creditReferralBonusIfEligible } from "@/lib/referrals";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 
 const schema = z.object({
@@ -46,6 +47,13 @@ export async function PATCH(
     );
     if (!registration) {
       return NextResponse.json({ error: "Registration not found" }, { status: 404 });
+    }
+
+    if (parsed.data.status === "APPROVED") {
+      await creditReferralBonusIfEligible({
+        refereeId: registration.userId,
+        reason: `Exam Registration ${registration.regNo}`,
+      });
     }
 
     return jsonNoStore({ registration, refundedAmount });

@@ -26,6 +26,8 @@ export function mapCourseEnrollment(row: Row): CourseEnrollment {
     courseId: String(row.course_id),
     userId: String(row.user_id),
     originalFee: roundMoney(Number(row.original_fee ?? 0)),
+    discountAmount: roundMoney(Number(row.discount_amount ?? 0)),
+    promoCode: row.promo_code ? String(row.promo_code) : null,
     walletAmountUsed: roundMoney(Number(row.wallet_amount_used ?? 0)),
     feeAmount: roundMoney(Number(row.fee_amount ?? 0)),
     status,

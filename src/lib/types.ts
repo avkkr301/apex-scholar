@@ -303,7 +303,8 @@ export type WalletTxnSource =
   | "ADMIN_ADJUST"
   | "TOPUP"
   | "EXAM_FEE"
-  | "COURSE_FEE";
+  | "COURSE_FEE"
+  | "REFERRAL_BONUS";
 export type WithdrawalStatus = "PENDING" | "APPROVED" | "REJECTED";
 export type WalletTopupStatus =
   | "AWAITING_SCREENSHOT"
@@ -456,12 +457,28 @@ export interface Course {
   myEnrollment?: CourseEnrollment | null;
 }
 
+export type CourseResourceKind = "REPLAY" | "NOTES";
+
+export interface CourseResource {
+  id: string;
+  courseId: string;
+  liveClassId?: string | null;
+  kind: CourseResourceKind;
+  title: string;
+  url: string;
+  notes?: string | null;
+  createdBy?: string | null;
+  createdAt: string;
+}
+
 export interface CourseEnrollment {
   id: string;
   enrollmentNo: string;
   courseId: string;
   userId: string;
   originalFee: number;
+  discountAmount?: number;
+  promoCode?: string | null;
   walletAmountUsed: number;
   feeAmount: number;
   status: RegistrationStatus;
@@ -504,6 +521,7 @@ export interface LiveClass {
   durationMinutes: number;
   status: LiveClassStatus;
   maxStudents: number;
+  isLocked?: boolean;
   startedAt?: string | null;
   endedAt?: string | null;
   createdAt: string;

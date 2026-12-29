@@ -12,6 +12,7 @@ import {
   Clock,
   Copy,
   Eye,
+  FileText,
   ImagePlus,
   KeyRound,
   Loader2,
@@ -32,6 +33,8 @@ import type { AdminTeacherRow } from "@/app/api/admin/teachers/route";
 import { formatDateTime, formatINR } from "@/lib/format";
 import { compressScreenshot } from "@/lib/image-compress";
 import { DAY_SHORT_LABELS, formatTime12h } from "@/lib/live-class-format";
+import { EndClassConfirmModal } from "@/components/live/EndClassConfirmModal";
+import { CourseResourcesModal } from "@/components/live/CourseResourcesModal";
 import type { Course, CourseEnrollment, CourseStatus, LiveClass } from "@/lib/types";
 
 export function AdminLiveClassesTab() {
@@ -77,6 +80,9 @@ export function AdminLiveClassesTab() {
   const [savingCourse, setSavingCourse] = useState(false);
   const [courseModalError, setCourseModalError] = useState<string | null>(null);
   const [uploadingBanner, setUploadingBanner] = useState(false);
+  const [resourcesCourse, setResourcesCourse] = useState<Course | null>(null);
+  const [endTarget, setEndTarget] = useState<LiveClass | null>(null);
+  const [endingClass, setEndingClass] = useState(false);
   const [courseForm, setCourseForm] = useState({
     title: "",
     code: "",
@@ -819,6 +825,14 @@ export function AdminLiveClassesTab() {
                         </button>
                         <button
                           type="button"
+                          onClick={() => setResourcesCourse(c)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-[#2B4EFF] hover:bg-indigo-100"
+                          title="Manage recorded replays & PDF notes"
+                        >
+                          <FileText className="h-3.5 w-3.5" /> Replays
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => openEditCourse(c)}
                           className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
                           title="Edit course & auto-start time"
@@ -934,7 +948,7 @@ export function AdminLiveClassesTab() {
                     <button
                       type="button"
                       disabled={busyId === cls.id}
-                      onClick={() => updateClassStatus(cls, "ENDED")}
+                      onClick={() => setEndTarget(cls)}
                       className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-red-700"
                     >
                       <Square className="h-2.5 w-2.5" /> Stop
@@ -2011,6 +2025,37 @@ export function AdminLiveClassesTab() {
             </div>
           </div>
         </div>
+      )}
+      {/* Reusable End Live Class Confirmation Modal */}
+      <EndClassConfirmModal
+        open={Boolean(endTarget)}
+        title={endTarget?.title ?? ""}
+        roomCode={endTarget?.roomCode}
+        loading={endingClass}
+        onCancel={() => {
+          if (!endingClass) setEndTarget(null);
+        }}
+        onConfirm={async () => {
+          if (!endTarget) return;
+          setEndingClass(true);
+          try {
+            await updateClassStatus(endTarget, "ENDED");
+          } finally {
+            setEndingClass(false);
+            setEndTarget(null);
+          }
+        }}
+      />
+
+      {/* Course Replays & Daily PDF Notes Manager */}
+      {resourcesCourse && (
+        <CourseResourcesModal
+          open={Boolean(resourcesCourse)}
+          courseId={resourcesCourse.id}
+          courseTitle={resourcesCourse.title}
+          canManage={true}
+          onClose={() => setResourcesCourse(null)}
+        />
       )}
     </div>
   );

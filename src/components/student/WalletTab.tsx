@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { formatDateTime, formatINR } from "@/lib/format";
 import { compressScreenshot } from "@/lib/image-compress";
+import { ReferralCard } from "./ReferralCard";
 import type {
   WalletSummary,
   WalletTopupRequest,
@@ -86,6 +87,10 @@ function getSourceLabel(source: WalletTxnSource): string {
       return "Added via UPI";
     case "EXAM_FEE":
       return "Exam Fee (Wallet)";
+    case "COURSE_FEE":
+      return "Course Fee (Wallet)";
+    case "REFERRAL_BONUS":
+      return "Referral Bonus";
     case "WITHDRAWAL":
       return "Redemption";
     case "ADMIN_ADJUST":
@@ -1015,6 +1020,9 @@ export function WalletTab({
           </div>
         )}
       </section>
+
+      {/* Student Referral Link & Wallet Credit Card */}
+      <ReferralCard />
 
       {/* TOP-UP QR & SCREENSHOT UPLOAD MODAL */}
       {proofModal && (

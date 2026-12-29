@@ -13,6 +13,7 @@ const patchClassSchema = z.object({
   scheduledAt: z.string().optional(),
   durationMinutes: z.coerce.number().int().min(10).max(360).optional(),
   status: z.enum(["SCHEDULED", "LIVE", "ENDED"]).optional(),
+  isLocked: z.boolean().optional(),
 });
 
 export async function GET(
@@ -178,6 +179,7 @@ export async function PATCH(
       updated_at: new Date().toISOString(),
     };
     if (d.title !== undefined) patch.title = d.title;
+    if (d.isLocked !== undefined) patch.is_locked = d.isLocked;
     if (d.subject !== undefined) patch.subject = d.subject;
     if (d.description !== undefined) patch.description = d.description || null;
     if (d.durationMinutes !== undefined) patch.duration_minutes = d.durationMinutes;
