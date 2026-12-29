@@ -25,6 +25,7 @@ import {
   Tag,
   Trophy,
   Users,
+  Video,
   Wallet,
   X,
   XCircle,
@@ -41,6 +42,7 @@ import { AdminSampleRankingsTab } from "@/components/admin/AdminSampleRankingsTa
 import { AdminSettingsTab } from "@/components/admin/AdminSettingsTab";
 import { AdminStudentsTab, type AdminStudentRow } from "@/components/admin/AdminStudentsTab";
 import { AdminWalletTab } from "@/components/admin/AdminWalletTab";
+import { AdminLiveClassesTab } from "@/components/admin/AdminLiveClassesTab";
 import { formatDateTime, formatINR, getRegistrationStatusMeta } from "@/lib/format";
 import type { Registration, SafeUser, SiteSettings, UtrConflictEntry } from "@/lib/types";
 
@@ -88,6 +90,7 @@ type AdminTab =
   | "exams"
   | "questions"
   | "proctor"
+  | "live-classes"
   | "results"
   | "sample-rankings"
   | "wallet"
@@ -332,6 +335,7 @@ export default function AdminPortalPage() {
     { id: "exams", label: "Exams Manager", icon: BookOpenCheck },
     { id: "questions", label: "Questions Bank", icon: FileQuestion },
     { id: "proctor", label: "Live Proctor", icon: Radio },
+    { id: "live-classes", label: "Live Classes & Teachers", icon: Video },
     { id: "results", label: "Results & Publish", icon: Award },
     { id: "sample-rankings", label: "Sample Rankings", icon: Trophy },
     {
@@ -841,6 +845,9 @@ export default function AdminPortalPage() {
 
         {/* TAB: LIVE PROCTOR */}
         {tab === "proctor" && <AdminProctorTab exams={data.exams} />}
+
+        {/* TAB: LIVE CLASSES & TEACHERS */}
+        {tab === "live-classes" && <AdminLiveClassesTab />}
 
         {/* TAB: RESULTS & PUBLISH */}
         {tab === "results" && (

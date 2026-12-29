@@ -1342,6 +1342,290 @@ ALTER TABLE public.site_settings
   ADD COLUMN IF NOT EXISTS max_daily_redemptions INTEGER NOT NULL DEFAULT 3,
   ADD COLUMN IF NOT EXISTS upi_change_cooldown_hours INTEGER NOT NULL DEFAULT 24;
 
+-- Upgrade daily_quiz_scores limits for 50-question SSC CGL daily challenge
+ALTER TABLE public.daily_quiz_scores
+  DROP CONSTRAINT IF EXISTS daily_quiz_scores_score_check;
+ALTER TABLE public.daily_quiz_scores
+  ADD CONSTRAINT daily_quiz_scores_score_check
+  CHECK (score BETWEEN 0 AND 50);
+
+ALTER TABLE public.daily_quiz_scores
+  DROP CONSTRAINT IF EXISTS daily_quiz_scores_time_seconds_check;
+ALTER TABLE public.daily_quiz_scores
+  ADD CONSTRAINT daily_quiz_scores_time_seconds_check
+  CHECK (time_seconds > 0 AND time_seconds <= 7200);
+
+-- Day-by-day Daily Quiz History per logged-in student (for Dashboard & Profile reporting)
+CREATE TABLE IF NOT EXISTS public.daily_quiz_attempts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  quiz_date DATE NOT NULL,
+  score INTEGER NOT NULL CHECK (score BETWEEN 0 AND 50),
+  total_questions INTEGER NOT NULL DEFAULT 50 CHECK (total_questions > 0 AND total_questions <= 100),
+  correct_count INTEGER NOT NULL CHECK (correct_count >= 0),
+  wrong_count INTEGER NOT NULL CHECK (wrong_count >= 0),
+  skipped_count INTEGER NOT NULL CHECK (skipped_count >= 0),
+  accuracy NUMERIC(5, 2) NOT NULL DEFAULT 0,
+  time_seconds INTEGER NOT NULL CHECK (time_seconds > 0 AND time_seconds <= 7200),
+  section_stats JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_quiz_attempts_user_date
+  ON public.daily_quiz_attempts (user_id, quiz_date DESC, created_at DESC);
+
+ALTER TABLE public.daily_quiz_attempts ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "daily_quiz_attempts_admin_all" ON public.daily_quiz_attempts;
+CREATE POLICY "daily_quiz_attempts_admin_all"
+  ON public.daily_quiz_attempts FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+GRANT ALL ON TABLE public.daily_quiz_attempts TO service_role;
+
+-- Optional Supabase custom question pool for Daily Quiz (blend 20,000+ PYQs / fresh CA JSON anytime)
+CREATE TABLE IF NOT EXISTS public.daily_quiz_bank (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  topic TEXT NOT NULL CHECK (topic IN ('Reasoning', 'GK', 'GS', 'Current Affairs')),
+  text TEXT NOT NULL,
+  option_a TEXT NOT NULL,
+  option_b TEXT NOT NULL,
+  option_c TEXT NOT NULL,
+  option_d TEXT NOT NULL,
+  correct_option TEXT NOT NULL CHECK (correct_option IN ('A', 'B', 'C', 'D')),
+  explanation TEXT NOT NULL DEFAULT '',
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_quiz_bank_topic_active
+  ON public.daily_quiz_bank (topic, active);
+
+ALTER TABLE public.daily_quiz_bank ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "daily_quiz_bank_admin_all" ON public.daily_quiz_bank;
+CREATE POLICY "daily_quiz_bank_admin_all"
+  ON public.daily_quiz_bank FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+GRANT ALL ON TABLE public.daily_quiz_bank TO service_role;
+
+-- ============================================================================
+-- LIVE ONLINE CLASSES & TEACHER ROLE (ADMIN-CREATED TEACHERS ONLY)
+-- ============================================================================
+-- Extend user_role enum safely (Postgres requires running ADD VALUE outside multi-row tx if needed)
+DO $$ BEGIN
+  ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'teacher';
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- Teacher profile fields on profiles (public signup stays student-only!)
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS subject_specialty TEXT,
+  ADD COLUMN IF NOT EXISTS bio TEXT,
+  ADD COLUMN IF NOT EXISTS qualification TEXT,
+  ADD COLUMN IF NOT EXISTS experience_years INTEGER DEFAULT 0;
+
+CREATE OR REPLACE FUNCTION public.is_teacher()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = auth.uid() AND role IN ('teacher', 'admin')
+  );
+$$;
+
+-- Scheduled & Live Online Classes
+CREATE TABLE IF NOT EXISTS public.live_classes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT 'General Studies',
+  description TEXT,
+  room_code TEXT NOT NULL UNIQUE,
+  teacher_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  scheduled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  duration_minutes INTEGER NOT NULL DEFAULT 60 CHECK (duration_minutes BETWEEN 10 AND 360),
+  status TEXT NOT NULL DEFAULT 'SCHEDULED' CHECK (status IN ('SCHEDULED', 'LIVE', 'ENDED')),
+  max_students INTEGER NOT NULL DEFAULT 50 CHECK (max_students BETWEEN 2 AND 200),
+  created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  started_at TIMESTAMPTZ,
+  ended_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_live_classes_status_sched
+  ON public.live_classes (status, scheduled_at DESC);
+CREATE INDEX IF NOT EXISTS idx_live_classes_teacher
+  ON public.live_classes (teacher_id, scheduled_at DESC);
+
+ALTER TABLE public.live_classes ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "live_classes_admin_all" ON public.live_classes;
+CREATE POLICY "live_classes_admin_all"
+  ON public.live_classes FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+GRANT ALL ON TABLE public.live_classes TO service_role;
+
+-- Attendance tracking for Live Online Classes
+CREATE TABLE IF NOT EXISTS public.live_class_attendance (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  class_id UUID NOT NULL REFERENCES public.live_classes(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  left_at TIMESTAMPTZ,
+  UNIQUE (class_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_live_class_attendance_class
+  ON public.live_class_attendance (class_id, last_seen_at DESC);
+
+ALTER TABLE public.live_class_attendance ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "live_class_attendance_admin_all" ON public.live_class_attendance;
+CREATE POLICY "live_class_attendance_admin_all"
+  ON public.live_class_attendance FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+GRANT ALL ON TABLE public.live_class_attendance TO service_role;
+
+-- ============================================================================
+-- COURSE-BASED CLASSROOMS, DAILY AUTO-START SCHEDULE & ANNOUNCEMENTS
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.courses (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  code TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT 'General Studies',
+  description TEXT,
+  announcement TEXT,
+  teacher_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  daily_auto_start_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  daily_start_time TEXT NOT NULL DEFAULT '19:00', -- HH:MM (24h IST)
+  duration_minutes INTEGER NOT NULL DEFAULT 60 CHECK (duration_minutes BETWEEN 10 AND 360),
+  active_days INTEGER[] NOT NULL DEFAULT ARRAY[1,2,3,4,5,6], -- 0=Sun..6=Sat
+  max_students INTEGER NOT NULL DEFAULT 50 CHECK (max_students BETWEEN 2 AND 200),
+  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('UPCOMING', 'ACTIVE', 'COMPLETED', 'ARCHIVED')),
+  visible_to_students BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_courses_teacher ON public.courses (teacher_id);
+CREATE INDEX IF NOT EXISTS idx_courses_status ON public.courses (status, visible_to_students);
+
+ALTER TABLE public.courses ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "courses_admin_all" ON public.courses;
+CREATE POLICY "courses_admin_all"
+  ON public.courses FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+GRANT ALL ON TABLE public.courses TO service_role;
+
+-- Course & Teacher Announcements Feed
+CREATE TABLE IF NOT EXISTS public.course_announcements (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  course_id UUID NOT NULL REFERENCES public.courses(id) ON DELETE CASCADE,
+  author_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  author_name TEXT NOT NULL DEFAULT 'Faculty',
+  author_role TEXT NOT NULL DEFAULT 'teacher' CHECK (author_role IN ('admin', 'teacher', 'student')),
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  pinned BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_course_announcements_course
+  ON public.course_announcements (course_id, pinned DESC, created_at DESC);
+
+ALTER TABLE public.course_announcements ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "course_announcements_admin_all" ON public.course_announcements;
+CREATE POLICY "course_announcements_admin_all"
+  ON public.course_announcements FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+GRANT ALL ON TABLE public.course_announcements TO service_role;
+
+-- Link live_classes to courses + support daily auto-start & manual stop guard
+ALTER TABLE public.live_classes
+  ADD COLUMN IF NOT EXISTS course_id UUID REFERENCES public.courses(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS session_date DATE,
+  ADD COLUMN IF NOT EXISTS auto_started BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS manually_ended BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_live_classes_course_date_auto
+  ON public.live_classes (course_id, session_date)
+  WHERE course_id IS NOT NULL AND session_date IS NOT NULL AND auto_started = TRUE;
+
+CREATE INDEX IF NOT EXISTS idx_live_classes_course_status
+  ON public.live_classes (course_id, status);
+
+-- ============================================================================
+-- COURSE FEES & STUDENT ENROLLMENT PROCESS (UPI QR + WALLET + SPLIT SUPPORT)
+-- ============================================================================
+ALTER TABLE public.courses
+  ADD COLUMN IF NOT EXISTS fee NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (fee >= 0);
+
+-- Allow 'COURSE_FEE' source inside wallet_transactions ledger
+ALTER TABLE public.wallet_transactions
+  DROP CONSTRAINT IF EXISTS wallet_transactions_source_check;
+ALTER TABLE public.wallet_transactions
+  ADD CONSTRAINT wallet_transactions_source_check
+  CHECK (source IN ('EXAM_WIN', 'WITHDRAWAL', 'ADMIN_ADJUST', 'TOPUP', 'EXAM_FEE', 'COURSE_FEE'));
+
+CREATE TABLE IF NOT EXISTS public.course_enrollments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  enrollment_no TEXT NOT NULL UNIQUE,
+  course_id UUID NOT NULL REFERENCES public.courses(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  original_fee NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (original_fee >= 0),
+  wallet_amount_used NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (wallet_amount_used >= 0),
+  fee_amount NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (fee_amount >= 0),
+  status TEXT NOT NULL DEFAULT 'AWAITING_SCREENSHOT'
+    CHECK (status IN ('AWAITING_SCREENSHOT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED')),
+  payment_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+  utr_number TEXT,
+  screenshot_path TEXT,
+  screenshot_original_name TEXT,
+  screenshot_uploaded_at TIMESTAMPTZ,
+  rejection_reason TEXT,
+  reviewed_at TIMESTAMPTZ,
+  reviewed_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (course_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_course_enrollments_course_status
+  ON public.course_enrollments (course_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_course_enrollments_user
+  ON public.course_enrollments (user_id, created_at DESC);
+
+-- Course & Registration window dates + banner image (for landing page spotlight & cards)
+ALTER TABLE public.courses
+  ADD COLUMN IF NOT EXISTS banner_image_url TEXT,
+  ADD COLUMN IF NOT EXISTS start_date TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS registration_start_date TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS registration_end_date TIMESTAMPTZ;
+
+ALTER TABLE public.course_enrollments ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "course_enrollments_admin_all" ON public.course_enrollments;
+CREATE POLICY "course_enrollments_admin_all"
+  ON public.course_enrollments FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+GRANT ALL ON TABLE public.course_enrollments TO service_role;
+
 -- ============================================================================
 -- DONE!
 -- ============================================================================

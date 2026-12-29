@@ -20,8 +20,13 @@ import {
   Sparkles,
   Target,
   Upload,
+  Video,
   Zap,
 } from "lucide-react";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { mapCourse, syncDailyCourseClasses } from "@/lib/live-classes";
+import { DAY_SHORT_LABELS, formatTime12h } from "@/lib/live-class-format";
+import type { Course, LiveClassStatus } from "@/lib/types";
 import {
   getSettings,
   listExams,
@@ -35,6 +40,7 @@ import { Navbar } from "@/components/Navbar";
 import { SiteFooter } from "@/components/SiteFooter";
 import { ExamDetailsModal } from "@/components/ExamDetailsModal";
 import { LeaderboardPreviewSection } from "@/components/LeaderboardPreviewSection";
+import { CourseCountdownBanner } from "@/components/CourseCountdownBanner";
 
 const PROMO_FILTER_RE =
   /\b(prize|prizes|cash|win|winner|winners|reward|rewards|jackpot|lottery|pool|scholarship\s+cash)\b|₹\s*\d/i;
@@ -53,6 +59,65 @@ async function LandingContent() {
     listExams(),
     listSampleLeaderboards(),
   ]);
+
+  // Fetch public visible upcoming/active online courses (gracefully skips if table not migrated yet)
+  let publicCourses: Course[] = [];
+  try {
+    const sb = getSupabaseAdmin();
+    await syncDailyCourseClasses(sb);
+    const { data: cRows, error: cErr } = await sb
+      .from("courses")
+      .select("*")
+      .eq("visible_to_students", true)
+      .in("status", ["UPCOMING", "ACTIVE"])
+      .order("start_date", { ascending: true, nullsFirst: false })
+      .order("created_at", { ascending: false })
+      .limit(6);
+
+    if (!cErr && cRows && cRows.length > 0) {
+      const rows = cRows as Record<string, unknown>[];
+      const tIds = Array.from(
+        new Set(rows.map((r) => (r.teacher_id ? String(r.teacher_id) : "")).filter(Boolean))
+      );
+      const tMap = new Map<string, { name: string; subjectSpecialty?: string; qualification?: string }>();
+      if (tIds.length > 0) {
+        const { data: tRows } = await sb
+          .from("profiles")
+          .select("id, name, subject_specialty, qualification")
+          .in("id", tIds);
+        for (const t of tRows ?? []) {
+          tMap.set(String(t.id), {
+            name: String(t.name ?? "Faculty"),
+            subjectSpecialty: t.subject_specialty ? String(t.subject_specialty) : undefined,
+            qualification: t.qualification ? String(t.qualification) : undefined,
+          });
+        }
+      }
+      const cIds = rows.map((r) => String(r.id));
+      const activeMap = new Map<string, { id: string; status: LiveClassStatus }>();
+      if (cIds.length > 0) {
+        const { data: liveRows } = await sb
+          .from("live_classes")
+          .select("id, course_id, status")
+          .in("course_id", cIds)
+          .eq("status", "LIVE");
+        for (const lr of liveRows ?? []) {
+          if (lr.course_id) {
+            activeMap.set(String(lr.course_id), { id: String(lr.id), status: "LIVE" });
+          }
+        }
+      }
+      publicCourses = rows.map((r) => mapCourse(r, tMap, undefined, activeMap));
+    }
+  } catch {
+    publicCourses = [];
+  }
+
+  const featuredCourse =
+    publicCourses.find((c) => c.activeLiveClassStatus === "LIVE") ??
+    publicCourses.find((c) => c.status === "UPCOMING") ??
+    publicCourses[0] ??
+    null;
 
   const visibleExams = allExams
     .filter((e) => e.visibleOnLanding && e.status !== "ARCHIVED")
@@ -213,6 +278,22 @@ async function LandingContent() {
 
       <Navbar siteName={settings.siteName} transparent />
 
+      {/* TOP UPCOMING ONLINE COURSE COUNTDOWN HIGHLIGHT */}
+      {featuredCourse && (
+        <CourseCountdownBanner
+          variant="spotlight"
+          courseTitle={sanitizeLandingText(featuredCourse.title, featuredCourse.title)}
+          courseCode={featuredCourse.code}
+          subject={featuredCourse.subject}
+          teacherName={featuredCourse.teacherName}
+          bannerImageUrl={featuredCourse.bannerImageUrl}
+          startDate={featuredCourse.startDate}
+          registrationStartDate={featuredCourse.registrationStartDate}
+          registrationEndDate={featuredCourse.registrationEndDate}
+          isLive={featuredCourse.activeLiveClassStatus === "LIVE"}
+        />
+      )}
+
       {/* HERO SECTION */}
       <section className="relative overflow-hidden bg-[#060B18] text-white">
         <div className="hero-grid-bg pointer-events-none absolute inset-0 opacity-80" />
@@ -367,6 +448,161 @@ async function LandingContent() {
           </div>
         </div>
       </section>
+
+      {/* UPCOMING ONLINE COURSES SECTION (Meta Ads Safe — zero currency/prize text) */}
+      {publicCourses.length > 0 && (
+        <section id="courses" className="mx-auto w-full max-w-7xl px-4 pt-16 pb-4 sm:px-6 lg:px-8">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-600">
+                <Video className="h-3.5 w-3.5" />
+                Live Interactive Batches
+              </p>
+              <h2 className="mt-1 text-3xl font-extrabold tracking-tight text-[#0B1221] sm:text-4xl">
+                Upcoming Online Live Courses
+              </h2>
+              <p className="mt-2 max-w-2xl text-sm text-slate-600">
+                Join daily teacher-led live classes from your mobile or laptop with real-time doubt solving and structured preparation schedules.
+              </p>
+            </div>
+            <Link
+              href="/dashboard?tab=live-classes"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#1E38CC]"
+            >
+              View All Courses <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+
+          <div className="mt-8 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+            {publicCourses.map((course) => {
+              const isLive = course.activeLiveClassStatus === "LIVE";
+              const safeAnn = sanitizeLandingText(course.announcement ?? undefined, "");
+              const fmtDate = (iso?: string | null) => {
+                if (!iso) return "TBA";
+                const d = new Date(iso);
+                if (Number.isNaN(d.getTime())) return "TBA";
+                return d.toLocaleDateString("en-IN", {
+                  day: "numeric",
+                  month: "short",
+                  year: "numeric",
+                  timeZone: "Asia/Kolkata",
+                });
+              };
+              return (
+                <article
+                  key={course.id}
+                  className="flex flex-col justify-between overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm transition duration-200 hover:-translate-y-1 hover:border-[#2B4EFF]/50 hover:shadow-xl"
+                >
+                  <div>
+                    {course.bannerImageUrl && (
+                      <div className="relative aspect-[16/7] w-full overflow-hidden bg-slate-100">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={course.bannerImageUrl}
+                          alt={course.title}
+                          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                        />
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-5 py-3">
+                      <span className="rounded-md bg-white px-2.5 py-0.5 font-mono text-xs font-extrabold text-[#2B4EFF] ring-1 ring-slate-200">
+                        {course.code}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-900">
+                        <Clock className="h-3 w-3" />
+                        {course.dailyAutoStartEnabled
+                          ? `Daily ${formatTime12h(course.dailyStartTime)} IST`
+                          : `${course.durationMinutes} min`}
+                      </span>
+                    </div>
+
+                    <div className="p-6 space-y-4">
+                      <div>
+                        <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#2B4EFF]">
+                          {course.subject}
+                        </p>
+                        <h3 className="mt-1 text-lg font-extrabold leading-snug text-[#0B1221]">
+                          {course.title}
+                        </h3>
+                        {course.teacherName && (
+                          <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                            <GraduationCap className="h-3.5 w-3.5 text-[#2B4EFF]" />
+                            Faculty: {course.teacherName}
+                            {course.teacherQualification ? ` (${course.teacherQualification})` : ""}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Live Countdown Strip */}
+                      <CourseCountdownBanner
+                        variant="card"
+                        startDate={course.startDate}
+                        registrationStartDate={course.registrationStartDate}
+                        registrationEndDate={course.registrationEndDate}
+                        isLive={isLive}
+                      />
+
+                      {/* 3 Key Schedule Dates */}
+                      <div className="grid grid-cols-3 gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-center">
+                        <div>
+                          <p className="text-[9px] font-extrabold uppercase tracking-wide text-slate-500">
+                            Reg. Start
+                          </p>
+                          <p className="mt-0.5 text-[11px] font-extrabold text-[#0B1221]">
+                            {fmtDate(course.registrationStartDate)}
+                          </p>
+                        </div>
+                        <div className="border-x border-slate-200 px-1">
+                          <p className="text-[9px] font-extrabold uppercase tracking-wide text-amber-700">
+                            Reg. End
+                          </p>
+                          <p className="mt-0.5 text-[11px] font-extrabold text-[#0B1221]">
+                            {fmtDate(course.registrationEndDate)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[9px] font-extrabold uppercase tracking-wide text-emerald-700">
+                            Starts On
+                          </p>
+                          <p className="mt-0.5 text-[11px] font-extrabold text-[#0B1221]">
+                            {fmtDate(course.startDate)}
+                          </p>
+                        </div>
+                      </div>
+
+                      {course.dailyAutoStartEnabled && course.activeDays.length > 0 && (
+                        <p className="text-[11px] font-semibold text-slate-500">
+                          Schedule: {course.activeDays.map((d) => DAY_SHORT_LABELS[d]).join(", ")} • {course.durationMinutes} min/day
+                        </p>
+                      )}
+
+                      {safeAnn && (
+                        <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900 line-clamp-2">
+                          {safeAnn}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="border-t border-slate-100 px-6 py-4">
+                    <Link
+                      href="/dashboard?tab=live-classes"
+                      className={`inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs font-extrabold text-white transition ${
+                        isLive
+                          ? "bg-red-600 hover:bg-red-700"
+                          : "bg-[#2B4EFF] hover:bg-[#1E38CC]"
+                      }`}
+                    >
+                      {isLive ? "Join Live Batch" : "Enroll in Dashboard"}
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* UPCOMING EXAMS GRID */}
       <section id="exams" className="mx-auto w-full max-w-7xl px-4 py-16 sm:px-6 lg:px-8">

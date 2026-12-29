@@ -13,6 +13,7 @@ import {
 import type { SafeUser } from "@/lib/types";
 import { formatDateOnly } from "@/lib/format";
 import { getMissingProfileFields } from "@/lib/profile";
+import { DailyQuizReportCard } from "@/components/student/DailyQuizReportCard";
 
 interface ProfileTabProps {
   user: SafeUser;
@@ -406,6 +407,9 @@ export function ProfileTab({ user, onUpdated }: ProfileTabProps) {
           </button>
         </div>
       </form>
+
+      {/* Student Daily 50-Q Quiz Stats & Recent Day-by-Day Log */}
+      <DailyQuizReportCard compact />
     </div>
   );
 }

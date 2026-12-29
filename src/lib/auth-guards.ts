@@ -19,12 +19,41 @@ export async function requireAuth(): Promise<
   if (!session) {
     return { error: NextResponse.json({ error: "Authentication required" }, { status: 401 }) };
   }
-  if (session.role === "student") {
+  if (session.role === "student" || session.role === "teacher") {
     const active = await isAuthUserActive(session.userId);
     if (!active) {
       return {
         error: NextResponse.json(
           { error: "Your account has been disabled by the administrator. Please contact support." },
+          { status: 403 }
+        ),
+      };
+    }
+  }
+  return { session };
+}
+
+export async function requireTeacher(): Promise<
+  { session: SessionPayload; error?: never } | { session?: never; error: NextResponse }
+> {
+  const session = await getSession();
+  if (!session) {
+    return { error: NextResponse.json({ error: "Teacher login required" }, { status: 401 }) };
+  }
+  if (session.role !== "teacher" && session.role !== "admin") {
+    return {
+      error: NextResponse.json(
+        { error: "Forbidden: Teacher or Admin access only" },
+        { status: 403 }
+      ),
+    };
+  }
+  if (session.role === "teacher") {
+    const active = await isAuthUserActive(session.userId);
+    if (!active) {
+      return {
+        error: NextResponse.json(
+          { error: "Your teacher account has been disabled by the administrator." },
           { status: 403 }
         ),
       };

@@ -1,4 +1,4 @@
-export type UserRole = "admin" | "student";
+export type UserRole = "admin" | "teacher" | "student";
 
 export type RegistrationStatus =
   | "AWAITING_SCREENSHOT"
@@ -64,6 +64,11 @@ export interface User {
   payoutUpiId?: string;
   payoutUpiHolder?: string;
   payoutUpiUpdatedAt?: string;
+  // Teacher profile fields (created only by admin)
+  subjectSpecialty?: string;
+  bio?: string;
+  qualification?: string;
+  experienceYears?: number;
   createdAt: string;
 }
 
@@ -297,7 +302,8 @@ export type WalletTxnSource =
   | "WITHDRAWAL"
   | "ADMIN_ADJUST"
   | "TOPUP"
-  | "EXAM_FEE";
+  | "EXAM_FEE"
+  | "COURSE_FEE";
 export type WithdrawalStatus = "PENDING" | "APPROVED" | "REJECTED";
 export type WalletTopupStatus =
   | "AWAITING_SCREENSHOT"
@@ -401,6 +407,119 @@ export interface WalletSummary {
   transactions: WalletTransaction[];
   withdrawals: WithdrawalRequest[];
   topups?: WalletTopupRequest[];
+}
+
+export type LiveClassStatus = "SCHEDULED" | "LIVE" | "ENDED";
+export type CourseStatus = "UPCOMING" | "ACTIVE" | "COMPLETED" | "ARCHIVED";
+
+export interface CourseAnnouncement {
+  id: string;
+  courseId: string;
+  authorId?: string | null;
+  authorName: string;
+  authorRole: UserRole;
+  title: string;
+  message: string;
+  pinned: boolean;
+  createdAt: string;
+}
+
+export interface Course {
+  id: string;
+  code: string;
+  title: string;
+  subject: string;
+  description?: string | null;
+  announcement?: string | null;
+  teacherId?: string | null;
+  teacherName?: string;
+  teacherSubject?: string;
+  teacherQualification?: string;
+  dailyAutoStartEnabled: boolean;
+  dailyStartTime: string; // HH:MM (24h IST)
+  durationMinutes: number;
+  activeDays: number[]; // 0=Sun..6=Sat
+  maxStudents: number;
+  fee: number;
+  bannerImageUrl?: string | null;
+  startDate?: string | null;
+  registrationStartDate?: string | null;
+  registrationEndDate?: string | null;
+  status: CourseStatus;
+  visibleToStudents: boolean;
+  createdAt: string;
+  updatedAt: string;
+  announcements?: CourseAnnouncement[];
+  activeLiveClassId?: string | null;
+  activeLiveClassStatus?: LiveClassStatus | null;
+  enrollmentCount?: number;
+  myEnrollment?: CourseEnrollment | null;
+}
+
+export interface CourseEnrollment {
+  id: string;
+  enrollmentNo: string;
+  courseId: string;
+  userId: string;
+  originalFee: number;
+  walletAmountUsed: number;
+  feeAmount: number;
+  status: RegistrationStatus;
+  paymentConfirmed: boolean;
+  utrNumber?: string | null;
+  screenshotFilename?: string | null;
+  screenshotOriginalName?: string | null;
+  screenshotUploadedAt?: string | null;
+  rejectionReason?: string | null;
+  reviewedAt?: string | null;
+  reviewedBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  studentName?: string;
+  studentEmail?: string;
+  studentMobile?: string;
+  studentCollege?: string;
+  courseTitle?: string;
+  courseCode?: string;
+}
+
+export interface LiveClass {
+  id: string;
+  title: string;
+  subject: string;
+  description?: string | null;
+  roomCode: string;
+  courseId?: string | null;
+  courseTitle?: string;
+  courseCode?: string;
+  courseAnnouncement?: string | null;
+  sessionDate?: string | null;
+  autoStarted?: boolean;
+  manuallyEnded?: boolean;
+  teacherId: string;
+  teacherName?: string;
+  teacherSubject?: string;
+  teacherQualification?: string;
+  scheduledAt: string;
+  durationMinutes: number;
+  status: LiveClassStatus;
+  maxStudents: number;
+  startedAt?: string | null;
+  endedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LiveClassAttendanceRow {
+  id: string;
+  classId: string;
+  userId: string;
+  studentName: string;
+  studentEmail?: string;
+  studentCollege?: string;
+  joinedAt: string;
+  lastSeenAt: string;
+  leftAt?: string | null;
 }
 
 export interface Database {

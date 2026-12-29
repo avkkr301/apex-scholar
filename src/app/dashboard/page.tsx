@@ -28,8 +28,10 @@ import {
   Trophy,
   Upload,
   UserCircle2,
+  Video,
   Wallet,
   X,
+  Zap,
 } from "lucide-react";
 import { Navbar, clearAuthCache } from "@/components/Navbar";
 import { UpiPaymentPanel, type PaymentQrData } from "@/components/UpiPaymentPanel";
@@ -41,6 +43,8 @@ import { NotificationBell } from "@/components/student/NotificationBell";
 import { ProgressChart } from "@/components/student/ProgressChart";
 import { RetryWrongQuiz } from "@/components/student/RetryWrongQuiz";
 import { WalletTab } from "@/components/student/WalletTab";
+import { DailyQuizReportCard } from "@/components/student/DailyQuizReportCard";
+import { LiveClassesTab } from "@/components/student/LiveClassesTab";
 import { getMissingProfileFields } from "@/lib/profile";
 import {
   formatCompactINR,
@@ -113,7 +117,7 @@ interface DashboardData {
   walletTableReady?: boolean;
 }
 
-type TabId = "overview" | "exams" | "applied" | "history" | "wallet" | "profile";
+type TabId = "overview" | "exams" | "applied" | "live-classes" | "history" | "wallet" | "profile";
 
 type ExamCatalogFilter = "ALL" | "OPEN" | "LIVE" | "UPCOMING" | "APPLIED" | "COMPLETED";
 type AppliedFilter = "ALL" | "APPROVED" | "ACTION_NEEDED" | "PENDING_APPROVAL" | "REJECTED";
@@ -158,7 +162,7 @@ function StudentDashboardContent() {
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>(
     initialTabParam &&
-      ["overview", "exams", "applied", "history", "wallet", "profile"].includes(initialTabParam)
+      ["overview", "exams", "applied", "live-classes", "history", "wallet", "profile"].includes(initialTabParam)
       ? initialTabParam
       : "overview"
   );
@@ -222,6 +226,10 @@ function StudentDashboardContent() {
     }
     if (json.user?.role === "admin") {
       router.push("/admin");
+      return null;
+    }
+    if (json.user?.role === "teacher") {
+      router.push("/teacher");
       return null;
     }
     return json as DashboardData;
@@ -745,6 +753,11 @@ function StudentDashboardContent() {
       badgeTone: actionNeededCount > 0 ? "amber" : "emerald",
     },
     {
+      id: "live-classes",
+      label: "Live Classes",
+      icon: Video,
+    },
+    {
       id: "history",
       label: "History & Scorecards",
       icon: History,
@@ -858,6 +871,19 @@ function StudentDashboardContent() {
                   </button>
                 );
               })}
+              <Link
+                href="/daily-quiz"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex w-full min-w-0 items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-sm font-extrabold text-amber-800 transition hover:bg-amber-100"
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <Zap className="h-4 w-4 shrink-0 text-amber-600" />
+                  <span className="truncate">Daily 50-Q Quiz</span>
+                </span>
+                <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-200/80 px-2 py-0.5 text-[10px] font-extrabold text-amber-900">
+                  SSC CGL
+                </span>
+              </Link>
               <button
                 type="button"
                 disabled={loggingOut}
@@ -943,6 +969,18 @@ function StudentDashboardContent() {
                   </button>
                 );
               })}
+              <Link
+                href="/daily-quiz"
+                className="mt-2 flex w-full min-w-0 items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-sm font-extrabold text-amber-800 transition hover:bg-amber-100"
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <Zap className="h-4 w-4 shrink-0 text-amber-600" />
+                  <span className="truncate">Daily 50-Q Quiz</span>
+                </span>
+                <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-200/80 px-2 py-0.5 text-[10px] font-extrabold text-amber-900">
+                  SSC
+                </span>
+              </Link>
             </nav>
 
             <div className="mt-4 space-y-2 border-t border-slate-100 pt-4">
@@ -1039,6 +1077,12 @@ function StudentDashboardContent() {
                       >
                         <UserCircle2 className="h-4 w-4" /> Manage Profile
                       </button>
+                      <Link
+                        href="/daily-quiz"
+                        className="inline-flex items-center gap-2 rounded-xl border border-amber-300/50 bg-amber-500/20 px-5 py-3 text-xs font-extrabold text-amber-200 transition hover:bg-amber-500/30"
+                      >
+                        <Zap className="h-4 w-4" /> Daily 50-Q Quiz
+                      </Link>
                       <Link
                         href="/practice"
                         className="inline-flex items-center gap-2 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-5 py-3 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25"
@@ -2122,6 +2166,9 @@ function StudentDashboardContent() {
                   />
                 </section>
 
+                {/* Unified Daily 50-Q Quiz & Live Exams Report */}
+                <DailyQuizReportCard liveResults={data.results} />
+
                 {/* Visual Score / Accuracy / Speed Progress Chart */}
                 {data.results.length > 0 && <ProgressChart results={data.results} />}
 
@@ -2283,6 +2330,9 @@ function StudentDashboardContent() {
                 </section>
               </div>
             )}
+
+            {/* ============ TAB: LIVE CLASSES ============ */}
+            {activeTab === "live-classes" && <LiveClassesTab />}
 
             {/* ============ TAB: MY WALLET & REDEEM ============ */}
             {activeTab === "wallet" && (

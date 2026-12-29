@@ -65,9 +65,12 @@ export function mapSettings(row: Row): SiteSettings {
 }
 
 export function mapProfile(row: Row): SafeUser {
+  const rawRole = String(row.role ?? "student");
+  const role: UserRole =
+    rawRole === "admin" ? "admin" : rawRole === "teacher" ? "teacher" : "student";
   return {
     id: String(row.id),
-    role: (row.role === "admin" ? "admin" : "student") as UserRole,
+    role,
     name: String(row.name ?? ""),
     email: String(row.email ?? ""),
     mobile: String(row.mobile ?? ""),
@@ -83,6 +86,13 @@ export function mapProfile(row: Row): SafeUser {
     payoutUpiId: row.payout_upi_id ? String(row.payout_upi_id) : undefined,
     payoutUpiHolder: row.payout_upi_holder ? String(row.payout_upi_holder) : undefined,
     payoutUpiUpdatedAt: row.payout_upi_updated_at ? String(row.payout_upi_updated_at) : undefined,
+    subjectSpecialty: row.subject_specialty ? String(row.subject_specialty) : undefined,
+    bio: row.bio ? String(row.bio) : undefined,
+    qualification: row.qualification ? String(row.qualification) : undefined,
+    experienceYears:
+      row.experience_years !== null && row.experience_years !== undefined
+        ? Number(row.experience_years)
+        : undefined,
     createdAt: String(row.created_at ?? new Date().toISOString()),
   };
 }

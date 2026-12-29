@@ -6,6 +6,16 @@ import { useRouter } from "next/navigation";
 import { GraduationCap, Loader2, LogIn } from "lucide-react";
 import { Navbar, clearAuthCache, fetchCurrentUser } from "@/components/Navbar";
 
+function getSafeNextPath(role: string): string {
+  if (typeof window !== "undefined") {
+    const next = new URLSearchParams(window.location.search).get("next");
+    if (next && next.startsWith("/") && !next.startsWith("//")) return next;
+  }
+  if (role === "admin") return "/admin";
+  if (role === "teacher") return "/teacher";
+  return "/dashboard";
+}
+
 export default function UnifiedLoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
@@ -18,8 +28,7 @@ export default function UnifiedLoginPage() {
     let active = true;
     fetchCurrentUser().then((u) => {
       if (!active || !u) return;
-      if (u.role === "admin") router.replace("/admin");
-      else if (u.role === "student") router.replace("/dashboard");
+      router.replace(getSafeNextPath(u.role));
     });
     return () => {
       active = false;
@@ -42,11 +51,7 @@ export default function UnifiedLoginPage() {
         return;
       }
       clearAuthCache();
-      if (data.user.role === "admin") {
-        router.push("/admin");
-      } else {
-        router.push("/dashboard");
-      }
+      router.push(getSafeNextPath(data.user.role));
     } catch {
       setError("Network error. Please try again.");
     } finally {

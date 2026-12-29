@@ -17,7 +17,7 @@ export interface SiteFooterProps {
 
 const PLATFORM_LINKS = [
   { href: "/exams", label: "All Exams & Syllabus" },
-  { href: "/daily-quiz", label: "Daily 5-Q Challenge" },
+  { href: "/daily-quiz", label: "Daily 50-Q SSC Quiz" },
   { href: "/practice", label: "Free Practice Mock" },
   { href: "/guides", label: "Exam Prep Guides" },
   { href: "/faq", label: "FAQ" },

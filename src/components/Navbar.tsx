@@ -123,10 +123,20 @@ export function Navbar({
         <div className="hidden items-center gap-2.5 md:flex">
           {user ? (
             <Link
-              href={user.role === "admin" ? "/admin" : "/dashboard"}
+              href={
+                user.role === "admin"
+                  ? "/admin"
+                  : user.role === "teacher"
+                    ? "/teacher"
+                    : "/dashboard"
+              }
               className="rounded-xl bg-[#2B4EFF] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1E38CC]"
             >
-              {user.role === "admin" ? "Admin Portal" : "My Dashboard"}
+              {user.role === "admin"
+                ? "Admin Portal"
+                : user.role === "teacher"
+                  ? "Teacher Portal"
+                  : "My Dashboard"}
             </Link>
           ) : (
             <>
@@ -186,11 +196,21 @@ export function Navbar({
             <div className="mt-2 flex gap-2 border-t border-slate-500/20 pt-3">
               {user ? (
                 <Link
-                  href={user.role === "admin" ? "/admin" : "/dashboard"}
+                  href={
+                    user.role === "admin"
+                      ? "/admin"
+                      : user.role === "teacher"
+                        ? "/teacher"
+                        : "/dashboard"
+                  }
                   onClick={() => setMobileOpen(false)}
                   className="flex-1 rounded-xl bg-[#2B4EFF] py-2.5 text-center text-sm font-semibold text-white"
                 >
-                  {user.role === "admin" ? "Admin Portal" : "My Dashboard"}
+                  {user.role === "admin"
+                    ? "Admin Portal"
+                    : user.role === "teacher"
+                      ? "Teacher Portal"
+                      : "My Dashboard"}
                 </Link>
               ) : (
                 <>

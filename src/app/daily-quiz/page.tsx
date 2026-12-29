@@ -2,23 +2,79 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
-import { getDailyQuizQuestions, getIstDateKey } from "@/lib/daily-quiz";
+import { getSession } from "@/lib/session";
+import { getUserById } from "@/lib/repo";
+import {
+  DAILY_QUIZ_DURATION_SECONDS,
+  DAILY_QUIZ_POOL_LABEL,
+  getDailyQuizQuestionsWithCustomBank,
+  getIstDateKey,
+  getNextIstMidnightIso,
+  type DailyQuizQuestion,
+  type DailyQuizSection,
+} from "@/lib/daily-quiz";
+import type { OptionKey } from "@/lib/types";
 import { buildPageMetadata, getConfiguredSiteUrl, SEO_CONFIG } from "@/lib/seo";
 import { Navbar } from "@/components/Navbar";
 import { SiteFooter } from "@/components/SiteFooter";
 import { DailyQuizClient } from "@/components/DailyQuizClient";
 
 export const metadata: Metadata = buildPageMetadata({
-  title: "Daily Free 5-Question Aptitude, Reasoning & GK Quiz",
+  title: "Daily Free 50-Question SSC CGL Quiz — Reasoning, GK, Science & Current Affairs",
   description:
-    "Play today's free 2-minute daily quiz with 5 fresh Aptitude, Reasoning, GK & CS/SQL MCQs. Build your streak, check explanations, and climb today's leaderboard.",
+    "Auto-updated every 24 hours at midnight IST with 50 fresh SSC CGL-pattern MCQs across Reasoning, GK, General Science & Current Affairs. Instant section-wise analytics & solutions.",
   path: "/daily-quiz",
 });
 
 async function DailyQuizContent() {
   await connection();
   const dateKey = getIstDateKey();
-  const questions = getDailyQuizQuestions(dateKey);
+  const nextResetAtIso = getNextIstMidnightIso();
+
+  let customPool: DailyQuizQuestion[] = [];
+  try {
+    const sb = getSupabaseAdmin();
+    const { data, error } = await sb
+      .from("daily_quiz_bank")
+      .select("id, topic, text, option_a, option_b, option_c, option_d, correct_option, explanation")
+      .eq("active", true)
+      .limit(2000);
+    if (!error && data) {
+      customPool = data.map((r) => ({
+        id: `db-${r.id}`,
+        topic: r.topic as DailyQuizSection,
+        text: String(r.text ?? ""),
+        options: {
+          A: String(r.option_a ?? ""),
+          B: String(r.option_b ?? ""),
+          C: String(r.option_c ?? ""),
+          D: String(r.option_d ?? ""),
+        },
+        correctOption: String(r.correct_option ?? "A") as OptionKey,
+        explanation: String(r.explanation ?? ""),
+      }));
+    }
+  } catch {
+    customPool = [];
+  }
+
+  const questions = getDailyQuizQuestionsWithCustomBank(dateKey, customPool);
+
+  let initialUser: { name: string; college: string } | null = null;
+  try {
+    const session = await getSession();
+    if (session) {
+      const profile = await getUserById(session.userId);
+      if (profile) {
+        initialUser = {
+          name: profile.name,
+          college: profile.college ?? "",
+        };
+      }
+    }
+  } catch {
+    initialUser = null;
+  }
 
   let leaderboard: {
     id: string;
@@ -43,7 +99,7 @@ async function DailyQuizContent() {
         playerName: String(r.player_name ?? "Student"),
         college: String(r.college ?? "—"),
         score: Number(r.score ?? 0),
-        timeSeconds: Number(r.time_seconds ?? 120),
+        timeSeconds: Number(r.time_seconds ?? DAILY_QUIZ_DURATION_SECONDS),
       }));
     }
   } catch {
@@ -54,9 +110,9 @@ async function DailyQuizContent() {
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "Quiz",
-    name: `Daily 5-Question Challenge (${dateKey}) — ${SEO_CONFIG.siteName}`,
-    about: "Aptitude, Logical Reasoning, General Knowledge & Computer Science",
-    educationalLevel: "College / Competitive Exams",
+    name: `Daily 50-Question SSC CGL Challenge (${dateKey}) — ${SEO_CONFIG.siteName}`,
+    about: "Reasoning, General Knowledge, General Science & Current Affairs",
+    educationalLevel: "SSC CGL / Competitive Exams",
     url: `${siteUrl}/daily-quiz`,
   };
 
@@ -71,14 +127,14 @@ async function DailyQuizContent() {
       <section className="bg-[#060B18] text-white">
         <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
           <p className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
-            Free Daily Practice • No Login Required
+            {DAILY_QUIZ_POOL_LABEL} Question Pool • Auto-Updated Every 24 Hours (00:00 IST)
           </p>
           <h1 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-4xl">
-            Daily 5-Question Aptitude &amp; GK Challenge
+            Daily 50-Question Reasoning, GK, Science &amp; Current Affairs Quiz
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-slate-300">
-            Spend 2 minutes every day sharpening your speed across Aptitude, Reasoning, General
-            Knowledge, and CS/SQL — with instant step-by-step solutions and streak tracking.
+            50 balanced advance-level MCQs refreshed daily — 35-minute timer, section-wise accuracy
+            breakdown, full explanations, and automatic day-by-day profile tracking.
           </p>
         </div>
       </section>
@@ -88,6 +144,9 @@ async function DailyQuizContent() {
           dateKey={dateKey}
           questions={questions}
           initialLeaderboard={leaderboard}
+          durationSeconds={DAILY_QUIZ_DURATION_SECONDS}
+          nextResetAtIso={nextResetAtIso}
+          initialUser={initialUser}
         />
       </main>
 
@@ -101,7 +160,7 @@ export default function DailyQuizPage() {
     <Suspense
       fallback={
         <div className="flex min-h-screen items-center justify-center bg-[#F7F8FC] text-sm font-semibold text-slate-500">
-          Loading daily quiz...
+          Loading daily 50-question quiz...
         </div>
       }
     >
