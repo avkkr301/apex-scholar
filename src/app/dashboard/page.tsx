@@ -224,12 +224,14 @@ function StudentDashboardContent() {
     if (!res.ok) {
       throw new Error(json?.error ?? "Failed to load dashboard data.");
     }
-    if (json.user?.role === "admin") {
-      router.push("/admin");
+    if (json.redirectTo === "/admin" || json.user?.role === "admin") {
+      clearAuthCache();
+      router.replace("/admin");
       return null;
     }
-    if (json.user?.role === "teacher") {
-      router.push("/teacher");
+    if (json.redirectTo === "/teacher" || json.user?.role === "teacher") {
+      clearAuthCache();
+      router.replace("/teacher");
       return null;
     }
     return json as DashboardData;

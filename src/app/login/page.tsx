@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { GraduationCap, Loader2, LogIn } from "lucide-react";
-import { Navbar, clearAuthCache, fetchCurrentUser } from "@/components/Navbar";
+import { Navbar, clearAuthCache } from "@/components/Navbar";
 
 function getSafeNextPath(role: string): string {
   if (typeof window !== "undefined") {
@@ -23,13 +23,17 @@ export default function UnifiedLoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // If already logged in, auto-redirect based on role
+  // If already logged in, fetch FRESH role from server (never trust 15s nav cache!)
   useEffect(() => {
     let active = true;
-    fetchCurrentUser().then((u) => {
-      if (!active || !u) return;
-      router.replace(getSafeNextPath(u.role));
-    });
+    clearAuthCache();
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (!active || !d?.user) return;
+        router.replace(getSafeNextPath(String(d.user.role)));
+      })
+      .catch(() => null);
     return () => {
       active = false;
     };

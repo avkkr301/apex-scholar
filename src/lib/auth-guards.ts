@@ -40,7 +40,22 @@ export async function requireTeacher(): Promise<
   if (!session) {
     return { error: NextResponse.json({ error: "Teacher login required" }, { status: 401 }) };
   }
-  if (session.role !== "teacher" && session.role !== "admin") {
+
+  // Always check live role in DB if cookie isn't already teacher/admin (prevents stale student cookie conflicts!)
+  let effectiveRole = session.role;
+  if (effectiveRole !== "teacher" && effectiveRole !== "admin") {
+    try {
+      const { getUserById } = await import("./repo");
+      const profile = await getUserById(session.userId);
+      if (profile && (profile.role === "teacher" || profile.role === "admin")) {
+        effectiveRole = profile.role;
+      }
+    } catch {
+      // fall through to 403
+    }
+  }
+
+  if (effectiveRole !== "teacher" && effectiveRole !== "admin") {
     return {
       error: NextResponse.json(
         { error: "Forbidden: Teacher or Admin access only" },
@@ -48,7 +63,7 @@ export async function requireTeacher(): Promise<
       ),
     };
   }
-  if (session.role === "teacher") {
+  if (effectiveRole === "teacher") {
     const active = await isAuthUserActive(session.userId);
     if (!active) {
       return {
@@ -59,7 +74,7 @@ export async function requireTeacher(): Promise<
       };
     }
   }
-  return { session };
+  return { session: { ...session, role: effectiveRole } };
 }
 
 export async function requireAdmin(): Promise<

@@ -18,9 +18,20 @@ export async function GET() {
   if (error) return error;
 
   try {
-    const [user, settings, myRegs, allExams, myAttempts, myResults, walletSummary] =
+    // Immediately short-circuit non-student roles (no student data fetched for teachers/admins!)
+    const earlyUser = await getUserById(session.userId);
+    if (!earlyUser) {
+      return NextResponse.json({ error: "User not found" }, { status: 404 });
+    }
+    if (earlyUser.role === "admin") {
+      return jsonNoStore({ user: earlyUser, redirectTo: "/admin" });
+    }
+    if (earlyUser.role === "teacher") {
+      return jsonNoStore({ user: earlyUser, redirectTo: "/teacher" });
+    }
+
+    const [settings, myRegs, allExams, myAttempts, myResults, walletSummary] =
       await Promise.all([
-        getUserById(session.userId),
         getSettings(),
         listRegistrations({ userId: session.userId }),
         listExams(),
@@ -28,10 +39,7 @@ export async function GET() {
         listResults({ userId: session.userId }),
         getUserWalletSummary(session.userId).catch(() => null),
       ]);
-
-    if (!user) {
-      return NextResponse.json({ error: "User not found" }, { status: 404 });
-    }
+    const user = earlyUser;
 
     const examMap = new Map(allExams.map((e) => [e.id, e]));
     const myExamIds = [...new Set(myRegs.map((r) => r.examId))];
