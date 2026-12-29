@@ -23,6 +23,17 @@ const updateSchema = z.object({
     .refine((v) => v === "" || /^https?:\/\//i.test(v), "Image URL must start with http:// or https://")
     .nullable()
     .optional(),
+  textHi: z.string().trim().max(2000).nullable().optional(),
+  optionsHi: z
+    .object({
+      A: z.string().trim().max(500).optional(),
+      B: z.string().trim().max(500).optional(),
+      C: z.string().trim().max(500).optional(),
+      D: z.string().trim().max(500).optional(),
+    })
+    .nullable()
+    .optional(),
+  explanationHi: z.string().trim().max(1000).nullable().optional(),
 });
 
 export async function PUT(

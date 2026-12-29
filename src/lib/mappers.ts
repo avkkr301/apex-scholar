@@ -167,6 +167,16 @@ export function mapSampleLeaderboard(row: Row): SampleLeaderboard {
 }
 
 export function mapQuestion(row: Row): Question {
+  const optAHi = row.option_a_hi ? String(row.option_a_hi).trim() : "";
+  const optBHi = row.option_b_hi ? String(row.option_b_hi).trim() : "";
+  const optCHi = row.option_c_hi ? String(row.option_c_hi).trim() : "";
+  const optDHi = row.option_d_hi ? String(row.option_d_hi).trim() : "";
+  const optionsHi: Partial<Record<OptionKey, string>> = {};
+  if (optAHi) optionsHi.A = optAHi;
+  if (optBHi) optionsHi.B = optBHi;
+  if (optCHi) optionsHi.C = optCHi;
+  if (optDHi) optionsHi.D = optDHi;
+
   return {
     id: String(row.id),
     examId: String(row.exam_id),
@@ -182,6 +192,9 @@ export function mapQuestion(row: Row): Question {
     marks: Number(row.marks ?? 4),
     explanation: row.explanation ? String(row.explanation) : undefined,
     imageUrl: row.image_url ? String(row.image_url) : undefined,
+    textHi: row.text_hi ? String(row.text_hi) : undefined,
+    optionsHi: Object.keys(optionsHi).length > 0 ? optionsHi : undefined,
+    explanationHi: row.explanation_hi ? String(row.explanation_hi) : undefined,
     createdAt: String(row.created_at ?? new Date().toISOString()),
   };
 }

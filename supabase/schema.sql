@@ -1183,6 +1183,15 @@ ALTER TABLE public.registrations
 ALTER TABLE public.questions
   ADD COLUMN IF NOT EXISTS image_url TEXT;
 
+-- Optional Hindi bilingual fields (EN | हिंदी toggle during exams & review)
+ALTER TABLE public.questions
+  ADD COLUMN IF NOT EXISTS text_hi TEXT,
+  ADD COLUMN IF NOT EXISTS option_a_hi TEXT,
+  ADD COLUMN IF NOT EXISTS option_b_hi TEXT,
+  ADD COLUMN IF NOT EXISTS option_c_hi TEXT,
+  ADD COLUMN IF NOT EXISTS option_d_hi TEXT,
+  ADD COLUMN IF NOT EXISTS explanation_hi TEXT;
+
 CREATE TABLE IF NOT EXISTS public.daily_quiz_scores (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   quiz_date DATE NOT NULL,

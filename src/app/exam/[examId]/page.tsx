@@ -12,6 +12,7 @@ import {
   Clock,
   Flag,
   Keyboard,
+  Languages,
   LayoutGrid,
   Loader2,
   Lock,
@@ -182,6 +183,7 @@ export default function ExamArenaPage() {
   // Comfort & productivity state
   const [fontScale, setFontScale] = useState<0 | 1 | 2>(1);
   const [darkMode, setDarkMode] = useState(false);
+  const [examLang, setExamLang] = useState<"en" | "hi">("en");
   const [toolsOpen, setToolsOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [timerToast, setTimerToast] = useState<string | null>(null);
@@ -218,7 +220,30 @@ export default function ExamArenaPage() {
     setFsSupported(Boolean(document.documentElement.requestFullscreen));
     setScreenOk(window.innerWidth >= 640);
     setIsOnline(navigator.onLine);
+    try {
+      const savedLang = localStorage.getItem("exam_lang_pref");
+      if (savedLang === "hi" || savedLang === "en") setExamLang(savedLang);
+    } catch {
+      // ignore
+    }
   }, []);
+
+  const hasBilingualQuestions = useMemo(
+    () =>
+      (data?.questions ?? []).some((q) =>
+        Boolean(q.textHi || (q.optionsHi && Object.keys(q.optionsHi).length > 0))
+      ),
+    [data?.questions]
+  );
+
+  const toggleExamLang = (lang: "en" | "hi") => {
+    setExamLang(lang);
+    try {
+      localStorage.setItem("exam_lang_pref", lang);
+    } catch {
+      // ignore
+    }
+  };
 
   // Track time spent per question (saved locally for post-exam self-analysis)
   useEffect(() => {
@@ -1202,6 +1227,38 @@ export default function ExamArenaPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {/* Live EN | हिंदी Bilingual Toggle */}
+            {hasBilingualQuestions && (
+              <div
+                className="inline-flex items-center rounded-xl border border-amber-400/40 bg-white/10 p-0.5"
+                title="Switch Question Language (English / Hindi)"
+              >
+                <Languages className="ml-1.5 mr-0.5 h-3.5 w-3.5 text-amber-300" />
+                <button
+                  type="button"
+                  onClick={() => toggleExamLang("en")}
+                  className={`rounded-lg px-2 py-1 text-[11px] font-extrabold transition ${
+                    examLang === "en"
+                      ? "bg-white text-[#0B1221]"
+                      : "text-slate-300 hover:text-white"
+                  }`}
+                >
+                  EN
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleExamLang("hi")}
+                  className={`rounded-lg px-2 py-1 text-[11px] font-extrabold transition ${
+                    examLang === "hi"
+                      ? "bg-amber-400 text-[#0B1221]"
+                      : "text-slate-300 hover:text-white"
+                  }`}
+                >
+                  हिंदी
+                </button>
+              </div>
+            )}
+
             {/* Font size toggle */}
             <div className="hidden items-center rounded-xl border border-white/15 bg-white/5 p-0.5 sm:flex">
               {(["A-", "A", "A+"] as const).map((label, idx) => (
@@ -1346,7 +1403,15 @@ export default function ExamArenaPage() {
             </div>
 
             <div className={`mt-6 font-bold leading-relaxed ${qTextSize}`}>
-              {renderFormattedText(currentQ.text, darkMode)}
+              {examLang === "hi" && !currentQ.textHi && hasBilingualQuestions && (
+                <span className="mb-2 inline-block rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
+                  Hindi translation not added for this question — showing English
+                </span>
+              )}
+              {renderFormattedText(
+                examLang === "hi" && currentQ.textHi ? currentQ.textHi : currentQ.text,
+                darkMode
+              )}
             </div>
 
             {currentQ.imageUrl && (
@@ -1399,7 +1464,12 @@ export default function ExamArenaPage() {
                         fontScale === 2 ? "text-base" : "text-sm"
                       }`}
                     >
-                      {renderFormattedText(currentQ.options[canonicalKey], darkMode)}
+                      {renderFormattedText(
+                        examLang === "hi" && currentQ.optionsHi?.[canonicalKey]
+                          ? currentQ.optionsHi[canonicalKey]!
+                          : currentQ.options[canonicalKey],
+                        darkMode
+                      )}
                     </span>
                   </button>
                 );

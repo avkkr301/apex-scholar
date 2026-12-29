@@ -597,6 +597,9 @@ export async function addQuestions(
     marks: number;
     explanation?: string;
     imageUrl?: string;
+    textHi?: string;
+    optionsHi?: Partial<Record<OptionKey, string>>;
+    explanationHi?: string;
   }[]
 ): Promise<Question[]> {
   const sb = getSupabaseAdmin();
@@ -616,11 +619,41 @@ export async function addQuestions(
       marks: item.marks,
       explanation: item.explanation || null,
       image_url: item.imageUrl?.trim() || null,
+      text_hi: item.textHi?.trim() || null,
+      option_a_hi: item.optionsHi?.A?.trim() || null,
+      option_b_hi: item.optionsHi?.B?.trim() || null,
+      option_c_hi: item.optionsHi?.C?.trim() || null,
+      option_d_hi: item.optionsHi?.D?.trim() || null,
+      explanation_hi: item.explanationHi?.trim() || null,
     };
   });
   let { data, error } = await sb.from("questions").insert(rows).select("*");
-  if (error && error.message?.includes("image_url")) {
-    for (const r of rows) delete r.image_url;
+  const optionalCols = [
+    "image_url",
+    "text_hi",
+    "option_a_hi",
+    "option_b_hi",
+    "option_c_hi",
+    "option_d_hi",
+    "explanation_hi",
+  ];
+  for (let attempt = 0; attempt < 3 && error; attempt++) {
+    const msg = error.message ?? "";
+    const hasMissingImage = msg.includes("image_url");
+    const hasMissingHindi =
+      msg.includes("text_hi") ||
+      msg.includes("option_a_hi") ||
+      msg.includes("option_b_hi") ||
+      msg.includes("option_c_hi") ||
+      msg.includes("option_d_hi") ||
+      msg.includes("explanation_hi");
+    if (!hasMissingImage && !hasMissingHindi) break;
+    for (const r of rows) {
+      if (hasMissingImage) delete r.image_url;
+      if (hasMissingHindi) {
+        for (const col of optionalCols.slice(1)) delete r[col];
+      }
+    }
     const retry = await sb.from("questions").insert(rows).select("*");
     data = retry.data;
     error = retry.error;
@@ -639,6 +672,9 @@ export async function updateQuestion(
     marks: number;
     explanation?: string;
     imageUrl?: string | null;
+    textHi?: string | null;
+    optionsHi?: Partial<Record<OptionKey, string>> | null;
+    explanationHi?: string | null;
   }>
 ): Promise<Question | null> {
   const sb = getSupabaseAdmin();
@@ -654,6 +690,16 @@ export async function updateQuestion(
   if (patch.marks !== undefined) row.marks = patch.marks;
   if (patch.explanation !== undefined) row.explanation = patch.explanation || null;
   if (patch.imageUrl !== undefined) row.image_url = patch.imageUrl?.trim() || null;
+  if (patch.textHi !== undefined) row.text_hi = patch.textHi?.trim() || null;
+  if (patch.optionsHi !== undefined) {
+    row.option_a_hi = patch.optionsHi?.A?.trim() || null;
+    row.option_b_hi = patch.optionsHi?.B?.trim() || null;
+    row.option_c_hi = patch.optionsHi?.C?.trim() || null;
+    row.option_d_hi = patch.optionsHi?.D?.trim() || null;
+  }
+  if (patch.explanationHi !== undefined) {
+    row.explanation_hi = patch.explanationHi?.trim() || null;
+  }
 
   let { data, error } = await sb
     .from("questions")
@@ -662,8 +708,26 @@ export async function updateQuestion(
     .eq("exam_id", examId)
     .select("*")
     .maybeSingle();
-  if (error && error.message?.includes("image_url")) {
-    delete row.image_url;
+  for (let attempt = 0; attempt < 3 && error; attempt++) {
+    const msg = error.message ?? "";
+    const hasMissingImage = msg.includes("image_url");
+    const hasMissingHindi =
+      msg.includes("text_hi") ||
+      msg.includes("option_a_hi") ||
+      msg.includes("option_b_hi") ||
+      msg.includes("option_c_hi") ||
+      msg.includes("option_d_hi") ||
+      msg.includes("explanation_hi");
+    if (!hasMissingImage && !hasMissingHindi) break;
+    if (hasMissingImage) delete row.image_url;
+    if (hasMissingHindi) {
+      delete row.text_hi;
+      delete row.option_a_hi;
+      delete row.option_b_hi;
+      delete row.option_c_hi;
+      delete row.option_d_hi;
+      delete row.explanation_hi;
+    }
     const retry = await sb
       .from("questions")
       .update(row)
@@ -778,6 +842,10 @@ export async function copyQuestionsFromExam(
       correctOption: q.correctOption,
       marks: override ?? q.marks,
       explanation: q.explanation,
+      imageUrl: q.imageUrl,
+      textHi: q.textHi,
+      optionsHi: q.optionsHi,
+      explanationHi: q.explanationHi,
     }))
   );
 }
@@ -1096,6 +1164,9 @@ export async function gradeExamAndSaveResultsInDb(examId: string): Promise<ExamR
         maxMarks: q.marks,
         explanation: q.explanation,
         ...(q.imageUrl ? { imageUrl: q.imageUrl } : {}),
+        ...(q.textHi ? { textHi: q.textHi } : {}),
+        ...(q.optionsHi ? { optionsHi: q.optionsHi } : {}),
+        ...(q.explanationHi ? { explanationHi: q.explanationHi } : {}),
       };
     });
 

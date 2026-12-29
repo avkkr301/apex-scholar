@@ -113,11 +113,14 @@ export interface Question {
   marks: number;
   explanation?: string;
   imageUrl?: string;
+  textHi?: string;
+  optionsHi?: Partial<Record<OptionKey, string>>;
+  explanationHi?: string;
   order: number;
   createdAt: string;
 }
 
-export type SafeQuestion = Omit<Question, "correctOption" | "explanation">;
+export type SafeQuestion = Omit<Question, "correctOption" | "explanation" | "explanationHi">;
 
 export interface PromoCode {
   id: string;
@@ -198,6 +201,9 @@ export interface QuestionReviewItem {
   maxMarks: number;
   explanation?: string;
   imageUrl?: string;
+  textHi?: string;
+  optionsHi?: Partial<Record<OptionKey, string>>;
+  explanationHi?: string;
 }
 
 export interface ExamResult {

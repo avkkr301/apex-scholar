@@ -3,6 +3,15 @@ import { z } from "zod";
 import { addQuestions, deleteAllQuestions, getExamById, listQuestions } from "@/lib/repo";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 
+const optionalOptionsHiSchema = z
+  .object({
+    A: z.string().trim().max(500).optional(),
+    B: z.string().trim().max(500).optional(),
+    C: z.string().trim().max(500).optional(),
+    D: z.string().trim().max(500).optional(),
+  })
+  .optional();
+
 const singleQuestionSchema = z.object({
   text: z.string().trim().min(3, "Question text is required"),
   options: z.object({
@@ -20,6 +29,9 @@ const singleQuestionSchema = z.object({
     .max(1000)
     .refine((v) => v === "" || /^https?:\/\//i.test(v), "Image URL must start with http:// or https://")
     .optional(),
+  textHi: z.string().trim().max(2000).optional(),
+  optionsHi: optionalOptionsHiSchema,
+  explanationHi: z.string().trim().max(1000).optional(),
 });
 
 const bulkSchema = z.object({

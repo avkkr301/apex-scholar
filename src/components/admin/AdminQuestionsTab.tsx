@@ -1,11 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Edit3,
   ImagePlus,
+  Languages,
   Loader2,
   Plus,
   Search,
@@ -23,6 +28,254 @@ interface AdminQuestionsTabProps {
 }
 
 const OPTION_KEYS: OptionKey[] = ["A", "B", "C", "D"];
+
+interface BulkRowValidation {
+  index: number;
+  qNum: number;
+  text: string;
+  correctOption?: string;
+  hasImage: boolean;
+  hasHindi: boolean;
+  marks?: number;
+  errors: string[];
+}
+
+interface BulkValidationResult {
+  empty: boolean;
+  syntaxError: string | null;
+  items: unknown[];
+  rows: BulkRowValidation[];
+  validCount: number;
+  errorCount: number;
+  imageCount: number;
+  hindiCount: number;
+}
+
+interface UploadedAsset {
+  url: string;
+  name: string;
+  uploadedAt: number;
+}
+
+function validateBulkJson(raw: string): BulkValidationResult {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return {
+      empty: true,
+      syntaxError: null,
+      items: [],
+      rows: [],
+      validCount: 0,
+      errorCount: 0,
+      imageCount: 0,
+      hindiCount: 0,
+    };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (err) {
+    return {
+      empty: false,
+      syntaxError:
+        err instanceof Error
+          ? `JSON syntax error: ${err.message}`
+          : "Invalid JSON syntax. Please check brackets, commas, and quotes.",
+      items: [],
+      rows: [],
+      validCount: 0,
+      errorCount: 0,
+      imageCount: 0,
+      hindiCount: 0,
+    };
+  }
+
+  if (!Array.isArray(parsed)) {
+    return {
+      empty: false,
+      syntaxError: "Bulk JSON must be an array ([ ... ]) of question objects.",
+      items: [],
+      rows: [],
+      validCount: 0,
+      errorCount: 0,
+      imageCount: 0,
+      hindiCount: 0,
+    };
+  }
+
+  if (parsed.length === 0) {
+    return {
+      empty: false,
+      syntaxError: "JSON array is empty. Add at least 1 question object.",
+      items: [],
+      rows: [],
+      validCount: 0,
+      errorCount: 0,
+      imageCount: 0,
+      hindiCount: 0,
+    };
+  }
+
+  if (parsed.length > 200) {
+    return {
+      empty: false,
+      syntaxError: `Maximum 200 questions per bulk import (found ${parsed.length}).`,
+      items: [],
+      rows: [],
+      validCount: 0,
+      errorCount: 0,
+      imageCount: 0,
+      hindiCount: 0,
+    };
+  }
+
+  const rows: BulkRowValidation[] = parsed.map((entry, idx) => {
+    const qNum = idx + 1;
+    const errors: string[] = [];
+
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return {
+        index: idx,
+        qNum,
+        text: "(Not an object)",
+        hasImage: false,
+        hasHindi: false,
+        errors: [`Q${qNum}: must be a JSON object { ... }`],
+      };
+    }
+
+    const obj = entry as Record<string, unknown>;
+    const textVal = typeof obj.text === "string" ? obj.text.trim() : "";
+    if (!textVal) {
+      errors.push(`Q${qNum}: missing "text"`);
+    } else if (textVal.length < 3) {
+      errors.push(`Q${qNum}: "text" must be at least 3 characters`);
+    }
+
+    const optionsObj =
+      obj.options && typeof obj.options === "object" && !Array.isArray(obj.options)
+        ? (obj.options as Record<string, unknown>)
+        : null;
+    if (!optionsObj) {
+      errors.push(`Q${qNum}: missing "options" object ({ A, B, C, D })`);
+    } else {
+      for (const k of OPTION_KEYS) {
+        const optVal = typeof optionsObj[k] === "string" ? (optionsObj[k] as string).trim() : "";
+        if (!optVal) {
+          errors.push(`Q${qNum}: missing Option ${k}`);
+        }
+      }
+    }
+
+    const correctRaw = typeof obj.correctOption === "string" ? obj.correctOption.trim() : "";
+    if (!OPTION_KEYS.includes(correctRaw as OptionKey)) {
+      errors.push(
+        `Q${qNum}: "correctOption" must be A, B, C, or D${correctRaw ? ` (got "${correctRaw}")` : ""}`
+      );
+    }
+
+    if (obj.marks !== undefined) {
+      if (typeof obj.marks !== "number" || !Number.isFinite(obj.marks) || obj.marks <= 0) {
+        errors.push(`Q${qNum}: "marks" must be a positive number`);
+      } else if (obj.marks > 100) {
+        errors.push(`Q${qNum}: "marks" cannot exceed 100`);
+      }
+    }
+
+    if (obj.explanation !== undefined && typeof obj.explanation !== "string") {
+      errors.push(`Q${qNum}: "explanation" must be text`);
+    } else if (typeof obj.explanation === "string" && obj.explanation.trim().length > 500) {
+      errors.push(`Q${qNum}: "explanation" exceeds 500 characters`);
+    }
+
+    let hasImage = false;
+    if (obj.imageUrl !== undefined) {
+      if (typeof obj.imageUrl !== "string") {
+        errors.push(`Q${qNum}: "imageUrl" must be a URL string`);
+      } else {
+        const imgTrim = obj.imageUrl.trim();
+        if (imgTrim) {
+          hasImage = true;
+          if (!/^https?:\/\//i.test(imgTrim)) {
+            errors.push(`Q${qNum}: "imageUrl" must start with http:// or https://`);
+          } else if (imgTrim.length > 1000) {
+            errors.push(`Q${qNum}: "imageUrl" exceeds 1000 characters`);
+          }
+        }
+      }
+    }
+
+    let hasHindi = false;
+    if (obj.textHi !== undefined) {
+      if (typeof obj.textHi !== "string") {
+        errors.push(`Q${qNum}: "textHi" must be text`);
+      } else if (obj.textHi.trim()) {
+        hasHindi = true;
+        if (obj.textHi.trim().length > 2000) {
+          errors.push(`Q${qNum}: "textHi" exceeds 2000 characters`);
+        }
+      }
+    }
+
+    if (obj.optionsHi !== undefined) {
+      if (!obj.optionsHi || typeof obj.optionsHi !== "object" || Array.isArray(obj.optionsHi)) {
+        errors.push(`Q${qNum}: "optionsHi" must be an object ({ A, B, C, D })`);
+      } else {
+        const hiObj = obj.optionsHi as Record<string, unknown>;
+        for (const k of OPTION_KEYS) {
+          if (hiObj[k] !== undefined) {
+            if (typeof hiObj[k] !== "string") {
+              errors.push(`Q${qNum}: "optionsHi.${k}" must be text`);
+            } else if ((hiObj[k] as string).trim()) {
+              hasHindi = true;
+              if ((hiObj[k] as string).trim().length > 500) {
+                errors.push(`Q${qNum}: "optionsHi.${k}" exceeds 500 characters`);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (obj.explanationHi !== undefined) {
+      if (typeof obj.explanationHi !== "string") {
+        errors.push(`Q${qNum}: "explanationHi" must be text`);
+      } else if (obj.explanationHi.trim()) {
+        hasHindi = true;
+        if (obj.explanationHi.trim().length > 1000) {
+          errors.push(`Q${qNum}: "explanationHi" exceeds 1000 characters`);
+        }
+      }
+    }
+
+    return {
+      index: idx,
+      qNum,
+      text: textVal || "(Missing question text)",
+      correctOption: OPTION_KEYS.includes(correctRaw as OptionKey) ? correctRaw : undefined,
+      hasImage,
+      hasHindi,
+      marks: typeof obj.marks === "number" && Number.isFinite(obj.marks) ? obj.marks : undefined,
+      errors,
+    };
+  });
+
+  const validCount = rows.filter((r) => r.errors.length === 0).length;
+  const errorCount = rows.length - validCount;
+  const imageCount = rows.filter((r) => r.hasImage).length;
+  const hindiCount = rows.filter((r) => r.hasHindi).length;
+
+  return {
+    empty: false,
+    syntaxError: null,
+    items: parsed,
+    rows,
+    validCount,
+    errorCount,
+    imageCount,
+    hindiCount,
+  };
+}
 
 export function AdminQuestionsTab({
   exams,
@@ -73,8 +326,24 @@ export function AdminQuestionsTab({
     marks: 1,
     explanation: "",
     imageUrl: "",
+    textHi: "",
+    AHi: "",
+    BHi: "",
+    CHi: "",
+    DHi: "",
+    explanationHi: "",
   });
+  const [showHindiForm, setShowHindiForm] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [bulkUploadingImage, setBulkUploadingImage] = useState(false);
+  const [bulkDragOver, setBulkDragOver] = useState(false);
+  const [bulkUploadError, setBulkUploadError] = useState<string | null>(null);
+  const [uploadedAssets, setUploadedAssets] = useState<UploadedAsset[]>([]);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const [bulkPreviewFilter, setBulkPreviewFilter] = useState<"all" | "errors" | "valid">("all");
+  const [bulkPreviewOpen, setBulkPreviewOpen] = useState(true);
+
+  const bulkValidation = useMemo(() => validateBulkJson(bulkJson), [bulkJson]);
 
   useEffect(() => {
     if (initialExamId) setSelectedExamId(initialExamId);
@@ -107,6 +376,7 @@ export function AdminQuestionsTab({
   const resetForm = (marksOverride?: number) => {
     const defaultMark = marksOverride ?? (questions[0]?.marks || examMarksInput || 1);
     setEditingId(null);
+    setShowHindiForm(false);
     setForm({
       text: "",
       A: "",
@@ -117,6 +387,12 @@ export function AdminQuestionsTab({
       marks: defaultMark,
       explanation: "",
       imageUrl: "",
+      textHi: "",
+      AHi: "",
+      BHi: "",
+      CHi: "",
+      DHi: "",
+      explanationHi: "",
     });
   };
 
@@ -127,6 +403,13 @@ export function AdminQuestionsTab({
     setError(null);
     setMessage(null);
     try {
+      const optionsHiDraft: Partial<Record<OptionKey, string>> = {};
+      if (form.AHi.trim()) optionsHiDraft.A = form.AHi.trim();
+      if (form.BHi.trim()) optionsHiDraft.B = form.BHi.trim();
+      if (form.CHi.trim()) optionsHiDraft.C = form.CHi.trim();
+      if (form.DHi.trim()) optionsHiDraft.D = form.DHi.trim();
+      const hasAnyOptionsHi = Object.keys(optionsHiDraft).length > 0;
+
       const payload = {
         text: form.text.trim(),
         options: {
@@ -139,6 +422,18 @@ export function AdminQuestionsTab({
         marks: Number(form.marks) > 0 ? Number(form.marks) : examMarksInput || 1,
         explanation: form.explanation.trim() || undefined,
         imageUrl: form.imageUrl.trim() || (editingId ? null : undefined),
+        textHi: form.textHi.trim() || (editingId ? null : undefined),
+        optionsHi: hasAnyOptionsHi
+          ? {
+              A: form.AHi.trim(),
+              B: form.BHi.trim(),
+              C: form.CHi.trim(),
+              D: form.DHi.trim(),
+            }
+          : editingId
+            ? null
+            : undefined,
+        explanationHi: form.explanationHi.trim() || (editingId ? null : undefined),
       };
       const url = editingId
         ? `/api/admin/exams/${selectedExamId}/questions/${editingId}`
@@ -164,6 +459,10 @@ export function AdminQuestionsTab({
 
   const handleEdit = (q: Question) => {
     setEditingId(q.id);
+    const hasHindi = Boolean(
+      q.textHi || q.explanationHi || (q.optionsHi && Object.keys(q.optionsHi).length > 0)
+    );
+    setShowHindiForm(hasHindi);
     setForm({
       text: q.text,
       A: q.options.A,
@@ -174,6 +473,12 @@ export function AdminQuestionsTab({
       marks: q.marks,
       explanation: q.explanation ?? "",
       imageUrl: q.imageUrl ?? "",
+      textHi: q.textHi ?? "",
+      AHi: q.optionsHi?.A ?? "",
+      BHi: q.optionsHi?.B ?? "",
+      CHi: q.optionsHi?.C ?? "",
+      DHi: q.optionsHi?.D ?? "",
+      explanationHi: q.explanationHi ?? "",
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -194,18 +499,72 @@ export function AdminQuestionsTab({
     }
   };
 
+  const uploadBulkAssetFile = async (file: File) => {
+    setBulkUploadError(null);
+    if (!file.type.startsWith("image/")) {
+      setBulkUploadError("Please upload a PNG, JPG, WEBP, or GIF image.");
+      return;
+    }
+    if (file.size > 3 * 1024 * 1024) {
+      setBulkUploadError("Image must be 3 MB or smaller.");
+      return;
+    }
+    setBulkUploadingImage(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/admin/questions/image", {
+        method: "POST",
+        body: fd,
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setBulkUploadError(json.error ?? "Failed to upload diagram.");
+        return;
+      }
+      if (json.url) {
+        setUploadedAssets((prev) => [
+          { url: String(json.url), name: file.name, uploadedAt: Date.now() },
+          ...prev.slice(0, 14),
+        ]);
+      }
+    } catch {
+      setBulkUploadError("Network error while uploading image.");
+    } finally {
+      setBulkUploadingImage(false);
+    }
+  };
+
+  const handleCopyAssetUrl = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedUrl(url);
+      window.setTimeout(() => {
+        setCopiedUrl((prev) => (prev === url ? null : prev));
+      }, 1800);
+    } catch {
+      setBulkUploadError("Could not auto-copy. Please select and copy the URL manually.");
+    }
+  };
+
   const handleBulkImport = async () => {
     setError(null);
     setMessage(null);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(bulkJson);
-    } catch {
-      setError("Invalid JSON format. Please check brackets and quotes.");
+    if (bulkValidation.empty) {
+      setError("Paste a JSON array of questions first.");
       return;
     }
-    if (!Array.isArray(parsed)) {
-      setError("Bulk JSON must be an array of question objects.");
+    if (bulkValidation.syntaxError) {
+      setError(bulkValidation.syntaxError);
+      return;
+    }
+    if (bulkValidation.errorCount > 0) {
+      const firstErr = bulkValidation.rows.find((r) => r.errors.length > 0)?.errors[0];
+      setBulkPreviewFilter("errors");
+      setBulkPreviewOpen(true);
+      setError(
+        `Please fix ${bulkValidation.errorCount} question row(s) before importing.${firstErr ? ` First issue: ${firstErr}` : ""}`
+      );
       return;
     }
     setImportingBulk(true);
@@ -214,7 +573,7 @@ export function AdminQuestionsTab({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          bulk: parsed,
+          bulk: bulkValidation.items,
           ...(bulkOverrideEnabled && bulkOverrideMarks > 0
             ? { overrideMarks: Number(bulkOverrideMarks) }
             : {}),
@@ -227,6 +586,7 @@ export function AdminQuestionsTab({
       }
       setBulkOpen(false);
       setBulkJson("");
+      setBulkPreviewFilter("all");
       setMessage(`Imported ${json.addedCount} questions successfully!`);
       await loadQuestions(selectedExamId);
       onChanged();
@@ -688,6 +1048,78 @@ export function AdminQuestionsTab({
             </div>
           </div>
 
+          {/* Optional Hindi Translation (Bilingual EN | हिंदी) */}
+          <div className="rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-3.5">
+            <button
+              type="button"
+              onClick={() => setShowHindiForm((v) => !v)}
+              className="flex w-full items-center justify-between gap-2 text-left"
+            >
+              <span className="inline-flex items-center gap-2 text-xs font-extrabold text-[#1E38CC]">
+                <Languages className="h-4 w-4" />
+                Hindi Translation (Optional — EN | हिंदी toggle)
+                {(form.textHi || form.AHi || form.BHi || form.CHi || form.DHi || form.explanationHi) && (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                    Added
+                  </span>
+                )}
+              </span>
+              {showHindiForm ? (
+                <ChevronUp className="h-4 w-4 text-[#2B4EFF]" />
+              ) : (
+                <ChevronDown className="h-4 w-4 text-[#2B4EFF]" />
+              )}
+            </button>
+
+            {showHindiForm && (
+              <div className="mt-3 space-y-3 border-t border-indigo-100 pt-3">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    Question Text in Hindi <span className="font-normal text-slate-400">(textHi)</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={form.textHi}
+                    onChange={(e) => setForm((f) => ({ ...f, textHi: e.target.value }))}
+                    placeholder="हिंदी में प्रश्न लिखें..."
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm outline-none focus:border-[#2B4EFF]"
+                  />
+                </div>
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  {OPTION_KEYS.map((key) => {
+                    const fieldKey = `${key}Hi` as "AHi" | "BHi" | "CHi" | "DHi";
+                    return (
+                      <div key={key}>
+                        <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                          Option {key} (Hindi)
+                        </label>
+                        <input
+                          type="text"
+                          value={form[fieldKey]}
+                          onChange={(e) => setForm((f) => ({ ...f, [fieldKey]: e.target.value }))}
+                          placeholder={`विकल्प ${key}`}
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-[#2B4EFF]"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                    Explanation in Hindi <span className="font-normal text-slate-400">(explanationHi — optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={form.explanationHi}
+                    onChange={(e) => setForm((f) => ({ ...f, explanationHi: e.target.value }))}
+                    placeholder="वैकल्पिक हिंदी व्याख्या..."
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-[#2B4EFF]"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
           <button
             type="submit"
             disabled={saving || !selectedExamId}
@@ -727,6 +1159,11 @@ export function AdminQuestionsTab({
                   {q.text}
                 </p>
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {(q.textHi || (q.optionsHi && Object.keys(q.optionsHi).length > 0)) && (
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 border border-amber-200">
+                      <Languages className="h-3 w-3" /> HI
+                    </span>
+                  )}
                   <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-[#2B4EFF]">
                     {q.marks}m
                   </span>
@@ -779,9 +1216,20 @@ export function AdminQuestionsTab({
                   );
                 })}
               </div>
+              {q.textHi && (
+                <p className="mt-1.5 rounded-lg bg-amber-50/70 px-2.5 py-1.5 text-xs font-semibold text-amber-950 border border-amber-100">
+                  <span className="mr-1.5 text-[10px] font-extrabold uppercase text-amber-700">HI:</span>
+                  {q.textHi}
+                </p>
+              )}
               {q.explanation && (
                 <p className="mt-2 text-xs text-slate-500">
                   <strong>Explanation:</strong> {q.explanation}
+                </p>
+              )}
+              {q.explanationHi && (
+                <p className="mt-1 text-xs text-slate-500">
+                  <strong>व्याख्या (HI):</strong> {q.explanationHi}
                 </p>
               )}
             </div>
@@ -820,78 +1268,403 @@ export function AdminQuestionsTab({
 
       {/* Bulk JSON Import Modal */}
       {bulkOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-2xl rounded-3xl bg-white p-6 shadow-2xl">
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-lg font-extrabold text-[#0B1221]">Bulk Import Questions (JSON)</h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/70 p-3 backdrop-blur-sm sm:p-4">
+          <div className="flex max-h-[92vh] w-full max-w-4xl flex-col rounded-3xl bg-white shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div>
+                <h3 className="text-lg font-extrabold text-[#0B1221]">
+                  Bulk Import Questions (JSON)
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Supports optional <code className="font-mono text-[11px]">imageUrl</code> diagrams &amp; Hindi bilingual fields (<code className="font-mono text-[11px]">textHi</code>, <code className="font-mono text-[11px]">optionsHi</code>, <code className="font-mono text-[11px]">explanationHi</code>).
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setBulkOpen(false)}
-                className="rounded-xl bg-slate-100 p-2"
+                className="rounded-xl bg-slate-100 p-2 hover:bg-slate-200"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="text-xs text-slate-500">
-              Paste a JSON array of questions. <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-700">imageUrl</code> is optional (must be an <code className="font-mono text-[11px]">http://</code> or <code className="font-mono text-[11px]">https://</code> link):
-            </p>
-            <pre className="mt-2 overflow-x-auto rounded-xl bg-slate-900 p-3 font-mono text-[11px] text-emerald-300">
+
+            <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+              {/* Quick Drag-and-Drop Image Upload & Copy URL Tool */}
+              <div className="rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#1E38CC]">
+                    <ImagePlus className="h-4 w-4" />
+                    Quick Diagram Uploader — Upload &amp; Copy HTTPS URL
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    PNG / JPG / WEBP / GIF • Max 3 MB
+                  </span>
+                </div>
+
+                <label
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setBulkDragOver(true);
+                  }}
+                  onDragLeave={() => setBulkDragOver(false)}
+                  onDrop={async (e) => {
+                    e.preventDefault();
+                    setBulkDragOver(false);
+                    const file = e.dataTransfer.files?.[0];
+                    if (file) await uploadBulkAssetFile(file);
+                  }}
+                  className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-3 text-center transition ${
+                    bulkDragOver
+                      ? "border-[#2B4EFF] bg-indigo-100/70"
+                      : "border-indigo-200 bg-white hover:border-[#2B4EFF]/70 hover:bg-indigo-50/40"
+                  }`}
+                >
+                  {bulkUploadingImage ? (
+                    <span className="inline-flex items-center gap-2 text-xs font-bold text-[#2B4EFF]">
+                      <Loader2 className="h-4 w-4 animate-spin" /> Uploading to Supabase Storage...
+                    </span>
+                  ) : (
+                    <span className="text-xs font-semibold text-slate-600">
+                      <strong className="text-[#2B4EFF]">Click to choose</strong> or drag &amp; drop a diagram image here to get a ready-to-paste <code className="font-mono text-[11px]">imageUrl</code>
+                    </span>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    className="hidden"
+                    disabled={bulkUploadingImage}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (file) await uploadBulkAssetFile(file);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+
+                {bulkUploadError && (
+                  <p className="mt-2 text-[11px] font-bold text-rose-600">{bulkUploadError}</p>
+                )}
+
+                {uploadedAssets.length > 0 && (
+                  <div className="mt-2.5 space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                    {uploadedAssets.map((asset) => {
+                      const isCopied = copiedUrl === asset.url;
+                      return (
+                        <div
+                          key={`${asset.url}-${asset.uploadedAt}`}
+                          className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={asset.url}
+                            alt={asset.name}
+                            className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 bg-slate-50 object-contain"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[11px] font-bold text-[#0B1221]">
+                              {asset.name}
+                            </p>
+                            <p className="truncate font-mono text-[10px] text-slate-500">
+                              {asset.url}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyAssetUrl(asset.url)}
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
+                              isCopied
+                                ? "bg-emerald-600 text-white"
+                                : "bg-[#2B4EFF] text-white hover:bg-[#1E38CC]"
+                            }`}
+                          >
+                            {isCopied ? (
+                              <>
+                                <Check className="h-3 w-3" /> Copied!
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3" /> Copy URL
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Example Format */}
+              <div>
+                <p className="text-xs text-slate-500">
+                  Example JSON format (<code className="font-mono text-[11px]">imageUrl</code>, <code className="font-mono text-[11px]">textHi</code>, <code className="font-mono text-[11px]">optionsHi</code>, <code className="font-mono text-[11px]">explanationHi</code> are all optional):
+                </p>
+                <pre className="mt-1.5 overflow-x-auto rounded-xl bg-slate-900 p-3 font-mono text-[11px] text-emerald-300">
 {`[
   {
     "text": "What is 2 + 2 * 3?",
+    "textHi": "2 + 2 * 3 का मान क्या है?",
     "imageUrl": "https://example.com/diagram.png",
     "options": { "A": "8", "B": "12", "C": "10", "D": "6" },
+    "optionsHi": { "A": "8", "B": "12", "C": "10", "D": "6" },
     "correctOption": "A",
     "marks": 4,
-    "explanation": "Multiplication comes before addition."
+    "explanation": "Multiplication comes before addition.",
+    "explanationHi": "जोड़ से पहले गुणा किया जाता है।"
   }
 ]`}
-            </pre>
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5">
-              <label className="flex items-center gap-2 text-xs font-bold text-emerald-900 cursor-pointer">
+                </pre>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5">
+                <label className="flex items-center gap-2 text-xs font-bold text-emerald-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={bulkOverrideEnabled}
+                    onChange={(e) => setBulkOverrideEnabled(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-emerald-600"
+                  />
+                  Apply exam marks per question to all imported items:
+                </label>
                 <input
-                  type="checkbox"
-                  checked={bulkOverrideEnabled}
-                  onChange={(e) => setBulkOverrideEnabled(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-emerald-600"
+                  type="number"
+                  min={0.25}
+                  max={100}
+                  step="0.25"
+                  disabled={!bulkOverrideEnabled}
+                  value={bulkOverrideMarks}
+                  onChange={(e) => setBulkOverrideMarks(Math.max(0.25, Number(e.target.value) || 0.25))}
+                  className="w-20 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-extrabold text-[#0B1221] disabled:opacity-50"
                 />
-                Apply exam marks per question to all imported items:
-              </label>
-              <input
-                type="number"
-                min={0.25}
-                max={100}
-                step="0.25"
-                disabled={!bulkOverrideEnabled}
-                value={bulkOverrideMarks}
-                onChange={(e) => setBulkOverrideMarks(Math.max(0.25, Number(e.target.value) || 0.25))}
-                className="w-20 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-extrabold text-[#0B1221] disabled:opacity-50"
-              />
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-700">
+                    Paste JSON Array
+                  </label>
+                  {bulkJson.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkJson("");
+                        setBulkPreviewFilter("all");
+                      }}
+                      className="text-[11px] font-semibold text-slate-500 hover:text-rose-600"
+                    >
+                      Clear JSON
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  rows={8}
+                  value={bulkJson}
+                  onChange={(e) => setBulkJson(e.target.value)}
+                  placeholder="Paste JSON array here..."
+                  className={`w-full rounded-xl border p-3 font-mono text-xs outline-none transition ${
+                    bulkValidation.syntaxError || bulkValidation.errorCount > 0
+                      ? "border-rose-400 bg-rose-50/20 focus:border-rose-500"
+                      : !bulkValidation.empty
+                        ? "border-emerald-400 bg-emerald-50/20 focus:border-emerald-500"
+                        : "border-slate-300 focus:border-[#2B4EFF]"
+                  }`}
+                />
+              </div>
+
+              {/* Live Row-by-Row Validation & Pre-Import Preview */}
+              {!bulkValidation.empty && (
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-3">
+                  {bulkValidation.syntaxError ? (
+                    <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-700">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <span>{bulkValidation.syntaxError}</span>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-extrabold">
+                          <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-slate-800">
+                            {bulkValidation.rows.length} Total
+                          </span>
+                          <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-emerald-800">
+                            {bulkValidation.validCount} Valid
+                          </span>
+                          {bulkValidation.errorCount > 0 && (
+                            <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-rose-800">
+                              {bulkValidation.errorCount} With Errors
+                            </span>
+                          )}
+                          {bulkValidation.imageCount > 0 && (
+                            <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-indigo-800">
+                              {bulkValidation.imageCount} With Diagrams
+                            </span>
+                          )}
+                          {bulkValidation.hindiCount > 0 && (
+                            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-800">
+                              {bulkValidation.hindiCount} Bilingual (HI)
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setBulkPreviewOpen((v) => !v)}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-[#0B1221]"
+                        >
+                          {bulkPreviewOpen ? "Hide Preview" : "Show Preview"}
+                          {bulkPreviewOpen ? (
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
+
+                      {bulkPreviewOpen && (
+                        <>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(
+                              [
+                                { id: "all", label: `All (${bulkValidation.rows.length})` },
+                                { id: "errors", label: `Errors (${bulkValidation.errorCount})` },
+                                { id: "valid", label: `Valid (${bulkValidation.validCount})` },
+                              ] as const
+                            ).map((tab) => (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setBulkPreviewFilter(tab.id)}
+                                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                                  bulkPreviewFilter === tab.id
+                                    ? tab.id === "errors"
+                                      ? "bg-rose-600 text-white"
+                                      : "bg-[#0B1221] text-white"
+                                    : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                                }`}
+                              >
+                                {tab.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                            {bulkValidation.rows
+                              .filter((row) => {
+                                if (bulkPreviewFilter === "errors") return row.errors.length > 0;
+                                if (bulkPreviewFilter === "valid") return row.errors.length === 0;
+                                return true;
+                              })
+                              .map((row) => {
+                                const hasErr = row.errors.length > 0;
+                                return (
+                                  <div
+                                    key={row.index}
+                                    className={`rounded-xl border px-3 py-2 text-xs ${
+                                      hasErr
+                                        ? "border-rose-300 bg-rose-50"
+                                        : "border-emerald-200 bg-white"
+                                    }`}
+                                  >
+                                    <div className="flex items-start justify-between gap-2">
+                                      <p className="min-w-0 flex-1 font-semibold text-[#0B1221]">
+                                        <span
+                                          className={`mr-1.5 font-mono text-[11px] font-extrabold ${
+                                            hasErr ? "text-rose-700" : "text-[#2B4EFF]"
+                                          }`}
+                                        >
+                                          Q{row.qNum}.
+                                        </span>
+                                        <span className="line-clamp-1 inline">{row.text}</span>
+                                      </p>
+                                      <div className="flex shrink-0 items-center gap-1">
+                                        {row.hasImage && (
+                                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-[#2B4EFF]">
+                                            IMG
+                                          </span>
+                                        )}
+                                        {row.hasHindi && (
+                                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                            HI
+                                          </span>
+                                        )}
+                                        {row.correctOption && (
+                                          <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                                            Ans: {row.correctOption}
+                                          </span>
+                                        )}
+                                        {hasErr ? (
+                                          <AlertCircle className="h-3.5 w-3.5 text-rose-600" />
+                                        ) : (
+                                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                                        )}
+                                      </div>
+                                    </div>
+                                    {hasErr && (
+                                      <ul className="mt-1 space-y-0.5 text-[11px] font-bold text-rose-700">
+                                        {row.errors.map((errMsg, i) => (
+                                          <li key={i}>• {errMsg}</li>
+                                        ))}
+                                      </ul>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            {bulkPreviewFilter === "errors" && bulkValidation.errorCount === 0 && (
+                              <p className="py-4 text-center text-xs font-bold text-emerald-700">
+                                No errors found — all {bulkValidation.rows.length} questions look ready to import!
+                              </p>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
-            <textarea
-              rows={8}
-              value={bulkJson}
-              onChange={(e) => setBulkJson(e.target.value)}
-              placeholder="Paste JSON array here..."
-              className="mt-3 w-full rounded-xl border border-slate-300 p-3 font-mono text-xs outline-none focus:border-[#2B4EFF]"
-            />
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setBulkOpen(false)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={importingBulk}
-                onClick={handleBulkImport}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-5 py-2 text-xs font-bold text-white hover:bg-[#1E38CC] disabled:opacity-60"
-              >
-                {importingBulk && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {importingBulk ? "Importing..." : "Import Questions"}
-              </button>
+
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-6 py-4">
+              <div className="text-[11px] font-semibold">
+                {!bulkValidation.empty && bulkValidation.errorCount > 0 ? (
+                  <span className="text-rose-700">
+                    Fix {bulkValidation.errorCount} row error(s) above before importing.
+                  </span>
+                ) : !bulkValidation.empty && bulkValidation.syntaxError ? (
+                  <span className="text-rose-700">Fix JSON syntax error to continue.</span>
+                ) : !bulkValidation.empty ? (
+                  <span className="text-emerald-700">
+                    ✓ Ready to import {bulkValidation.validCount} question(s)
+                  </span>
+                ) : (
+                  <span className="text-slate-400">Up to 200 questions per batch</span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBulkOpen(false)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    importingBulk ||
+                    bulkValidation.empty ||
+                    Boolean(bulkValidation.syntaxError) ||
+                    bulkValidation.errorCount > 0
+                  }
+                  onClick={handleBulkImport}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-5 py-2 text-xs font-bold text-white hover:bg-[#1E38CC] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {importingBulk && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {importingBulk
+                    ? "Importing..."
+                    : !bulkValidation.empty && bulkValidation.errorCount === 0 && !bulkValidation.syntaxError
+                      ? `Import ${bulkValidation.validCount} Question${bulkValidation.validCount === 1 ? "" : "s"}`
+                      : "Import Questions"}
+                </button>
+              </div>
             </div>
           </div>
         </div>

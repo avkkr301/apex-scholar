@@ -161,6 +161,8 @@ export async function GET(
         options: q.options,
         marks: q.marks,
         imageUrl: q.imageUrl,
+        textHi: q.textHi,
+        optionsHi: q.optionsHi,
         order: q.order,
         createdAt: q.createdAt,
       }));
