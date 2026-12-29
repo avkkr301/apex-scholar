@@ -887,7 +887,7 @@ export default function TeacherPortalPage() {
                 </p>
               </div>
             ) : (
-              <div className="grid gap-5 lg:grid-cols-2">
+              <div className="space-y-5">
                 {courses.map((c) => {
                   const isLive = c.activeLiveClassStatus === "LIVE";
                   const nextOcc = c.dailyAutoStartEnabled
@@ -902,12 +902,12 @@ export default function TeacherPortalPage() {
                   return (
                     <article
                       key={c.id}
-                      className={`overflow-hidden rounded-3xl border bg-white shadow-sm ${
+                      className={`overflow-hidden rounded-3xl border bg-white shadow-sm lg:flex lg:items-stretch ${
                         isLive ? "border-red-300 ring-1 ring-red-200" : "border-slate-200"
                       }`}
                     >
                       {c.bannerImageUrl && (
-                        <div className="aspect-[16/6] w-full overflow-hidden bg-slate-100">
+                        <div className="aspect-[16/7] w-full shrink-0 overflow-hidden bg-slate-100 lg:aspect-auto lg:w-80">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={c.bannerImageUrl}
@@ -917,7 +917,7 @@ export default function TeacherPortalPage() {
                         </div>
                       )}
 
-                      <div className="p-5 space-y-4">
+                      <div className="flex min-w-0 flex-1 flex-col justify-between gap-4 p-5 sm:p-6">
                         {/* Badges + Live Countdown */}
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5">

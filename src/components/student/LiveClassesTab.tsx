@@ -366,7 +366,7 @@ export function LiveClassesTab() {
               <h3 className="flex items-center gap-2 text-sm font-extrabold text-[#0B1221]">
                 <BookOpen className="h-4 w-4 text-[#2B4EFF]" /> Courses &amp; Enrollment ({courses.length})
               </h3>
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-4">
                 {courses.map((c) => {
                   const enr = c.myEnrollment;
                   const isFree = (c.fee ?? 0) <= 0;
@@ -379,7 +379,7 @@ export function LiveClassesTab() {
                   return (
                     <div
                       key={c.id}
-                      className={`overflow-hidden rounded-3xl border bg-white shadow-sm ${
+                      className={`overflow-hidden rounded-3xl border bg-white shadow-sm md:flex md:items-stretch ${
                         isApproved
                           ? "border-emerald-200"
                           : isRejected
@@ -388,7 +388,7 @@ export function LiveClassesTab() {
                       }`}
                     >
                       {c.bannerImageUrl && (
-                        <div className="aspect-[16/6] w-full overflow-hidden bg-slate-100">
+                        <div className="aspect-[16/7] w-full shrink-0 overflow-hidden bg-slate-100 md:aspect-auto md:w-72 lg:w-80">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={c.bannerImageUrl}
@@ -397,118 +397,122 @@ export function LiveClassesTab() {
                           />
                         </div>
                       )}
-                      <div className="p-5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded bg-indigo-50 px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#2B4EFF]">
-                            {c.code}
-                          </span>
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
-                              isFree
-                                ? "bg-emerald-100 text-emerald-700"
-                                : "bg-amber-100 text-amber-900"
-                            }`}
-                          >
-                            {isFree ? "FREE" : `Fee: ${formatINR(c.fee)}`}
-                          </span>
-                          {isApproved && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-extrabold text-white">
-                              <CheckCircle2 className="h-3 w-3" /> ENROLLED
+                      <div className="flex min-w-0 flex-1 flex-col justify-between gap-4 p-5">
+                        <div className="space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded bg-indigo-50 px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#2B4EFF]">
+                                {c.code}
+                              </span>
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                                  isFree
+                                    ? "bg-emerald-100 text-emerald-700"
+                                    : "bg-amber-100 text-amber-900"
+                                }`}
+                              >
+                                {isFree ? "FREE" : `Fee: ${formatINR(c.fee)}`}
+                              </span>
+                              {isApproved && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-extrabold text-white">
+                                  <CheckCircle2 className="h-3 w-3" /> ENROLLED
+                                </span>
+                              )}
+                              {isPending && (
+                                <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-extrabold text-[#2B4EFF]">
+                                  PENDING APPROVAL
+                                </span>
+                              )}
+                              {isRejected && (
+                                <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-extrabold text-rose-700">
+                                  REJECTED
+                                </span>
+                              )}
+                            </div>
+                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-700">
+                              <Clock className="h-3 w-3" />
+                              {c.dailyAutoStartEnabled
+                                ? `Daily ${formatTime12h(c.dailyStartTime)} IST`
+                                : `${c.durationMinutes} min`}
                             </span>
+                          </div>
+
+                          <div>
+                            <h4 className="text-lg font-extrabold text-[#0B1221]">{c.title}</h4>
+                            <p className="mt-0.5 text-xs font-semibold text-slate-500">
+                              {c.subject} • Faculty: {c.teacherName || "Assigned Soon"}
+                              {c.dailyAutoStartEnabled
+                                ? ` • ${c.activeDays.map((d) => DAY_SHORT_LABELS[d]).join(", ")}`
+                                : ""}
+                            </p>
+                          </div>
+
+                          {c.announcement && (
+                            <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                              <Megaphone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                              <span className="line-clamp-2">{c.announcement}</span>
+                            </div>
                           )}
-                          {isPending && (
-                            <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-extrabold text-[#2B4EFF]">
-                              PENDING APPROVAL
-                            </span>
-                          )}
-                          {isRejected && (
-                            <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-extrabold text-rose-700">
-                              REJECTED
-                            </span>
+
+                          {isRejected && enr?.rejectionReason && (
+                            <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                              <span>Admin Note: {enr.rejectionReason}</span>
+                            </div>
                           )}
                         </div>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-700">
-                          <Clock className="h-3 w-3" />
-                          {c.dailyAutoStartEnabled
-                            ? `Daily ${formatTime12h(c.dailyStartTime)} IST`
-                            : `${c.durationMinutes} min`}
-                        </span>
-                      </div>
 
-                      <h4 className="mt-2.5 text-base font-extrabold text-[#0B1221]">{c.title}</h4>
-                      <p className="text-xs font-semibold text-slate-500">
-                        {c.subject} • Faculty: {c.teacherName || "Assigned Soon"}
-                        {c.dailyAutoStartEnabled
-                          ? ` • ${c.activeDays.map((d) => DAY_SHORT_LABELS[d]).join(", ")}`
-                          : ""}
-                      </p>
-
-                      {c.announcement && (
-                        <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
-                          <Megaphone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
-                          <span>{c.announcement}</span>
-                        </div>
-                      )}
-
-                      {isRejected && enr?.rejectionReason && (
-                        <div className="mt-3 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
-                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                          <span>Admin Note: {enr.rejectionReason}</span>
-                        </div>
-                      )}
-
-                      {/* Action CTA */}
-                      <div className="mt-4 flex flex-wrap gap-2">
-                        {isApproved ? (
-                          isLive ? (
-                            <Link
-                              href={`/live/${c.activeLiveClassId}`}
-                              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-red-700"
-                            >
-                              <Video className="h-3.5 w-3.5" /> Join LIVE Session Now
-                            </Link>
-                          ) : (
-                            <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800">
-                              <CheckCircle2 className="h-3.5 w-3.5" /> Enrolled — Live class opens at scheduled time
-                            </span>
-                          )
-                        ) : isPending ? (
-                          <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-bold text-[#2B4EFF]">
-                            <Clock className="h-3.5 w-3.5" /> Payment under admin verification ({enr?.enrollmentNo})
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={busyCourseId === c.id}
-                            onClick={() => startEnrollment(c)}
-                            className={`inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold text-white transition disabled:opacity-60 ${
-                              isRejected || isAwaiting
-                                ? "bg-amber-600 hover:bg-amber-700"
-                                : isFree
-                                  ? "bg-emerald-600 hover:bg-emerald-700"
-                                  : "bg-[#2B4EFF] hover:bg-[#1E38CC]"
-                            }`}
-                          >
-                            {busyCourseId === c.id ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : isRejected ? (
-                              <Upload className="h-3.5 w-3.5" />
-                            ) : isFree ? (
-                              <CheckCircle2 className="h-3.5 w-3.5" />
+                        {/* Bottom Aligned Action Row */}
+                        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">
+                          {isApproved ? (
+                            isLive ? (
+                              <Link
+                                href={`/live/${c.activeLiveClassId}`}
+                                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-red-700 sm:w-auto"
+                              >
+                                <Video className="h-3.5 w-3.5" /> Join LIVE Session Now
+                              </Link>
                             ) : (
-                              <Wallet className="h-3.5 w-3.5" />
-                            )}
-                            {isRejected
-                              ? "Re-upload Proof / Pay with Wallet"
-                              : isAwaiting
-                                ? `Complete Payment (${formatINR(enr?.feeAmount ?? c.fee)})`
-                                : isFree
-                                  ? "Enroll Free (Instant Access)"
-                                  : `Enroll Now (${formatINR(c.fee)})`}
-                          </button>
-                        )}
-                      </div>
+                              <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800 sm:w-auto">
+                                <CheckCircle2 className="h-3.5 w-3.5" /> Enrolled — Live class opens at scheduled time
+                              </span>
+                            )
+                          ) : isPending ? (
+                            <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-bold text-[#2B4EFF] sm:w-auto">
+                              <Clock className="h-3.5 w-3.5" /> Under admin verification ({enr?.enrollmentNo})
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busyCourseId === c.id}
+                              onClick={() => startEnrollment(c)}
+                              className={`inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-extrabold text-white transition disabled:opacity-60 sm:w-auto ${
+                                isRejected || isAwaiting
+                                  ? "bg-amber-600 hover:bg-amber-700"
+                                  : isFree
+                                    ? "bg-emerald-600 hover:bg-emerald-700"
+                                    : "bg-[#2B4EFF] hover:bg-[#1E38CC]"
+                              }`}
+                            >
+                              {busyCourseId === c.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : isRejected ? (
+                                <Upload className="h-3.5 w-3.5" />
+                              ) : isFree ? (
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                              ) : (
+                                <Wallet className="h-3.5 w-3.5" />
+                              )}
+                              {isRejected
+                                ? "Re-upload Proof / Pay with Wallet"
+                                : isAwaiting
+                                  ? `Complete Payment (${formatINR(enr?.feeAmount ?? c.fee)})`
+                                  : isFree
+                                    ? "Enroll Free (Instant Access)"
+                                    : `Enroll Now (${formatINR(c.fee)})`}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );

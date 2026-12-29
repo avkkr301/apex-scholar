@@ -473,7 +473,7 @@ async function LandingContent() {
             </Link>
           </div>
 
-          <div className="mt-8 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-8 space-y-5">
             {publicCourses.map((course) => {
               const isLive = course.activeLiveClassStatus === "LIVE";
               const safeAnn = sanitizeLandingText(course.announcement ?? undefined, "");
@@ -491,111 +491,128 @@ async function LandingContent() {
               return (
                 <article
                   key={course.id}
-                  className="flex flex-col justify-between overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm transition duration-200 hover:-translate-y-1 hover:border-[#2B4EFF]/50 hover:shadow-xl"
+                  className="group overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm transition duration-200 hover:border-[#2B4EFF]/50 hover:shadow-xl lg:flex lg:items-stretch"
                 >
-                  <div>
-                    {course.bannerImageUrl && (
-                      <div className="relative aspect-[16/7] w-full overflow-hidden bg-slate-100">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={course.bannerImageUrl}
-                          alt={course.title}
-                          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                        />
-                      </div>
-                    )}
-                    <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-5 py-3">
-                      <span className="rounded-md bg-white px-2.5 py-0.5 font-mono text-xs font-extrabold text-[#2B4EFF] ring-1 ring-slate-200">
-                        {course.code}
-                      </span>
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-900">
-                        <Clock className="h-3 w-3" />
-                        {course.dailyAutoStartEnabled
-                          ? `Daily ${formatTime12h(course.dailyStartTime)} IST`
-                          : `${course.durationMinutes} min`}
-                      </span>
-                    </div>
-
-                    <div className="p-6 space-y-4">
-                      <div>
-                        <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#2B4EFF]">
-                          {course.subject}
-                        </p>
-                        <h3 className="mt-1 text-lg font-extrabold leading-snug text-[#0B1221]">
-                          {course.title}
-                        </h3>
-                        {course.teacherName && (
-                          <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-                            <GraduationCap className="h-3.5 w-3.5 text-[#2B4EFF]" />
-                            Faculty: {course.teacherName}
-                            {course.teacherQualification ? ` (${course.teacherQualification})` : ""}
-                          </p>
-                        )}
-                      </div>
-
-                      {/* Live Countdown Strip */}
-                      <CourseCountdownBanner
-                        variant="card"
-                        startDate={course.startDate}
-                        registrationStartDate={course.registrationStartDate}
-                        registrationEndDate={course.registrationEndDate}
-                        isLive={isLive}
+                  {/* Left: Banner (full-width on mobile, crisp fixed rail on desktop) */}
+                  {course.bannerImageUrl && (
+                    <div className="relative aspect-[16/7] w-full shrink-0 overflow-hidden bg-slate-100 lg:aspect-auto lg:w-80 xl:w-96">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={course.bannerImageUrl}
+                        alt={course.title}
+                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                       />
+                    </div>
+                  )}
 
-                      {/* 3 Key Schedule Dates */}
-                      <div className="grid grid-cols-3 gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-center">
-                        <div>
-                          <p className="text-[9px] font-extrabold uppercase tracking-wide text-slate-500">
-                            Reg. Start
-                          </p>
-                          <p className="mt-0.5 text-[11px] font-extrabold text-[#0B1221]">
-                            {fmtDate(course.registrationStartDate)}
-                          </p>
+                  {/* Right: Full-Row Structured Details + Aligned Action Column */}
+                  <div className="flex min-w-0 flex-1 flex-col justify-between gap-4 p-5 sm:p-6">
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-md bg-indigo-50 px-2.5 py-0.5 font-mono text-xs font-extrabold text-[#2B4EFF] ring-1 ring-indigo-200">
+                            {course.code}
+                          </span>
+                          <span className="text-xs font-extrabold uppercase tracking-wider text-[#2B4EFF]">
+                            {course.subject}
+                          </span>
                         </div>
-                        <div className="border-x border-slate-200 px-1">
-                          <p className="text-[9px] font-extrabold uppercase tracking-wide text-amber-700">
-                            Reg. End
-                          </p>
-                          <p className="mt-0.5 text-[11px] font-extrabold text-[#0B1221]">
-                            {fmtDate(course.registrationEndDate)}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[9px] font-extrabold uppercase tracking-wide text-emerald-700">
-                            Starts On
-                          </p>
-                          <p className="mt-0.5 text-[11px] font-extrabold text-[#0B1221]">
-                            {fmtDate(course.startDate)}
-                          </p>
-                        </div>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-[11px] font-extrabold text-amber-900">
+                          <Clock className="h-3.5 w-3.5" />
+                          {course.dailyAutoStartEnabled
+                            ? `Daily ${formatTime12h(course.dailyStartTime)} IST`
+                            : `${course.durationMinutes} min`}
+                        </span>
                       </div>
 
-                      {course.dailyAutoStartEnabled && course.activeDays.length > 0 && (
-                        <p className="text-[11px] font-semibold text-slate-500">
-                          Schedule: {course.activeDays.map((d) => DAY_SHORT_LABELS[d]).join(", ")} • {course.durationMinutes} min/day
-                        </p>
-                      )}
+                      <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
+                        <div className="min-w-0">
+                          <h3 className="text-xl font-extrabold leading-snug text-[#0B1221] sm:text-2xl">
+                            {course.title}
+                          </h3>
+                          {course.teacherName && (
+                            <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                              <GraduationCap className="h-4 w-4 text-[#2B4EFF]" />
+                              Faculty: <strong className="text-[#0B1221]">{course.teacherName}</strong>
+                              {course.teacherQualification ? ` (${course.teacherQualification})` : ""}
+                            </p>
+                          )}
+                          {course.description && (
+                            <p className="mt-2 line-clamp-2 text-sm text-slate-600">
+                              {course.description}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="shrink-0 xl:min-w-[260px]">
+                          <CourseCountdownBanner
+                            variant="card"
+                            startDate={course.startDate}
+                            registrationStartDate={course.registrationStartDate}
+                            registrationEndDate={course.registrationEndDate}
+                            isLive={isLive}
+                          />
+                        </div>
+                      </div>
 
                       {safeAnn && (
-                        <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900 line-clamp-2">
+                        <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 line-clamp-2">
                           {safeAnn}
                         </p>
                       )}
                     </div>
-                  </div>
 
-                  <div className="border-t border-slate-100 px-6 py-4">
-                    <Link
-                      href="/dashboard?tab=live-classes"
-                      className={`inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs font-extrabold text-white transition ${
-                        isLive
-                          ? "bg-red-600 hover:bg-red-700"
-                          : "bg-[#2B4EFF] hover:bg-[#1E38CC]"
-                      }`}
-                    >
-                      {isLive ? "Join Live Batch" : "Enroll in Dashboard"}
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </Link>
+                    {/* Bottom Aligned Bar: 3 Key Dates + Schedule + CTA */}
+                    <div className="flex flex-col gap-4 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="grid grid-cols-3 gap-4 sm:flex sm:flex-wrap sm:items-center sm:gap-6">
+                        <div>
+                          <p className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
+                            Reg. Start
+                          </p>
+                          <p className="mt-0.5 text-xs font-extrabold text-[#0B1221]">
+                            {fmtDate(course.registrationStartDate)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] font-extrabold uppercase tracking-wide text-amber-700">
+                            Reg. End
+                          </p>
+                          <p className="mt-0.5 text-xs font-extrabold text-[#0B1221]">
+                            {fmtDate(course.registrationEndDate)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] font-extrabold uppercase tracking-wide text-emerald-700">
+                            Course Starts
+                          </p>
+                          <p className="mt-0.5 text-xs font-extrabold text-[#0B1221]">
+                            {fmtDate(course.startDate)}
+                          </p>
+                        </div>
+                        {course.dailyAutoStartEnabled && course.activeDays.length > 0 && (
+                          <div className="hidden md:block">
+                            <p className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
+                              Class Days
+                            </p>
+                            <p className="mt-0.5 text-xs font-semibold text-slate-700">
+                              {course.activeDays.map((d) => DAY_SHORT_LABELS[d]).join(", ")} • {course.durationMinutes}m
+                            </p>
+                          </div>
+                        )}
+                      </div>
+
+                      <Link
+                        href="/dashboard?tab=live-classes"
+                        className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-xl px-6 py-3 text-xs font-extrabold text-white shadow-sm transition ${
+                          isLive
+                            ? "bg-red-600 hover:bg-red-700"
+                            : "bg-[#2B4EFF] hover:bg-[#1E38CC]"
+                        }`}
+                      >
+                        {isLive ? "Join Live Batch" : "Enroll in Dashboard"}
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
                   </div>
                 </article>
               );
