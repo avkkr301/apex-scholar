@@ -12,6 +12,7 @@ import {
   Smartphone,
   Tag,
   Upload,
+  Wallet,
 } from "lucide-react";
 import { formatINR } from "@/lib/format";
 import { compressScreenshot, formatBytes } from "@/lib/image-compress";
@@ -33,7 +34,10 @@ interface UpiPaymentPanelProps {
   payment: PaymentQrData;
   lookupCredentials?: { regNo: string; contact: string };
   rejectionReason?: string;
-  onSuccess: () => void;
+  walletBalance?: number;
+  walletTableReady?: boolean;
+  onAddBalanceToWallet?: () => void;
+  onSuccess: (mode?: "proof" | "wallet" | "promo") => void;
   onUploadLater?: () => void;
 }
 
@@ -44,6 +48,9 @@ export function UpiPaymentPanel({
   payment,
   lookupCredentials,
   rejectionReason,
+  walletBalance = 0,
+  walletTableReady = false,
+  onAddBalanceToWallet,
   onSuccess,
   onUploadLater,
 }: UpiPaymentPanelProps) {
@@ -63,7 +70,35 @@ export function UpiPaymentPanel({
   const [promoError, setPromoError] = useState<string | null>(null);
   const [promoSuccess, setPromoSuccess] = useState<string | null>(null);
   const [autoEnrolledFree, setAutoEnrolledFree] = useState(false);
+  const [paidViaWalletSuccess, setPaidViaWalletSuccess] = useState(false);
+  const [walletBusy, setWalletBusy] = useState(false);
+  const [walletError, setWalletError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const handlePayWithWallet = async () => {
+    if (walletBusy) return;
+    setWalletBusy(true);
+    setWalletError(null);
+    setError(null);
+    try {
+      const res = await fetch(`/api/student/registrations/${registrationId}/pay-wallet`, {
+        method: "POST",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setWalletError(json.error ?? "Failed to pay using wallet balance.");
+        return;
+      }
+      setPaidViaWalletSuccess(true);
+      setTimeout(() => {
+        onSuccess("wallet");
+      }, 1100);
+    } catch {
+      setWalletError("Network error while paying with wallet. Please try again.");
+    } finally {
+      setWalletBusy(false);
+    }
+  };
 
   const handleApplyPromo = async () => {
     const code = promoInput.trim().toUpperCase();
@@ -93,7 +128,7 @@ export function UpiPaymentPanel({
           `Promo code ${json.promo.code} applied (100% OFF)! You are directly enrolled — no payment proof needed.`
         );
         setTimeout(() => {
-          onSuccess();
+          onSuccess("promo");
         }, 1200);
         return;
       }
@@ -222,7 +257,7 @@ export function UpiPaymentPanel({
     }
   };
 
-  if (autoEnrolledFree) {
+  if (autoEnrolledFree || paidViaWalletSuccess) {
     return (
       <div className="rounded-3xl border-2 border-emerald-300 bg-emerald-50/70 p-8 text-center space-y-4">
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-md">
@@ -230,11 +265,15 @@ export function UpiPaymentPanel({
         </div>
         <div>
           <h3 className="text-xl font-extrabold text-[#0B1221]">
-            100% Discount Applied — Enrolled!
+            {paidViaWalletSuccess
+              ? "Paid via Wallet — Seat Confirmed!"
+              : "100% Discount Applied — Enrolled!"}
           </h3>
           <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-emerald-900">
-            {promoSuccess ||
-              "Your seat is confirmed directly. No UPI payment or screenshot upload is required!"}
+            {paidViaWalletSuccess
+              ? `Paid ${formatINR(livePayment.amount)} instantly from your wallet balance. Your exam seat is approved — no screenshot upload required!`
+              : promoSuccess ||
+                "Your seat is confirmed directly. No UPI payment or screenshot upload is required!"}
           </p>
         </div>
         <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-white px-4 py-2 font-mono text-sm font-extrabold text-[#0B1221]">
@@ -243,7 +282,7 @@ export function UpiPaymentPanel({
         <div>
           <button
             type="button"
-            onClick={onSuccess}
+            onClick={() => onSuccess(paidViaWalletSuccess ? "wallet" : "promo")}
             className="rounded-xl bg-emerald-600 px-6 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-emerald-700"
           >
             View My Confirmed Exam
@@ -253,6 +292,13 @@ export function UpiPaymentPanel({
     );
   }
 
+  const canPayWithWallet =
+    !lookupCredentials &&
+    walletTableReady &&
+    livePayment.amount > 0 &&
+    walletBalance >= livePayment.amount;
+  const showWalletBox = !lookupCredentials && walletTableReady && livePayment.amount > 0;
+
   return (
     <div className="space-y-6">
       {rejectionReason && (
@@ -260,8 +306,88 @@ export function UpiPaymentPanel({
           <p className="font-bold">Previous Screenshot Rejected by Admin</p>
           <p className="mt-1">{rejectionReason}</p>
           <p className="mt-1 text-xs text-rose-700">
-            Please upload a fresh, clear payment screenshot showing the UTR/Transaction ID and amount.
+            {canPayWithWallet
+              ? "Re-upload a clear screenshot below, OR pay instantly using your Wallet balance to confirm your seat immediately!"
+              : "Please upload a fresh, clear payment screenshot showing the UTR/Transaction ID and amount."}
           </p>
+        </div>
+      )}
+
+      {/* Pay Instantly via Wallet Balance (works for new, missed, AND rejected payments) */}
+      {showWalletBox && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 p-4 ${
+            canPayWithWallet
+              ? "border-emerald-300 bg-emerald-50/80"
+              : "border-indigo-200 bg-indigo-50/50"
+          }`}
+        >
+          <div className="min-w-0 flex-1">
+            <p className="flex items-center gap-2 text-sm font-extrabold text-[#0B1221]">
+              <Wallet
+                className={`h-4 w-4 shrink-0 ${
+                  canPayWithWallet ? "text-emerald-600" : "text-[#2B4EFF]"
+                }`}
+              />
+              {canPayWithWallet
+                ? "Skip Screenshot — Pay Instantly with Wallet!"
+                : "Wallet Balance Option"}
+            </p>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Available Balance:{" "}
+              <strong className="font-mono text-[#0B1221]">
+                {formatINR(walletBalance)}
+              </strong>
+              {" • "}
+              Exam Fee:{" "}
+              <strong className="font-mono text-[#0B1221]">
+                {formatINR(livePayment.amount)}
+              </strong>
+              {!canPayWithWallet && (
+                <>
+                  {" "}• Add{" "}
+                  <strong className="text-[#2B4EFF]">
+                    {formatINR(Math.max(0, livePayment.amount - walletBalance))}
+                  </strong>{" "}
+                  more to pay instantly.
+                </>
+              )}
+            </p>
+            {walletError && (
+              <p className="mt-1.5 text-xs font-bold text-rose-600">{walletError}</p>
+            )}
+          </div>
+
+          {canPayWithWallet ? (
+            <button
+              type="button"
+              disabled={walletBusy}
+              onClick={handlePayWithWallet}
+              className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-60"
+            >
+              {walletBusy ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Confirming...
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-4 w-4" />
+                  Pay {formatINR(livePayment.amount)} via Wallet
+                </>
+              )}
+            </button>
+          ) : (
+            onAddBalanceToWallet && (
+              <button
+                type="button"
+                onClick={onAddBalanceToWallet}
+                className="shrink-0 rounded-xl border border-[#2B4EFF] bg-white px-3.5 py-2 text-xs font-extrabold text-[#2B4EFF] transition hover:bg-indigo-100"
+              >
+                Add Balance →
+              </button>
+            )
+          )}
         </div>
       )}
 

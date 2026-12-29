@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -127,13 +127,15 @@ export function WalletTab({
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
 
-  const applySummary = useCallback(
-    (next: WalletSummary) => {
-      setSummary(next);
-      onBalanceChange?.(next.availableBalance);
-    },
-    [onBalanceChange]
-  );
+  const onBalanceChangeRef = useRef(onBalanceChange);
+  useEffect(() => {
+    onBalanceChangeRef.current = onBalanceChange;
+  }, [onBalanceChange]);
+
+  const applySummary = useCallback((next: WalletSummary) => {
+    setSummary(next);
+    onBalanceChangeRef.current?.(next.availableBalance);
+  }, []);
 
   const loadWallet = useCallback(
     async (isRefresh = false) => {

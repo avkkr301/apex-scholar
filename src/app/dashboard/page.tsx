@@ -341,6 +341,13 @@ function StudentDashboardContent() {
     [fetchDashboardData]
   );
 
+  const handleWalletBalanceChange = useCallback((newBal: number) => {
+    setData((prev) => {
+      if (!prev || prev.walletAvailableBalance === newBal) return prev;
+      return { ...prev, walletAvailableBalance: newBal };
+    });
+  }, []);
+
   const handlePayExistingRegWithWallet = async (reg: DashboardReg) => {
     setPayingWalletRegId(reg.id);
     setToast(null);
@@ -1003,16 +1010,35 @@ function StudentDashboardContent() {
                             <span className="text-xs font-bold text-slate-600">
                               Fee: <strong className="text-[#0B1221]">{formatINR(reg.feeAmount)}</strong>
                             </span>
-                            {reg.payment && (
-                              <button
-                                type="button"
-                                onClick={() => setUploadTarget(reg)}
-                                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-rose-700"
-                              >
-                                <Upload className="h-3.5 w-3.5" />
-                                Re-upload Payment Screenshot
-                              </button>
-                            )}
+                            <div className="flex flex-wrap items-center gap-2">
+                              {reg.feeAmount > 0 &&
+                                data.walletTableReady &&
+                                (data.walletAvailableBalance ?? 0) >= reg.feeAmount && (
+                                  <button
+                                    type="button"
+                                    disabled={payingWalletRegId === reg.id}
+                                    onClick={() => handlePayExistingRegWithWallet(reg)}
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
+                                  >
+                                    {payingWalletRegId === reg.id ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    ) : (
+                                      <Wallet className="h-3.5 w-3.5" />
+                                    )}
+                                    Pay {formatINR(reg.feeAmount)} via Wallet
+                                  </button>
+                                )}
+                              {reg.payment && (
+                                <button
+                                  type="button"
+                                  onClick={() => setUploadTarget(reg)}
+                                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-rose-700"
+                                >
+                                  <Upload className="h-3.5 w-3.5" />
+                                  Re-upload Payment Screenshot
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
                       ))}
@@ -1626,14 +1652,33 @@ function StudentDashboardContent() {
                                   : "Launch Exam"}
                               </Link>
                             ) : needsUpload && reg.payment ? (
-                              <button
-                                type="button"
-                                onClick={() => setUploadTarget(reg)}
-                                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-amber-700"
-                              >
-                                <Upload className="h-3.5 w-3.5" />
-                                {reg.status === "REJECTED" ? "Re-upload Proof" : "Pay & Upload"}
-                              </button>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {reg.feeAmount > 0 &&
+                                  data.walletTableReady &&
+                                  (data.walletAvailableBalance ?? 0) >= reg.feeAmount && (
+                                    <button
+                                      type="button"
+                                      disabled={payingWalletRegId === reg.id}
+                                      onClick={() => handlePayExistingRegWithWallet(reg)}
+                                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
+                                    >
+                                      {payingWalletRegId === reg.id ? (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      ) : (
+                                        <Wallet className="h-3.5 w-3.5" />
+                                      )}
+                                      Pay via Wallet
+                                    </button>
+                                  )}
+                                <button
+                                  type="button"
+                                  onClick={() => setUploadTarget(reg)}
+                                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-amber-700"
+                                >
+                                  <Upload className="h-3.5 w-3.5" />
+                                  {reg.status === "REJECTED" ? "Re-upload Proof" : "Pay & Upload"}
+                                </button>
+                              </div>
                             ) : (
                               <button
                                 type="button"
@@ -2090,11 +2135,7 @@ function StudentDashboardContent() {
             {activeTab === "wallet" && (
               <WalletTab
                 defaultName={data.user.name}
-                onBalanceChange={(newBal) =>
-                  setData((prev) =>
-                    prev ? { ...prev, walletAvailableBalance: newBal } : prev
-                  )
-                }
+                onBalanceChange={handleWalletBalanceChange}
               />
             )}
 
@@ -2171,12 +2212,26 @@ function StudentDashboardContent() {
               examTitle={uploadTarget.exam?.title ?? "Competitive Exam"}
               payment={uploadTarget.payment}
               rejectionReason={uploadTarget.rejectionReason}
-              onSuccess={() => {
+              walletBalance={data.walletAvailableBalance ?? 0}
+              walletTableReady={Boolean(data.walletTableReady)}
+              onAddBalanceToWallet={() => {
+                setUploadTarget(null);
+                navigateTab("wallet");
+              }}
+              onSuccess={(mode) => {
                 setUploadTarget(null);
                 setToast({
                   type: "success",
-                  text: "Submitted! Check Applied Exams for your confirmation status.",
+                  text:
+                    mode === "wallet"
+                      ? "Paid via Wallet! Your exam seat is confirmed instantly — no admin wait needed."
+                      : mode === "promo"
+                        ? "100% promo applied! Your exam seat is confirmed directly."
+                        : "Submitted! Check Applied Exams for your confirmation status.",
                 });
+                if (mode === "wallet" || mode === "promo") {
+                  setAppliedFilter("APPROVED");
+                }
                 loadDashboard(true);
                 setActiveTab("applied");
               }}
