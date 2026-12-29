@@ -426,23 +426,23 @@ export function WalletTab({
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl bg-gradient-to-br from-[#060B18] via-[#0F1C40] to-[#1E38CC] p-6 text-white shadow-lg sm:p-7">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl bg-gradient-to-br from-[#060B18] via-[#0F1C40] to-[#1E38CC] p-5 text-white shadow-lg sm:p-7">
+        <div className="min-w-0 flex-1">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold text-amber-300">
-            <Wallet className="h-3.5 w-3.5" /> My Wallet (Add, Enroll &amp; Redeem)
+            <Wallet className="h-3.5 w-3.5 shrink-0" /> My Wallet (Add, Enroll &amp; Redeem)
           </span>
           <p className="mt-3 text-xs font-semibold uppercase tracking-wider text-slate-300">
             Available Balance
           </p>
-          <p className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
+          <p className="mt-1 break-words text-2xl font-extrabold tracking-tight tabular-nums sm:text-4xl">
             {formatINR(summary.availableBalance)}
           </p>
-          <p className="mt-1.5 text-xs text-slate-300">
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
             Use instantly to enroll in any exam without uploading screenshots, or redeem via UPI!
             {summary.pendingWithdrawal > 0 && (
               <>
                 {" "}• Reserved for Pending Payout:{" "}
-                <strong className="text-amber-300">
+                <strong className="whitespace-nowrap text-amber-300 tabular-nums">
                   {formatINR(summary.pendingWithdrawal)}
                 </strong>
               </>
@@ -454,10 +454,11 @@ export function WalletTab({
           type="button"
           disabled={refreshing}
           onClick={() => loadWallet(true)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-4 py-2 text-xs font-bold text-white transition hover:bg-white/20 disabled:opacity-60"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-4 py-2 text-xs font-bold text-white transition hover:bg-white/20 disabled:opacity-60"
         >
+          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
           <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-          {refreshing ? "Refreshing..." : "Refresh Wallet"}
+          {refreshing ? "Syncing..." : "Live Sync"}
         </button>
       </div>
 
@@ -472,36 +473,52 @@ export function WalletTab({
       )}
 
       {/* KPI Summary Cards */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center gap-2 text-xs font-bold text-emerald-700">
-            <Trophy className="h-4 w-4" /> Total Won
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
+        <div className="min-w-0 rounded-2xl border border-emerald-200 bg-white p-3.5 shadow-sm sm:p-4">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 sm:text-xs">
+            <Trophy className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+            <span className="truncate">Total Won</span>
           </div>
-          <p className="mt-1.5 text-xl font-extrabold text-[#0B1221]">
+          <p
+            title={formatINR(summary.totalWon)}
+            className="mt-1.5 truncate text-base font-extrabold tabular-nums text-[#0B1221] sm:text-xl"
+          >
             {formatINR(summary.totalWon)}
           </p>
         </div>
-        <div className="rounded-2xl border border-indigo-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center gap-2 text-xs font-bold text-[#2B4EFF]">
-            <Plus className="h-4 w-4" /> Total Added (UPI)
+        <div className="min-w-0 rounded-2xl border border-indigo-200 bg-white p-3.5 shadow-sm sm:p-4">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#2B4EFF] sm:text-xs">
+            <Plus className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+            <span className="truncate">Total Added (UPI)</span>
           </div>
-          <p className="mt-1.5 text-xl font-extrabold text-[#0B1221]">
+          <p
+            title={formatINR(summary.totalTopups ?? 0)}
+            className="mt-1.5 truncate text-base font-extrabold tabular-nums text-[#0B1221] sm:text-xl"
+          >
             {formatINR(summary.totalTopups ?? 0)}
           </p>
         </div>
-        <div className="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center gap-2 text-xs font-bold text-amber-700">
-            <IndianRupee className="h-4 w-4" /> Spent on Exams
+        <div className="min-w-0 rounded-2xl border border-amber-200 bg-white p-3.5 shadow-sm sm:p-4">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-700 sm:text-xs">
+            <IndianRupee className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+            <span className="truncate">Spent on Exams</span>
           </div>
-          <p className="mt-1.5 text-xl font-extrabold text-[#0B1221]">
+          <p
+            title={formatINR(summary.totalSpentOnExams ?? 0)}
+            className="mt-1.5 truncate text-base font-extrabold tabular-nums text-[#0B1221] sm:text-xl"
+          >
             {formatINR(summary.totalSpentOnExams ?? 0)}
           </p>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center gap-2 text-xs font-bold text-slate-600">
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" /> Total Redeemed
+        <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-4">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 sm:text-xs">
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 sm:h-4 sm:w-4" />
+            <span className="truncate">Total Redeemed</span>
           </div>
-          <p className="mt-1.5 text-xl font-extrabold text-[#0B1221]">
+          <p
+            title={formatINR(summary.totalWithdrawn)}
+            className="mt-1.5 truncate text-base font-extrabold tabular-nums text-[#0B1221] sm:text-xl"
+          >
             {formatINR(summary.totalWithdrawn)}
           </p>
         </div>
@@ -513,24 +530,24 @@ export function WalletTab({
           <button
             type="button"
             onClick={() => setActionMode("topup")}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold transition ${
+            className={`inline-flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 py-2.5 text-xs font-extrabold transition sm:flex-none ${
               actionMode === "topup"
                 ? "bg-[#2B4EFF] text-white shadow-sm"
                 : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
             }`}
           >
-            <QrCode className="h-4 w-4" /> Add Balance via UPI QR
+            <QrCode className="h-4 w-4 shrink-0" /> Add Balance via UPI QR
           </button>
           <button
             type="button"
             onClick={() => setActionMode("redeem")}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold transition ${
+            className={`inline-flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 py-2.5 text-xs font-extrabold transition sm:flex-none ${
               actionMode === "redeem"
                 ? "bg-[#0B1221] text-white shadow-sm"
                 : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
             }`}
           >
-            <Send className="h-4 w-4" /> Redeem Winning Amount
+            <Send className="h-4 w-4 shrink-0" /> Redeem Winning Amount
           </button>
         </div>
 
@@ -859,7 +876,7 @@ export function WalletTab({
                         {tp.status === "REJECTED" ? "Re-upload Proof" : "Pay & Upload Proof"}
                       </button>
                     )}
-                    <p className="text-lg font-extrabold text-[#0B1221]">
+                    <p className="shrink-0 whitespace-nowrap text-base font-extrabold tabular-nums text-[#0B1221] sm:text-lg">
                       {formatINR(tp.amount)}
                     </p>
                   </div>
@@ -921,7 +938,7 @@ export function WalletTab({
                   </div>
 
                   <div className="text-right">
-                    <p className="text-lg font-extrabold text-[#0B1221]">
+                    <p className="shrink-0 whitespace-nowrap text-base font-extrabold tabular-nums text-[#0B1221] sm:text-lg">
                       {formatINR(req.amount)}
                     </p>
                     <p className="text-[10px] font-semibold text-slate-500">
@@ -985,7 +1002,7 @@ export function WalletTab({
                     </div>
                   </div>
                   <p
-                    className={`text-sm font-extrabold sm:text-base ${
+                    className={`shrink-0 whitespace-nowrap text-sm font-extrabold tabular-nums sm:text-base ${
                       isCredit ? "text-emerald-700" : "text-rose-700"
                     }`}
                   >

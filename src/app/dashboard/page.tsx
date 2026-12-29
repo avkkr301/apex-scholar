@@ -43,6 +43,7 @@ import { RetryWrongQuiz } from "@/components/student/RetryWrongQuiz";
 import { WalletTab } from "@/components/student/WalletTab";
 import { getMissingProfileFields } from "@/lib/profile";
 import {
+  formatCompactINR,
   formatDateTime,
   formatINR,
   getExamStatusMeta,
@@ -752,11 +753,11 @@ function StudentDashboardContent() {
     },
     {
       id: "wallet",
-      label: "My Wallet & Redeem",
+      label: "My Wallet",
       icon: Wallet,
       badge:
         (data.walletAvailableBalance ?? 0) > 0
-          ? `₹${Math.floor(data.walletAvailableBalance ?? 0).toLocaleString("en-IN")}`
+          ? formatCompactINR(data.walletAvailableBalance ?? 0)
           : undefined,
       badgeTone: "emerald",
     },
@@ -830,19 +831,24 @@ function StudentDashboardContent() {
                     key={item.id}
                     type="button"
                     onClick={() => navigateTab(item.id)}
-                    className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-bold transition ${
+                    className={`flex w-full min-w-0 items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-sm font-bold transition ${
                       active
                         ? "bg-[#2B4EFF] text-white"
                         : "text-slate-700 hover:bg-slate-100"
                     }`}
                   >
-                    <span className="flex items-center gap-2.5">
-                      <item.icon className="h-4 w-4" />
-                      {item.label}
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <item.icon className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
                     </span>
                     {item.badge !== undefined && (
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                        title={
+                          item.id === "wallet"
+                            ? formatINR(data.walletAvailableBalance ?? 0)
+                            : undefined
+                        }
+                        className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums ${
                           active ? "bg-white/20 text-white" : badgeClass(item.badgeTone)
                         }`}
                       >
@@ -910,19 +916,24 @@ function StudentDashboardContent() {
                     key={item.id}
                     type="button"
                     onClick={() => navigateTab(item.id)}
-                    className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-bold transition ${
+                    className={`flex w-full min-w-0 items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-sm font-bold transition ${
                       active
                         ? "bg-[#2B4EFF] text-white shadow-sm shadow-[#2B4EFF]/25"
                         : "text-slate-600 hover:bg-slate-100 hover:text-[#0B1221]"
                     }`}
                   >
-                    <span className="flex items-center gap-2.5">
+                    <span className="flex min-w-0 items-center gap-2.5">
                       <item.icon className="h-4 w-4 shrink-0" />
-                      {item.label}
+                      <span className="truncate">{item.label}</span>
                     </span>
                     {item.badge !== undefined && (
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                        title={
+                          item.id === "wallet"
+                            ? formatINR(data.walletAvailableBalance ?? 0)
+                            : undefined
+                        }
+                        className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums ${
                           active ? "bg-white/20 text-white" : badgeClass(item.badgeTone)
                         }`}
                       >
@@ -2734,9 +2745,13 @@ function StatCard({
           : "text-[#0B1221]";
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-      <p className="text-[11px] font-bold text-slate-500">{label}</p>
-      <p className={`mt-1 text-2xl font-extrabold tracking-tight ${valueTone}`}>{value}</p>
+    <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-4">
+      <p className="truncate text-[11px] font-bold text-slate-500">{label}</p>
+      <p
+        className={`mt-1 truncate text-xl font-extrabold tracking-tight tabular-nums sm:text-2xl ${valueTone}`}
+      >
+        {value}
+      </p>
     </div>
   );
 }

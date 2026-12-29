@@ -554,55 +554,72 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
       )}
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
-        <div className="rounded-2xl border border-indigo-200 bg-white p-4 shadow-sm">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-5">
+        <div className="min-w-0 rounded-2xl border border-indigo-200 bg-white p-3.5 shadow-sm sm:p-4">
           <p className="flex items-center gap-1.5 text-[11px] font-bold text-[#2B4EFF]">
-            <QrCode className="h-3.5 w-3.5" /> Added (Top-Ups)
+            <QrCode className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Added (Top-Ups)</span>
           </p>
-          <p className="mt-1.5 text-xl font-extrabold text-[#0B1221]">
+          <p
+            title={formatINR(data.stats.totalTopupsCredited ?? 0)}
+            className="mt-1.5 truncate text-base font-extrabold tabular-nums text-[#0B1221] sm:text-lg xl:text-xl"
+          >
             {formatINR(data.stats.totalTopupsCredited ?? 0)}
           </p>
         </div>
-        <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm">
+        <div className="min-w-0 rounded-2xl border border-emerald-200 bg-white p-3.5 shadow-sm sm:p-4">
           <p className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700">
-            <IndianRupee className="h-3.5 w-3.5" /> Winnings Credited
+            <IndianRupee className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Winnings Credited</span>
           </p>
-          <p className="mt-1.5 text-xl font-extrabold text-[#0B1221]">
+          <p
+            title={formatINR(data.stats.totalWinningsCredited)}
+            className="mt-1.5 truncate text-base font-extrabold tabular-nums text-[#0B1221] sm:text-lg xl:text-xl"
+          >
             {formatINR(data.stats.totalWinningsCredited)}
           </p>
         </div>
-        <div className="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
+        <div className="min-w-0 rounded-2xl border border-amber-200 bg-white p-3.5 shadow-sm sm:p-4">
           <p className="flex items-center gap-1.5 text-[11px] font-bold text-amber-700">
-            <Clock className="h-3.5 w-3.5" /> Pending Actions
+            <Clock className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Pending Actions</span>
           </p>
-          <p className="mt-1.5 text-xl font-extrabold text-amber-700">
+          <p className="mt-1.5 truncate text-base font-extrabold tabular-nums text-amber-700 sm:text-lg xl:text-xl">
             {(data.stats.pendingTopupsCount ?? 0) + data.stats.pendingRequestsCount}
           </p>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-4">
           <p className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> Redeemed Out
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+            <span className="truncate">Redeemed Out</span>
           </p>
-          <p className="mt-1.5 text-xl font-extrabold text-[#0B1221]">
+          <p
+            title={formatINR(data.stats.totalWithdrawnApproved)}
+            className="mt-1.5 truncate text-base font-extrabold tabular-nums text-[#0B1221] sm:text-lg xl:text-xl"
+          >
             {formatINR(data.stats.totalWithdrawnApproved)}
           </p>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-4 col-span-2 sm:col-span-1">
           <p className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
-            <Wallet className="h-3.5 w-3.5" /> Net User Balances
+            <Wallet className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Net User Balances</span>
           </p>
-          <p className="mt-1.5 text-xl font-extrabold text-[#0B1221]">
+          <p
+            title={formatINR(data.stats.netOutstandingBalance)}
+            className="mt-1.5 truncate text-base font-extrabold tabular-nums text-[#0B1221] sm:text-lg xl:text-xl"
+          >
             {formatINR(data.stats.netOutstandingBalance)}
           </p>
         </div>
       </div>
 
       {/* Sub-Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+      <div className="flex gap-2 overflow-x-auto border-b border-slate-200 pb-3">
         <button
           type="button"
           onClick={() => setSubTab("topups")}
-          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-extrabold transition ${
             subTab === "topups"
               ? "bg-[#0B1221] text-white"
               : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
@@ -619,7 +636,7 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
         <button
           type="button"
           onClick={() => setSubTab("withdrawals")}
-          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-extrabold transition ${
             subTab === "withdrawals"
               ? "bg-[#0B1221] text-white"
               : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
@@ -636,7 +653,7 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
         <button
           type="button"
           onClick={() => setSubTab("transactions")}
-          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-extrabold transition ${
             subTab === "transactions"
               ? "bg-[#0B1221] text-white"
               : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
@@ -648,7 +665,7 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
         <button
           type="button"
           onClick={() => setSubTab("balances")}
-          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-extrabold transition ${
             subTab === "balances"
               ? "bg-[#0B1221] text-white"
               : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"

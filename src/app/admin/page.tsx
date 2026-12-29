@@ -353,22 +353,22 @@ export default function AdminPortalPage() {
     <div className="min-h-screen bg-[#F7F8FC] flex flex-col">
       {/* Top Dark Admin Header */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B1221] text-white">
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-yellow-600 text-[#0B1221]">
+        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-yellow-600 text-[#0B1221]">
               <ShieldCheck className="h-5 w-5" />
             </div>
-            <div>
-              <p className="text-sm font-extrabold leading-tight">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-extrabold leading-tight sm:text-sm">
                 {data.settings.siteName} — Admin Portal
               </p>
-              <p className="text-[11px] text-amber-400 font-semibold">
+              <p className="truncate text-[10px] font-semibold text-amber-400 sm:text-[11px]">
                 Full Control Center • QR Payee: {data.settings.upiPayeeName}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <Link
               href="/"
               target="_blank"

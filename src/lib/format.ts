@@ -8,6 +8,25 @@ export function formatINR(amount: number): string {
   }).format(amount);
 }
 
+/**
+ * Compact Indian currency formatting for narrow sidebar badges & pills.
+ * Keeps full precision under ₹10,000 and scales cleanly for 5+ digits (e.g., ₹12.5K, ₹1.2L).
+ */
+export function formatCompactINR(amount: number): string {
+  const n = Math.floor(Number(amount) || 0);
+  if (n < 10_000) return `₹${n.toLocaleString("en-IN")}`;
+  if (n < 1_00_000) {
+    const k = n / 1000;
+    return `₹${Number.isInteger(k) ? k : k.toFixed(1).replace(/\.0$/, "")}K`;
+  }
+  if (n < 1_00_00_000) {
+    const l = n / 1_00_000;
+    return `₹${Number.isInteger(l) ? l : l.toFixed(1).replace(/\.0$/, "")}L`;
+  }
+  const cr = n / 1_00_00_000;
+  return `₹${Number.isInteger(cr) ? cr : cr.toFixed(1).replace(/\.0$/, "")}Cr`;
+}
+
 export function formatDateTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
