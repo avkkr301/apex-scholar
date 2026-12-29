@@ -145,6 +145,9 @@ export function WalletTab({
       }
     }
     onBalanceChangeRef.current?.(next.availableBalance);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("apex:refresh-notifications"));
+    }
   }, []);
 
   const handleSaveDefaultUpi = async () => {
@@ -181,20 +184,20 @@ export function WalletTab({
   };
 
   const loadWallet = useCallback(
-    async (isRefresh = false) => {
-      if (isRefresh) setRefreshing(true);
-      else setLoading(true);
-      setError(null);
+    async (isRefresh = false, silent = false) => {
+      if (isRefresh && !silent) setRefreshing(true);
+      else if (!isRefresh && !silent) setLoading(true);
+      if (!silent) setError(null);
       try {
         const res = await fetch("/api/student/wallet", { cache: "no-store" });
         const json = await res.json();
         if (!res.ok) {
-          setError(json.error ?? "Failed to load wallet.");
+          if (!silent) setError(json.error ?? "Failed to load wallet.");
           return;
         }
         applySummary(json as WalletSummary);
       } catch {
-        setError("Network error while loading your wallet.");
+        if (!silent) setError("Network error while loading your wallet.");
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -206,6 +209,23 @@ export function WalletTab({
   useEffect(() => {
     loadWallet();
   }, [loadWallet]);
+
+  // Silent background auto-sync while tab is visible & proof modal is closed
+  useEffect(() => {
+    const syncQuietly = () => {
+      if (document.visibilityState !== "visible") return;
+      if (proofModal) return;
+      loadWallet(true, true);
+    };
+    const interval = window.setInterval(syncQuietly, 20_000);
+    window.addEventListener("focus", syncQuietly);
+    document.addEventListener("visibilitychange", syncQuietly);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", syncQuietly);
+      document.removeEventListener("visibilitychange", syncQuietly);
+    };
+  }, [loadWallet, proofModal]);
 
   useEffect(() => {
     return () => {

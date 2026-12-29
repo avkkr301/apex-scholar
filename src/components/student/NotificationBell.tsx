@@ -69,8 +69,19 @@ export function NotificationBell({
 
   useEffect(() => {
     fetchNotifications();
-    const id = setInterval(fetchNotifications, 60_000);
-    return () => clearInterval(id);
+    const syncIfVisible = () => {
+      if (document.visibilityState === "visible") fetchNotifications();
+    };
+    const id = window.setInterval(syncIfVisible, 20_000);
+    window.addEventListener("focus", syncIfVisible);
+    document.addEventListener("visibilitychange", syncIfVisible);
+    window.addEventListener("apex:refresh-notifications", fetchNotifications);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("focus", syncIfVisible);
+      document.removeEventListener("visibilitychange", syncIfVisible);
+      window.removeEventListener("apex:refresh-notifications", fetchNotifications);
+    };
   }, [fetchNotifications]);
 
   useEffect(() => {

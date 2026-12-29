@@ -197,6 +197,17 @@ function StudentDashboardContent() {
   const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const autoAppliedRef = useRef(false);
   const autoPromptedProfileRef = useRef(false);
+  const dataRef = useRef<DashboardData | null>(null);
+  const syncInFlightRef = useRef(false);
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+
+  const emitRefreshNotifications = useCallback(() => {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("apex:refresh-notifications"));
+    }
+  }, []);
 
   const fetchDashboardData = useCallback(async (): Promise<DashboardData | null> => {
     const res = await fetch("/api/student/dashboard", { cache: "no-store" });
@@ -215,21 +226,70 @@ function StudentDashboardContent() {
     return json as DashboardData;
   }, [router]);
 
+  const applyFreshDashboard = useCallback(
+    (fresh: DashboardData, showChangeToasts = false) => {
+      const prev = dataRef.current;
+      if (showChangeToasts && prev) {
+        // Notify student automatically when Admin approves a seat, starts an exam, or credits wallet
+        const prevRegMap = new Map(prev.registrations.map((r) => [r.id, r]));
+        const newlyApproved = fresh.registrations.find(
+          (r) =>
+            r.status === "APPROVED" &&
+            prevRegMap.get(r.id) &&
+            prevRegMap.get(r.id)!.status !== "APPROVED"
+        );
+        const newlyLive = fresh.approvedExams.find((r) => {
+          const old = prevRegMap.get(r.id);
+          return r.exam?.status === "LIVE" && old?.exam?.status !== "LIVE";
+        });
+        const prevBal = prev.walletAvailableBalance ?? 0;
+        const nextBal = fresh.walletAvailableBalance ?? 0;
+
+        if (newlyLive?.exam) {
+          setToast({
+            type: "success",
+            text: `${newlyLive.exam.title} is now LIVE! You can launch it right now.`,
+          });
+          emitRefreshNotifications();
+        } else if (newlyApproved) {
+          setToast({
+            type: "success",
+            text: `Payment approved! Your seat for ${newlyApproved.exam?.title ?? newlyApproved.regNo} is now confirmed.`,
+          });
+          emitRefreshNotifications();
+        } else if (nextBal > prevBal) {
+          setToast({
+            type: "success",
+            text: `Wallet credited! New available balance: ${formatINR(nextBal)}`,
+          });
+          emitRefreshNotifications();
+        }
+      }
+      setData(fresh);
+    },
+    [emitRefreshNotifications]
+  );
+
   const loadDashboard = useCallback(
-    async (silent = false) => {
-      if (silent) setRefreshing(true);
-      else setLoading(true);
+    async (silent = false, showSpinner = true) => {
+      if (syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
+      if (silent && showSpinner) setRefreshing(true);
+      else if (!silent) setLoading(true);
       try {
         const json = await fetchDashboardData();
-        if (json) setData(json);
+        if (json) applyFreshDashboard(json, silent && !showSpinner);
       } catch {
-        setToast({ type: "error", text: "Could not refresh dashboard. Please try again." });
+        if (!silent || showSpinner) {
+          setToast({ type: "error", text: "Could not refresh dashboard. Please try again." });
+        }
       } finally {
+        syncInFlightRef.current = false;
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [fetchDashboardData]
+    [applyFreshDashboard, fetchDashboardData]
   );
 
   useEffect(() => {
@@ -248,6 +308,23 @@ function StudentDashboardContent() {
       active = false;
     };
   }, [fetchDashboardData]);
+
+  // Live silent background auto-sync (no manual refresh needed)
+  useEffect(() => {
+    const syncQuietly = () => {
+      if (document.visibilityState !== "visible") return;
+      if (uploadTarget || enrollTargetExam || profileGateOpen) return;
+      loadDashboard(true, false);
+    };
+    const interval = window.setInterval(syncQuietly, 20_000);
+    window.addEventListener("focus", syncQuietly);
+    document.addEventListener("visibilitychange", syncQuietly);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", syncQuietly);
+      document.removeEventListener("visibilitychange", syncQuietly);
+    };
+  }, [enrollTargetExam, loadDashboard, profileGateOpen, uploadTarget]);
 
   const submitEnrollWithPromo = useCallback(
     async (
@@ -375,12 +452,39 @@ function StudentDashboardContent() {
         });
         return;
       }
-      const refreshed = await fetchDashboardData();
-      if (refreshed) setData(refreshed);
+      // Instant optimistic state update — zero wait for refresh!
+      setData((prev) => {
+        if (!prev) return prev;
+        const nextRegs = prev.registrations.map((r) =>
+          r.id === reg.id
+            ? {
+                ...r,
+                status: "APPROVED" as const,
+                paymentConfirmed: true,
+                rejectionReason: undefined,
+                walletAmountUsed: (r.walletAmountUsed ?? 0) + reg.feeAmount,
+                feeAmount: 0,
+                payment: null,
+              }
+            : r
+        );
+        return {
+          ...prev,
+          registrations: nextRegs,
+          approvedExams: nextRegs.filter((r) => r.status === "APPROVED" && r.exam),
+          walletAvailableBalance:
+            typeof json.newAvailableBalance === "number"
+              ? json.newAvailableBalance
+              : Math.max(0, (prev.walletAvailableBalance ?? 0) - reg.feeAmount),
+        };
+      });
+      setAppliedFilter("APPROVED");
+      emitRefreshNotifications();
       setToast({
         type: "success",
         text: `Paid ${formatINR(reg.feeAmount)} from Wallet for ${reg.exam?.title ?? reg.regNo}! Seat confirmed instantly — no screenshot required.`,
       });
+      loadDashboard(true, false);
     } catch {
       setToast({ type: "error", text: "Network error while paying with wallet." });
     } finally {
@@ -837,8 +941,9 @@ function StudentDashboardContent() {
                 disabled={refreshing}
                 className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-                {refreshing ? "Refreshing..." : "Refresh Data"}
+                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                <span>{refreshing ? "Syncing..." : "Live Sync Active"}</span>
+                <RefreshCw className={`h-3 w-3 text-slate-500 ${refreshing ? "animate-spin" : ""}`} />
               </button>
               <button
                 type="button"
@@ -931,6 +1036,36 @@ function StudentDashboardContent() {
                       </Link>
                     </div>
                   </div>
+                </section>
+
+                {/* KPI Grid — 2nd row right after Welcome section */}
+                <section className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
+                  <StatCard label="Applied Exams" value={data.registrations.length} tone="slate" />
+                  <StatCard
+                    label="Approved / Ready"
+                    value={data.approvedExams.length}
+                    tone="emerald"
+                  />
+                  <StatCard
+                    label="Pending Review"
+                    value={pendingApprovalCount}
+                    tone="blue"
+                  />
+                  <StatCard
+                    label="Action Needed"
+                    value={actionNeededCount}
+                    tone={actionNeededCount > 0 ? "amber" : "slate"}
+                  />
+                  <StatCard
+                    label="Best Rank"
+                    value={bestRank !== null ? `#${bestRank}` : "—"}
+                    tone="amber"
+                  />
+                  <StatCard
+                    label="Avg Accuracy"
+                    value={avgAccuracy !== null ? `${avgAccuracy}%` : "—"}
+                    tone="blue"
+                  />
                 </section>
 
                 {/* Live exam launch alert */}
@@ -1290,36 +1425,6 @@ function StudentDashboardContent() {
                     </button>
                   </div>
                 )}
-
-                {/* KPI Grid */}
-                <section className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
-                  <StatCard label="Applied Exams" value={data.registrations.length} tone="slate" />
-                  <StatCard
-                    label="Approved / Ready"
-                    value={data.approvedExams.length}
-                    tone="emerald"
-                  />
-                  <StatCard
-                    label="Pending Review"
-                    value={pendingApprovalCount}
-                    tone="blue"
-                  />
-                  <StatCard
-                    label="Action Needed"
-                    value={actionNeededCount}
-                    tone={actionNeededCount > 0 ? "amber" : "slate"}
-                  />
-                  <StatCard
-                    label="Best Rank"
-                    value={bestRank !== null ? `#${bestRank}` : "—"}
-                    tone="amber"
-                  />
-                  <StatCard
-                    label="Avg Accuracy"
-                    value={avgAccuracy !== null ? `${avgAccuracy}%` : "—"}
-                    tone="blue"
-                  />
-                </section>
 
                 {/* Two-column quick overview */}
                 <div className="grid gap-6 xl:grid-cols-12">
@@ -2257,7 +2362,32 @@ function StudentDashboardContent() {
                 navigateTab("wallet");
               }}
               onSuccess={(mode) => {
+                const targetId = uploadTarget.id;
                 setUploadTarget(null);
+                // Instant optimistic state flip before silent background sync
+                setData((prev) => {
+                  if (!prev) return prev;
+                  const nextStatus =
+                    mode === "wallet" || mode === "promo"
+                      ? ("APPROVED" as const)
+                      : ("PENDING_APPROVAL" as const);
+                  const nextRegs = prev.registrations.map((r) =>
+                    r.id === targetId
+                      ? {
+                          ...r,
+                          status: nextStatus,
+                          paymentConfirmed: true,
+                          rejectionReason: undefined,
+                          ...(nextStatus === "APPROVED" ? { payment: null } : {}),
+                        }
+                      : r
+                  );
+                  return {
+                    ...prev,
+                    registrations: nextRegs,
+                    approvedExams: nextRegs.filter((r) => r.status === "APPROVED" && r.exam),
+                  };
+                });
                 setToast({
                   type: "success",
                   text:
@@ -2265,12 +2395,13 @@ function StudentDashboardContent() {
                       ? "Paid via Wallet! Your exam seat is confirmed instantly — no admin wait needed."
                       : mode === "promo"
                         ? "100% promo applied! Your exam seat is confirmed directly."
-                        : "Submitted! Check Applied Exams for your confirmation status.",
+                        : "Submitted! Your status updated to Pending Verification.",
                 });
                 if (mode === "wallet" || mode === "promo") {
                   setAppliedFilter("APPROVED");
                 }
-                loadDashboard(true);
+                emitRefreshNotifications();
+                loadDashboard(true, false);
                 setActiveTab("applied");
               }}
               onUploadLater={() => {

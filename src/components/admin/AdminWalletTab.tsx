@@ -146,27 +146,44 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
   const [adjustDesc, setAdjustDesc] = useState("");
   const [adjustBusy, setAdjustBusy] = useState(false);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    if (!silent) setError(null);
     try {
       const res = await fetch("/api/admin/wallet", { cache: "no-store" });
       const json = await res.json();
       if (!res.ok) {
-        setError(json.error ?? "Failed to load wallet data.");
+        if (!silent) setError(json.error ?? "Failed to load wallet data.");
         return;
       }
       setData(json as AdminWalletOverviewData);
     } catch {
-      setError("Network error while loading wallet overview.");
+      if (!silent) setError("Network error while loading wallet overview.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadData();
+    loadData(false);
   }, [loadData]);
+
+  // Silent background auto-sync while tab is visible & no review modal is open
+  useEffect(() => {
+    const syncQuietly = () => {
+      if (document.visibilityState !== "visible") return;
+      if (topupProofModal || topupRejectModal || reviewTarget || adjustOpen) return;
+      loadData(true);
+    };
+    const interval = window.setInterval(syncQuietly, 20_000);
+    window.addEventListener("focus", syncQuietly);
+    document.addEventListener("visibilitychange", syncQuietly);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", syncQuietly);
+      document.removeEventListener("visibilitychange", syncQuietly);
+    };
+  }, [adjustOpen, loadData, reviewTarget, topupProofModal, topupRejectModal]);
 
   const handleSyncWinners = async () => {
     setSyncingWinners(true);
@@ -210,6 +227,34 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
         setError(json.error ?? "Failed to process top-up request.");
         return;
       }
+      // Instant optimistic update — zero lag while background sync reconciles
+      setData((prev) => {
+        if (!prev) return prev;
+        const wasPending = req.status === "PENDING_APPROVAL";
+        return {
+          ...prev,
+          stats: {
+            ...prev.stats,
+            pendingTopupsCount: wasPending
+              ? Math.max(0, prev.stats.pendingTopupsCount - 1)
+              : prev.stats.pendingTopupsCount,
+            totalTopupsCredited:
+              status === "APPROVED"
+                ? prev.stats.totalTopupsCredited + req.amount
+                : prev.stats.totalTopupsCredited,
+          },
+          topups: prev.topups.map((t) =>
+            t.id === req.id
+              ? {
+                  ...t,
+                  status,
+                  screenshotFilename: null,
+                  rejectionReason: status === "REJECTED" ? reason ?? null : null,
+                }
+              : t
+          ),
+        };
+      });
       setTopupProofModal(null);
       setTopupRejectModal(null);
       setTopupRejectReason("");
@@ -218,7 +263,7 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
           ? `Approved ${req.requestNo} and credited +${formatINR(req.amount)} to ${req.student?.name ?? "student"}'s wallet!`
           : `Rejected ${req.requestNo}. No balance was credited.`
       );
-      await loadData();
+      loadData(true);
       onChanged?.();
     } catch {
       setError("Network error while processing top-up.");
@@ -256,13 +301,38 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
         setError(json.error ?? "Failed to process redemption request.");
         return;
       }
+      // Instant optimistic update — zero lag while background sync reconciles
+      setData((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          stats: {
+            ...prev.stats,
+            pendingRequestsCount: Math.max(0, prev.stats.pendingRequestsCount - 1),
+            totalWithdrawnApproved:
+              reviewAction === "APPROVED"
+                ? prev.stats.totalWithdrawnApproved + reviewTarget.amount
+                : prev.stats.totalWithdrawnApproved,
+          },
+          withdrawals: prev.withdrawals.map((w) =>
+            w.id === reviewTarget.id
+              ? {
+                  ...w,
+                  status: reviewAction,
+                  payoutUtr: reviewAction === "APPROVED" ? payoutUtr.trim() || null : null,
+                  adminNote: adminNote.trim() || null,
+                }
+              : w
+          ),
+        };
+      });
       setMessage(
         reviewAction === "APPROVED"
           ? `Approved ${reviewTarget.requestNo} (${formatINR(reviewTarget.amount)}) and auto-deducted from ${reviewTarget.student?.name ?? "student"}'s wallet!`
           : `Rejected ${reviewTarget.requestNo}. No amount was deducted.`
       );
       setReviewTarget(null);
-      await loadData();
+      loadData(true);
       onChanged?.();
     } catch {
       setError("Network error while processing request.");
@@ -452,7 +522,7 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
           </button>
           <button
             type="button"
-            onClick={loadData}
+            onClick={() => loadData(false)}
             disabled={loading}
             className="rounded-xl border border-slate-300 bg-white p-2 text-slate-600 hover:bg-slate-50"
           >

@@ -121,8 +121,8 @@ export default function AdminPortalPage() {
     setScreenshotModal(reg);
   };
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await fetch("/api/admin/overview", { cache: "no-store" });
       if (res.status === 401 || res.status === 403) {
@@ -131,14 +131,33 @@ export default function AdminPortalPage() {
       }
       const json: AdminOverviewData = await res.json();
       setData(json);
+    } catch {
+      // ignore silent background sync errors
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [router]);
 
   useEffect(() => {
-    loadData();
+    loadData(false);
   }, [loadData]);
+
+  // Silent live auto-sync for new registrations, proofs, wallet top-ups, and messages
+  useEffect(() => {
+    const syncQuietly = () => {
+      if (document.visibilityState !== "visible") return;
+      if (screenshotModal || rejectModal) return;
+      loadData(true);
+    };
+    const interval = window.setInterval(syncQuietly, 20_000);
+    window.addEventListener("focus", syncQuietly);
+    document.addEventListener("visibilitychange", syncQuietly);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", syncQuietly);
+      document.removeEventListener("visibilitychange", syncQuietly);
+    };
+  }, [loadData, rejectModal, screenshotModal]);
 
   const handleCleanupStorage = async () => {
     setCleaningStorage(true);
@@ -357,10 +376,14 @@ export default function AdminPortalPage() {
             >
               View Live Site ↗
             </Link>
+            <span className="hidden items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-bold text-emerald-300 md:inline-flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              Live Auto-Sync
+            </span>
             <button
               type="button"
               disabled={loading}
-              onClick={loadData}
+              onClick={() => loadData(false)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-60"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
