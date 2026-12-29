@@ -36,6 +36,10 @@ export interface SiteSettings {
   contactEmail: string;
   contactPhone: string;
   defaultMaxTabSwitches: number;
+  minRedemptionAmount?: number;
+  maxRedemptionAmount?: number;
+  maxDailyRedemptions?: number;
+  upiChangeCooldownHours?: number;
   rules: string[];
   updatedAt: string;
 }
@@ -57,6 +61,9 @@ export interface User {
   rollNo?: string;
   city?: string;
   state?: string;
+  payoutUpiId?: string;
+  payoutUpiHolder?: string;
+  payoutUpiUpdatedAt?: string;
   createdAt: string;
 }
 
@@ -351,6 +358,31 @@ export interface WithdrawalRequest {
   updatedAt: string;
 }
 
+export interface RedemptionLimits {
+  minAmount: number;
+  maxAmount: number;
+  maxDailyRequests: number; // 0 = unlimited
+  upiChangeCooldownHours: number; // 0 = no cooldown
+}
+
+export interface SavedPayoutUpi {
+  upiId: string | null;
+  accountHolderName: string | null;
+  updatedAt: string | null;
+  canChange: boolean;
+  nextChangeAt: string | null;
+}
+
+export interface UtrConflictEntry {
+  kind: "EXAM" | "TOPUP";
+  id: string;
+  refNo: string;
+  studentName: string;
+  amount: number;
+  status: string;
+  createdAt: string;
+}
+
 export interface WalletSummary {
   tableReady: boolean;
   topupsReady?: boolean;
@@ -363,6 +395,9 @@ export interface WalletSummary {
   pendingWithdrawal: number;
   settledBalance: number;
   availableBalance: number;
+  todayWithdrawalCount?: number;
+  limits?: RedemptionLimits;
+  savedPayoutUpi?: SavedPayoutUpi;
   transactions: WalletTransaction[];
   withdrawals: WithdrawalRequest[];
   topups?: WalletTopupRequest[];

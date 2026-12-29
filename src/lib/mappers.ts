@@ -43,6 +43,22 @@ export function mapSettings(row: Row): SiteSettings {
     contactEmail: String(row.contact_email ?? ""),
     contactPhone: String(row.contact_phone ?? ""),
     defaultMaxTabSwitches: Number(row.default_max_tab_switches ?? 3),
+    minRedemptionAmount:
+      row.min_redemption_amount !== null && row.min_redemption_amount !== undefined
+        ? Math.max(1, Number(row.min_redemption_amount))
+        : 1,
+    maxRedemptionAmount:
+      row.max_redemption_amount !== null && row.max_redemption_amount !== undefined
+        ? Math.max(1, Number(row.max_redemption_amount))
+        : 50000,
+    maxDailyRedemptions:
+      row.max_daily_redemptions !== null && row.max_daily_redemptions !== undefined
+        ? Math.max(0, Number(row.max_daily_redemptions))
+        : 3,
+    upiChangeCooldownHours:
+      row.upi_change_cooldown_hours !== null && row.upi_change_cooldown_hours !== undefined
+        ? Math.max(0, Number(row.upi_change_cooldown_hours))
+        : 24,
     rules: Array.isArray(row.rules) ? row.rules.map(String) : [],
     updatedAt: String(row.updated_at ?? new Date().toISOString()),
   };
@@ -64,6 +80,9 @@ export function mapProfile(row: Row): SafeUser {
     rollNo: row.roll_no ? String(row.roll_no) : undefined,
     city: row.city ? String(row.city) : undefined,
     state: row.state ? String(row.state) : undefined,
+    payoutUpiId: row.payout_upi_id ? String(row.payout_upi_id) : undefined,
+    payoutUpiHolder: row.payout_upi_holder ? String(row.payout_upi_holder) : undefined,
+    payoutUpiUpdatedAt: row.payout_upi_updated_at ? String(row.payout_upi_updated_at) : undefined,
     createdAt: String(row.created_at ?? new Date().toISOString()),
   };
 }

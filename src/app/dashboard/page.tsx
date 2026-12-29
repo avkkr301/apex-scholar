@@ -38,6 +38,8 @@ import { ProfileTab, getProfileCompletion } from "@/components/student/ProfileTa
 import { ProfileGateModal } from "@/components/student/ProfileGateModal";
 import { CountdownTimer } from "@/components/student/CountdownTimer";
 import { NotificationBell } from "@/components/student/NotificationBell";
+import { ProgressChart } from "@/components/student/ProgressChart";
+import { RetryWrongQuiz } from "@/components/student/RetryWrongQuiz";
 import { WalletTab } from "@/components/student/WalletTab";
 import { getMissingProfileFields } from "@/lib/profile";
 import {
@@ -2003,6 +2005,12 @@ function StudentDashboardContent() {
                     tone="emerald"
                   />
                 </section>
+
+                {/* Visual Score / Accuracy / Speed Progress Chart */}
+                {data.results.length > 0 && <ProgressChart results={data.results} />}
+
+                {/* Retry Wrong & Skipped Questions Self-Practice Quiz */}
+                {data.results.length > 0 && <RetryWrongQuiz results={data.results} />}
 
                 {/* Exam-Wise Scorecards */}
                 <section className="space-y-4">

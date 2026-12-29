@@ -9,7 +9,11 @@ import {
   listResults,
   listUsers,
 } from "@/lib/repo";
-import { countPendingTopups, countPendingWithdrawals } from "@/lib/wallet";
+import {
+  countPendingTopups,
+  countPendingWithdrawals,
+  getCrossTableUtrConflicts,
+} from "@/lib/wallet";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 import { buildUpiUri, generateUpiQrDataUrl } from "@/lib/upi";
 
@@ -30,6 +34,7 @@ export async function GET() {
       newMessagesCount,
       pendingWithdrawalsCount,
       pendingTopupsCount,
+      utrConflicts,
     ] = await Promise.all([
       getSettings(),
       listExams(),
@@ -42,6 +47,7 @@ export async function GET() {
       countNewContactMessages(),
       countPendingWithdrawals(),
       countPendingTopups(),
+      getCrossTableUtrConflicts().catch(() => ({})),
     ]);
 
     const exams = allExams
@@ -201,6 +207,7 @@ export async function GET() {
       exams,
       registrations,
       students,
+      utrConflicts,
     });
   } catch (err) {
     return jsonNoStore(

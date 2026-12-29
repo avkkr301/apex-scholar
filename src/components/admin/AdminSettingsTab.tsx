@@ -34,6 +34,10 @@ export function AdminSettingsTab({
     upiCustomAmount: settings.upiCustomAmount ?? 0,
     contactPhone: settings.contactPhone,
     defaultMaxTabSwitches: settings.defaultMaxTabSwitches,
+    minRedemptionAmount: settings.minRedemptionAmount ?? 1,
+    maxRedemptionAmount: settings.maxRedemptionAmount ?? 50000,
+    maxDailyRedemptions: settings.maxDailyRedemptions ?? 3,
+    upiChangeCooldownHours: settings.upiChangeCooldownHours ?? 24,
     rulesText: settings.rules.join("\n"),
   });
 
@@ -129,6 +133,13 @@ export function AdminSettingsTab({
         upiCustomAmount: Math.max(0, Number(form.upiCustomAmount) || 0),
         contactPhone: form.contactPhone.trim(),
         defaultMaxTabSwitches: Number(form.defaultMaxTabSwitches),
+        minRedemptionAmount: Math.max(1, Number(form.minRedemptionAmount) || 1),
+        maxRedemptionAmount: Math.max(
+          Math.max(1, Number(form.minRedemptionAmount) || 1),
+          Number(form.maxRedemptionAmount) || 50000
+        ),
+        maxDailyRedemptions: Math.max(0, Math.floor(Number(form.maxDailyRedemptions) || 0)),
+        upiChangeCooldownHours: Math.max(0, Math.floor(Number(form.upiChangeCooldownHours) || 0)),
         rules: form.rulesText
           .split("\n")
           .map((s) => s.trim())
@@ -476,6 +487,75 @@ export function AdminSettingsTab({
             Student inquiries are received through the <strong>/contact</strong> form and stored in
             the <strong>Messages</strong> tab (no email support needed).
           </p>
+
+          {/* Wallet Redemption Limits & Security */}
+          <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 space-y-3">
+            <p className="text-xs font-extrabold text-[#0B1221]">
+              Wallet Redemption Limits &amp; UPI Security
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                  Min Redemption Amount (₹)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100000}
+                  value={form.minRedemptionAmount}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, minRedemptionAmount: Math.max(1, Number(e.target.value) || 1) }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                  Max Redemption Amount (₹)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={1000000}
+                  value={form.maxRedemptionAmount}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, maxRedemptionAmount: Math.max(1, Number(e.target.value) || 1) }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                  Daily Request Cap <span className="font-normal text-slate-400">(0 = unlimited)</span>
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  value={form.maxDailyRedemptions}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, maxDailyRedemptions: Math.max(0, Math.floor(Number(e.target.value) || 0)) }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                  Saved UPI Change Cooldown (hrs)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={720}
+                  value={form.upiChangeCooldownHours}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, upiChangeCooldownHours: Math.max(0, Math.floor(Number(e.target.value) || 0)) }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold"
+                />
+              </div>
+            </div>
+          </div>
 
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">

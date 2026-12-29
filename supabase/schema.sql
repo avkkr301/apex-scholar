@@ -1329,6 +1329,19 @@ GRANT ALL ON TABLE public.wallet_topup_requests TO service_role;
 ALTER TABLE public.registrations
   ADD COLUMN IF NOT EXISTS wallet_amount_used NUMERIC(10, 2) NOT NULL DEFAULT 0;
 
+-- Saved payout UPI ID on student profiles (with change cooldown)
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS payout_upi_id TEXT,
+  ADD COLUMN IF NOT EXISTS payout_upi_holder TEXT,
+  ADD COLUMN IF NOT EXISTS payout_upi_updated_at TIMESTAMPTZ;
+
+-- Admin-configurable wallet redemption limits & security
+ALTER TABLE public.site_settings
+  ADD COLUMN IF NOT EXISTS min_redemption_amount NUMERIC(10, 2) NOT NULL DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS max_redemption_amount NUMERIC(10, 2) NOT NULL DEFAULT 50000,
+  ADD COLUMN IF NOT EXISTS max_daily_redemptions INTEGER NOT NULL DEFAULT 3,
+  ADD COLUMN IF NOT EXISTS upi_change_cooldown_hours INTEGER NOT NULL DEFAULT 24;
+
 -- ============================================================================
 -- DONE!
 -- ============================================================================

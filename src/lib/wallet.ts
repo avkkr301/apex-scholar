@@ -1,9 +1,12 @@
 import { getSupabaseAdmin } from "./supabase";
 import { getPrizeForRank } from "./prizes";
-import { getSettings, listExams, listResults, listUsers } from "./repo";
+import { deleteScreenshot, getSettings, listExams, listResults, listUsers } from "./repo";
 import { generateUpiQrDataUrl } from "./upi";
 import type {
+  RedemptionLimits,
   SafeUser,
+  SavedPayoutUpi,
+  UtrConflictEntry,
   WalletSummary,
   WalletTopupRequest,
   WalletTopupStatus,
@@ -160,9 +163,175 @@ function computeBalances(
   };
 }
 
+export async function getRedemptionLimits(): Promise<RedemptionLimits> {
+  const settings = await getSettings();
+  const minAmount = Math.max(1, roundMoney(settings.minRedemptionAmount ?? 1));
+  const maxAmount = Math.max(minAmount, roundMoney(settings.maxRedemptionAmount ?? 50000));
+  const maxDailyRequests = Math.max(0, Math.floor(settings.maxDailyRedemptions ?? 3));
+  const upiChangeCooldownHours = Math.max(0, Math.floor(settings.upiChangeCooldownHours ?? 24));
+  return { minAmount, maxAmount, maxDailyRequests, upiChangeCooldownHours };
+}
+
+function getIstDateKey(iso: string): string {
+  const ms = new Date(iso).getTime();
+  if (!Number.isFinite(ms)) return "";
+  // Shift to IST (+05:30)
+  return new Date(ms + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+export async function getSavedPayoutUpi(
+  userId: string,
+  cooldownHours?: number
+): Promise<SavedPayoutUpi> {
+  const sb = getSupabaseAdmin();
+  const hours =
+    cooldownHours !== undefined
+      ? cooldownHours
+      : (await getRedemptionLimits()).upiChangeCooldownHours;
+  const { data, error } = await sb
+    .from("profiles")
+    .select("payout_upi_id, payout_upi_holder, payout_upi_updated_at")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (error || !data) {
+    return {
+      upiId: null,
+      accountHolderName: null,
+      updatedAt: null,
+      canChange: true,
+      nextChangeAt: null,
+    };
+  }
+  const upiId = data.payout_upi_id ? String(data.payout_upi_id) : null;
+  const accountHolderName = data.payout_upi_holder ? String(data.payout_upi_holder) : null;
+  const updatedAt = data.payout_upi_updated_at ? String(data.payout_upi_updated_at) : null;
+
+  let canChange = true;
+  let nextChangeAt: string | null = null;
+  if (upiId && updatedAt && hours > 0) {
+    const unlockMs = new Date(updatedAt).getTime() + hours * 60 * 60 * 1000;
+    if (unlockMs > Date.now()) {
+      canChange = false;
+      nextChangeAt = new Date(unlockMs).toISOString();
+    }
+  }
+  return { upiId, accountHolderName, updatedAt, canChange, nextChangeAt };
+}
+
+export async function savePayoutUpi(input: {
+  userId: string;
+  upiId: string;
+  accountHolderName?: string;
+}): Promise<SavedPayoutUpi> {
+  const limits = await getRedemptionLimits();
+  const current = await getSavedPayoutUpi(input.userId, limits.upiChangeCooldownHours);
+  const nextUpi = input.upiId.trim();
+
+  if (
+    current.upiId &&
+    current.upiId.toLowerCase() !== nextUpi.toLowerCase() &&
+    !current.canChange &&
+    current.nextChangeAt
+  ) {
+    const hrsLeft = Math.max(
+      1,
+      Math.ceil((new Date(current.nextChangeAt).getTime() - Date.now()) / (60 * 60 * 1000))
+    );
+    throw new Error(
+      `For account security, you can change your saved UPI ID in ~${hrsLeft} hour(s).`
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  const sb = getSupabaseAdmin();
+  const { error } = await sb
+    .from("profiles")
+    .update({
+      payout_upi_id: nextUpi,
+      payout_upi_holder: input.accountHolderName?.trim() || null,
+      payout_upi_updated_at: nowIso,
+      updated_at: nowIso,
+    })
+    .eq("id", input.userId);
+  if (error) {
+    if (error.message?.includes("payout_upi_")) {
+      throw new Error(
+        "Saved payout UPI columns are not migrated yet. Please run the latest Supabase SQL migration."
+      );
+    }
+    throw new Error(error.message);
+  }
+  return getSavedPayoutUpi(input.userId, limits.upiChangeCooldownHours);
+}
+
+/**
+ * Scans UTR numbers across BOTH exam registrations AND wallet top-up proofs.
+ * Ignores system-generated WALLET-... and FREE-... tags.
+ * Returns only UTRs that appear 2 or more times across either or both tables.
+ */
+export async function getCrossTableUtrConflicts(): Promise<Record<string, UtrConflictEntry[]>> {
+  const sb = getSupabaseAdmin();
+  const [regRes, topRes, users] = await Promise.all([
+    sb
+      .from("registrations")
+      .select("id, reg_no, user_id, fee_amount, wallet_amount_used, utr_number, status, created_at"),
+    sb
+      .from("wallet_topup_requests")
+      .select("id, request_no, user_id, amount, utr_number, status, created_at"),
+    listUsers(),
+  ]);
+
+  const userNameMap = new Map(users.map((u) => [u.id, u.name]));
+  const bucket = new Map<string, UtrConflictEntry[]>();
+
+  const pushUtr = (rawUtr: unknown, entry: UtrConflictEntry) => {
+    const key = String(rawUtr ?? "").trim().toUpperCase();
+    if (!key || key.length < 4 || key.startsWith("WALLET-") || key.startsWith("FREE-")) return;
+    const list = bucket.get(key) ?? [];
+    list.push(entry);
+    bucket.set(key, list);
+  };
+
+  if (!regRes.error) {
+    for (const r of regRes.data ?? []) {
+      pushUtr(r.utr_number, {
+        kind: "EXAM",
+        id: String(r.id),
+        refNo: String(r.reg_no ?? ""),
+        studentName: userNameMap.get(String(r.user_id)) ?? "Student",
+        amount: roundMoney(Number(r.fee_amount ?? 0)),
+        status: String(r.status ?? ""),
+        createdAt: String(r.created_at ?? ""),
+      });
+    }
+  }
+  if (!topRes.error && !isMissingWalletTable(topRes.error)) {
+    for (const t of topRes.data ?? []) {
+      pushUtr(t.utr_number, {
+        kind: "TOPUP",
+        id: String(t.id),
+        refNo: String(t.request_no ?? ""),
+        studentName: userNameMap.get(String(t.user_id)) ?? "Student",
+        amount: roundMoney(Number(t.amount ?? 0)),
+        status: String(t.status ?? ""),
+        createdAt: String(t.created_at ?? ""),
+      });
+    }
+  }
+
+  const conflicts: Record<string, UtrConflictEntry[]> = {};
+  for (const [utrKey, entries] of bucket.entries()) {
+    if (entries.length > 1) {
+      conflicts[utrKey] = entries;
+    }
+  }
+  return conflicts;
+}
+
 export async function getUserWalletSummary(userId: string): Promise<WalletSummary> {
   const sb = getSupabaseAdmin();
-  const [txRes, wdRes, topRes] = await Promise.all([
+  const [txRes, wdRes, topRes, limits] = await Promise.all([
     sb
       .from("wallet_transactions")
       .select("*")
@@ -178,7 +347,9 @@ export async function getUserWalletSummary(userId: string): Promise<WalletSummar
       .select("*")
       .eq("user_id", userId)
       .order("created_at", { ascending: false }),
+    getRedemptionLimits(),
   ]);
+  const savedPayoutUpi = await getSavedPayoutUpi(userId, limits.upiChangeCooldownHours);
 
   if (isMissingWalletTable(txRes.error) || isMissingWalletTable(wdRes.error)) {
     return {
@@ -193,6 +364,9 @@ export async function getUserWalletSummary(userId: string): Promise<WalletSummar
       pendingWithdrawal: 0,
       settledBalance: 0,
       availableBalance: 0,
+      todayWithdrawalCount: 0,
+      limits,
+      savedPayoutUpi,
       transactions: [],
       withdrawals: [],
       topups: [],
@@ -237,11 +411,18 @@ export async function getUserWalletSummary(userId: string): Promise<WalletSummar
   const transactions = (txRes.data ?? []).map(mapWalletTransaction);
   const withdrawals = (wdRes.data ?? []).map(mapWithdrawalRequest);
   const balances = computeBalances(transactions, withdrawals);
+  const todayIst = getIstDateKey(new Date().toISOString());
+  const todayWithdrawalCount = withdrawals.filter(
+    (w) => getIstDateKey(w.createdAt) === todayIst
+  ).length;
 
   return {
     tableReady: true,
     topupsReady,
     ...balances,
+    todayWithdrawalCount,
+    limits,
+    savedPayoutUpi,
     transactions,
     withdrawals,
     topups,
@@ -350,6 +531,13 @@ export async function updateTopupPaymentProof(
   }
 ): Promise<WalletTopupRequest> {
   const sb = getSupabaseAdmin();
+  const { data: prev } = await sb
+    .from("wallet_topup_requests")
+    .select("screenshot_path")
+    .eq("id", id)
+    .maybeSingle();
+  const oldPath = prev?.screenshot_path ? String(prev.screenshot_path) : null;
+
   const now = new Date().toISOString();
   const { data, error } = await sb
     .from("wallet_topup_requests")
@@ -366,6 +554,9 @@ export async function updateTopupPaymentProof(
     .select("*")
     .single();
   if (error) throw new Error(error.message);
+  if (oldPath && oldPath !== input.screenshotPath) {
+    await deleteScreenshot(oldPath);
+  }
   return mapWalletTopupRequest(data);
 }
 
@@ -411,6 +602,10 @@ export async function adminReviewTopup(input: {
     throw new Error("This top-up request was already reviewed.");
   }
 
+  const oldScreenshotPath = existing.screenshot_path
+    ? String(existing.screenshot_path)
+    : null;
+
   const updated = mapWalletTopupRequest(updatedRows[0]);
   let credited = false;
 
@@ -442,6 +637,16 @@ export async function adminReviewTopup(input: {
     } else {
       credited = true;
     }
+  }
+
+  // Auto-delete payment screenshot from Supabase Storage after final approve/reject
+  if (oldScreenshotPath) {
+    await deleteScreenshot(oldScreenshotPath);
+    await sb
+      .from("wallet_topup_requests")
+      .update({ screenshot_path: null })
+      .eq("id", input.id);
+    updated.screenshotFilename = null;
   }
 
   return { request: updated, credited };
@@ -720,6 +925,26 @@ export async function createWithdrawalRequest(input: {
     );
   }
 
+  const limits = summary.limits ?? (await getRedemptionLimits());
+  if (amount < limits.minAmount) {
+    throw new Error(
+      `Minimum redemption amount is ₹${limits.minAmount.toLocaleString("en-IN")}.`
+    );
+  }
+  if (amount > limits.maxAmount) {
+    throw new Error(
+      `Maximum single redemption amount is ₹${limits.maxAmount.toLocaleString("en-IN")}.`
+    );
+  }
+  if (
+    limits.maxDailyRequests > 0 &&
+    (summary.todayWithdrawalCount ?? 0) >= limits.maxDailyRequests
+  ) {
+    throw new Error(
+      `Daily redemption request limit reached (${limits.maxDailyRequests}/day). Please try again tomorrow.`
+    );
+  }
+
   if (amount > summary.availableBalance) {
     throw new Error(
       `Insufficient available balance. You can redeem up to ₹${summary.availableBalance.toLocaleString("en-IN")}.`
@@ -969,11 +1194,12 @@ export interface AdminUserWalletBalance {
 
 export async function getAdminWalletOverview() {
   const sb = getSupabaseAdmin();
-  const [txRes, wdRes, topRes, users] = await Promise.all([
+  const [txRes, wdRes, topRes, users, utrConflicts] = await Promise.all([
     sb.from("wallet_transactions").select("*").order("created_at", { ascending: false }),
     sb.from("withdrawal_requests").select("*").order("created_at", { ascending: false }),
     sb.from("wallet_topup_requests").select("*").order("created_at", { ascending: false }),
     listUsers(),
+    getCrossTableUtrConflicts().catch(() => ({} as Record<string, UtrConflictEntry[]>)),
   ]);
 
   if (isMissingWalletTable(txRes.error) || isMissingWalletTable(wdRes.error)) {
@@ -1130,6 +1356,7 @@ export async function getAdminWalletOverview() {
     withdrawals,
     transactions,
     userBalances,
+    utrConflicts,
     students: users
       .filter((u) => u.role === "student")
       .map((u) => ({ id: u.id, name: u.name, email: u.email, college: u.college ?? "" })),

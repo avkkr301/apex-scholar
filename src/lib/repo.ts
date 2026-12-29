@@ -50,6 +50,10 @@ const DEFAULT_SETTINGS: SiteSettings = {
   contactEmail: "",
   contactPhone: "",
   defaultMaxTabSwitches: 3,
+  minRedemptionAmount: 1,
+  maxRedemptionAmount: 50000,
+  maxDailyRedemptions: 3,
+  upiChangeCooldownHours: 24,
   rules: [
     "No AI tools (ChatGPT, Gemini, Copilot, etc.), search engines, or external notes allowed.",
     "Exam runs strictly in Fullscreen Mode — exiting fullscreen or switching tabs logs a violation strike.",
@@ -90,33 +94,52 @@ export async function updateSettings(patch: Partial<SiteSettings>): Promise<Site
   if (patch.contactPhone !== undefined) payload.contact_phone = patch.contactPhone;
   if (patch.defaultMaxTabSwitches !== undefined)
     payload.default_max_tab_switches = patch.defaultMaxTabSwitches;
+  if (patch.minRedemptionAmount !== undefined)
+    payload.min_redemption_amount = patch.minRedemptionAmount;
+  if (patch.maxRedemptionAmount !== undefined)
+    payload.max_redemption_amount = patch.maxRedemptionAmount;
+  if (patch.maxDailyRedemptions !== undefined)
+    payload.max_daily_redemptions = patch.maxDailyRedemptions;
+  if (patch.upiChangeCooldownHours !== undefined)
+    payload.upi_change_cooldown_hours = patch.upiChangeCooldownHours;
   if (patch.rules !== undefined) payload.rules = patch.rules;
   payload.updated_at = new Date().toISOString();
 
-  const { data, error } = await sb
+  let { data, error } = await sb
     .from("site_settings")
     .upsert(payload, { onConflict: "id" })
     .select("*")
     .single();
-  if (error) {
-    // Fallback if optional upi_amount_mode / upi_custom_amount columns haven't been altered yet
-    if (error.message.includes("upi_amount_mode") || error.message.includes("upi_custom_amount")) {
+  for (let attempt = 0; attempt < 3 && error; attempt++) {
+    const msg = error.message ?? "";
+    let stripped = false;
+    if (msg.includes("upi_amount_mode") || msg.includes("upi_custom_amount")) {
       delete payload.upi_amount_mode;
       delete payload.upi_custom_amount;
-      const retry = await sb
-        .from("site_settings")
-        .upsert(payload, { onConflict: "id" })
-        .select("*")
-        .single();
-      if (retry.error) throw new Error(retry.error.message);
-      return {
-        ...mapSettings(retry.data),
-        upiAmountMode: patch.upiAmountMode ?? "EXAM_AUTO",
-        upiCustomAmount: patch.upiCustomAmount ?? 0,
-      };
+      stripped = true;
     }
-    throw new Error(error.message);
+    if (
+      msg.includes("min_redemption_amount") ||
+      msg.includes("max_redemption_amount") ||
+      msg.includes("max_daily_redemptions") ||
+      msg.includes("upi_change_cooldown_hours")
+    ) {
+      delete payload.min_redemption_amount;
+      delete payload.max_redemption_amount;
+      delete payload.max_daily_redemptions;
+      delete payload.upi_change_cooldown_hours;
+      stripped = true;
+    }
+    if (!stripped) break;
+    const retry = await sb
+      .from("site_settings")
+      .upsert(payload, { onConflict: "id" })
+      .select("*")
+      .single();
+    data = retry.data;
+    error = retry.error;
   }
+  if (error) throw new Error(error.message);
   return mapSettings(data);
 }
 
@@ -946,6 +969,13 @@ export async function updateRegistrationPayment(
   }
 ): Promise<Registration> {
   const sb = getSupabaseAdmin();
+  const { data: prev } = await sb
+    .from("registrations")
+    .select("screenshot_path")
+    .eq("id", id)
+    .maybeSingle();
+  const oldPath = prev?.screenshot_path ? String(prev.screenshot_path) : null;
+
   const now = new Date().toISOString();
   const { data, error } = await sb
     .from("registrations")
@@ -963,6 +993,9 @@ export async function updateRegistrationPayment(
     .select("*")
     .single();
   if (error) throw new Error(error.message);
+  if (oldPath && oldPath !== input.screenshotPath) {
+    await deleteScreenshot(oldPath);
+  }
   return mapRegistration(data);
 }
 
@@ -973,11 +1006,19 @@ export async function moderateRegistration(
   rejectionReason?: string
 ): Promise<Registration | null> {
   const sb = getSupabaseAdmin();
+  const { data: prev } = await sb
+    .from("registrations")
+    .select("screenshot_path")
+    .eq("id", id)
+    .maybeSingle();
+  const oldPath = prev?.screenshot_path ? String(prev.screenshot_path) : null;
+
   const now = new Date().toISOString();
   const { data, error } = await sb
     .from("registrations")
     .update({
       status,
+      screenshot_path: null,
       rejection_reason:
         status === "REJECTED"
           ? rejectionReason ||
@@ -991,24 +1032,55 @@ export async function moderateRegistration(
     .select("*")
     .maybeSingle();
   if (error) throw new Error(error.message);
+  if (oldPath) {
+    await deleteScreenshot(oldPath);
+  }
   return data ? mapRegistration(data) : null;
 }
 
 export async function uploadScreenshot(
   userId: string,
   regNo: string,
-  bytes: Buffer,
+  bytes: Buffer | Uint8Array,
   contentType: string,
   ext: string
 ): Promise<string> {
   const sb = getSupabaseAdmin();
   const safeReg = regNo.replace(/[^A-Z0-9-]/gi, "");
   const storagePath = `${userId}/${safeReg}-${Date.now()}.${ext}`;
-  const { error } = await sb.storage
+  const payload = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+
+  let { error } = await sb.storage
     .from(SCREENSHOT_BUCKET)
-    .upload(storagePath, bytes, { contentType, upsert: false });
-  if (error) throw new Error(error.message);
+    .upload(storagePath, payload, { contentType, upsert: false });
+
+  if (error && /bucket|not\s*found/i.test(error.message ?? "")) {
+    // Auto-create private bucket if missing in Supabase Storage
+    await sb.storage
+      .createBucket(SCREENSHOT_BUCKET, { public: false })
+      .catch(() => {});
+    const retry = await sb.storage
+      .from(SCREENSHOT_BUCKET)
+      .upload(storagePath, payload, { contentType, upsert: false });
+    error = retry.error;
+  }
+
+  if (error) {
+    throw new Error(`Storage upload failed: ${error.message}`);
+  }
   return storagePath;
+}
+
+export async function deleteScreenshot(storagePath: string): Promise<boolean> {
+  const trimmed = storagePath?.trim();
+  if (!trimmed) return false;
+  try {
+    const sb = getSupabaseAdmin();
+    const { error } = await sb.storage.from(SCREENSHOT_BUCKET).remove([trimmed]);
+    return !error;
+  } catch {
+    return false;
+  }
 }
 
 export async function downloadScreenshot(

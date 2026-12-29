@@ -25,6 +25,10 @@ const settingsSchema = z.object({
   upiCustomAmount: z.number().min(0).max(100000).default(0),
   contactPhone: z.string().trim().max(30).optional().default(""),
   defaultMaxTabSwitches: z.number().int().min(1).max(10),
+  minRedemptionAmount: z.number().min(1).max(100000).default(1),
+  maxRedemptionAmount: z.number().min(1).max(1000000).default(50000),
+  maxDailyRedemptions: z.number().int().min(0).max(50).default(3),
+  upiChangeCooldownHours: z.number().int().min(0).max(720).default(24),
   rules: z.array(z.string().trim().min(2).max(300)).min(1).max(12),
 });
 

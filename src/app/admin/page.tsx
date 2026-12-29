@@ -42,7 +42,7 @@ import { AdminSettingsTab } from "@/components/admin/AdminSettingsTab";
 import { AdminStudentsTab, type AdminStudentRow } from "@/components/admin/AdminStudentsTab";
 import { AdminWalletTab } from "@/components/admin/AdminWalletTab";
 import { formatDateTime, formatINR, getRegistrationStatusMeta } from "@/lib/format";
-import type { Registration, SafeUser, SiteSettings } from "@/lib/types";
+import type { Registration, SafeUser, SiteSettings, UtrConflictEntry } from "@/lib/types";
 
 interface AdminRegRow extends Registration {
   student: SafeUser | null;
@@ -77,6 +77,7 @@ interface AdminOverviewData {
   exams: AdminExamRow[];
   registrations: AdminRegRow[];
   students: AdminStudentRow[];
+  utrConflicts?: Record<string, UtrConflictEntry[]>;
 }
 
 type AdminTab =
@@ -109,6 +110,8 @@ export default function AdminPortalPage() {
   const [rejectModal, setRejectModal] = useState<AdminRegRow | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [refundWalletOnReject, setRefundWalletOnReject] = useState(false);
+  const [cleaningStorage, setCleaningStorage] = useState(false);
+  const [storageMsg, setStorageMsg] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -136,6 +139,29 @@ export default function AdminPortalPage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const handleCleanupStorage = async () => {
+    setCleaningStorage(true);
+    setStorageMsg(null);
+    try {
+      const res = await fetch("/api/admin/storage/cleanup-screenshots", {
+        method: "POST",
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setStorageMsg(json.error ?? "Cleanup failed.");
+        return;
+      }
+      setStorageMsg(
+        `Freed ${json.deletedFilesCount ?? 0} old screenshot file(s) from storage (cleared ${json.clearedRegistrations ?? 0} exam + ${json.clearedTopups ?? 0} top-up record(s)). UTR & audit history kept safely.`
+      );
+      await loadData();
+    } catch {
+      setStorageMsg("Network error while cleaning storage.");
+    } finally {
+      setCleaningStorage(false);
+    }
+  };
 
   const handleLogout = async () => {
     if (loggingOut) return;
@@ -245,9 +271,18 @@ export default function AdminPortalPage() {
       duplicateUtrCounts.set(key, (duplicateUtrCounts.get(key) ?? 0) + 1);
     }
   }
-  const getDuplicateUtrCount = (utr?: string) => {
+  const getCrossTableConflicts = (utr?: string): UtrConflictEntry[] => {
     const key = utr?.trim().toUpperCase();
-    if (!key || key.length < 4) return 0;
+    if (!key || key.length < 4 || key.startsWith("WALLET-") || key.startsWith("FREE-")) return [];
+    const fromServer = data.utrConflicts?.[key];
+    if (fromServer && fromServer.length > 1) return fromServer;
+    return [];
+  };
+  const getDuplicateUtrCount = (utr?: string) => {
+    const cross = getCrossTableConflicts(utr);
+    if (cross.length > 1) return cross.length;
+    const key = utr?.trim().toUpperCase();
+    if (!key || key.length < 4 || key.startsWith("WALLET-") || key.startsWith("FREE-")) return 0;
     const count = duplicateUtrCounts.get(key) ?? 0;
     return count > 1 ? count : 0;
   };
@@ -567,8 +602,24 @@ export default function AdminPortalPage() {
                     {label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  disabled={cleaningStorage}
+                  onClick={handleCleanupStorage}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 transition hover:bg-amber-100 disabled:opacity-60"
+                  title="Delete old screenshots from already approved/rejected payments to free Supabase storage"
+                >
+                  {cleaningStorage && <Loader2 className="h-3 w-3 animate-spin" />}
+                  {cleaningStorage ? "Cleaning..." : "Free Storage"}
+                </button>
               </div>
             </div>
+
+            {storageMsg && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800">
+                {storageMsg}
+              </div>
+            )}
 
             <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
               <div className="overflow-x-auto">
@@ -651,12 +702,18 @@ export default function AdminPortalPage() {
                                   <p className="font-mono text-[11px] font-bold text-slate-700">
                                     UTR: {reg.utrNumber}
                                   </p>
-                                  {getDuplicateUtrCount(reg.utrNumber) > 0 && (
-                                    <span className="inline-flex items-center gap-1 rounded-full border border-rose-300 bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
-                                      <AlertTriangle className="h-2.5 w-2.5" />
-                                      Duplicate UTR (×{getDuplicateUtrCount(reg.utrNumber)})
-                                    </span>
-                                  )}
+                                  {getDuplicateUtrCount(reg.utrNumber) > 0 && (() => {
+                                    const cross = getCrossTableConflicts(reg.utrNumber);
+                                    const hasTopup = cross.some((c) => c.kind === "TOPUP");
+                                    return (
+                                      <span className="inline-flex items-center gap-1 rounded-full border border-rose-300 bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                                        <AlertTriangle className="h-2.5 w-2.5" />
+                                        {hasTopup
+                                          ? `Reused in Wallet Top-Up! (×${cross.length})`
+                                          : `Duplicate UTR (×${getDuplicateUtrCount(reg.utrNumber)})`}
+                                      </span>
+                                    );
+                                  })()}
                                 </div>
                               ) : (
                                 <p className="text-[11px] text-slate-400">No UTR</p>
@@ -669,6 +726,10 @@ export default function AdminPortalPage() {
                                 >
                                   <Eye className="h-3 w-3" /> View Screenshot
                                 </button>
+                              ) : reg.status === "APPROVED" || reg.status === "REJECTED" ? (
+                                <span className="mt-1 inline-block text-[11px] font-medium text-slate-400">
+                                  Cleared (space freed)
+                                </span>
                               ) : (
                                 <span className="mt-1 inline-block text-[11px] text-rose-500">
                                   Not uploaded
@@ -861,14 +922,34 @@ export default function AdminPortalPage() {
               );
             })()}
 
-            {getDuplicateUtrCount(screenshotModal.utrNumber) > 0 && (
-              <div className="mb-3 flex items-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-800">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
-                Warning: UTR <span className="font-mono">{screenshotModal.utrNumber}</span> appears
-                on {getDuplicateUtrCount(screenshotModal.utrNumber)} registrations. Verify carefully
-                before approving!
-              </div>
-            )}
+            {getDuplicateUtrCount(screenshotModal.utrNumber) > 0 && (() => {
+              const conflicts = getCrossTableConflicts(screenshotModal.utrNumber);
+              return (
+                <div className="mb-3 space-y-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-800">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+                    <span>
+                      Warning: UTR <span className="font-mono">{screenshotModal.utrNumber}</span>{" "}
+                      appears {getDuplicateUtrCount(screenshotModal.utrNumber)} times across{" "}
+                      {conflicts.some((c) => c.kind === "TOPUP")
+                        ? "Exams AND Wallet Top-Ups!"
+                        : "multiple registrations!"}
+                    </span>
+                  </div>
+                  {conflicts.length > 0 && (
+                    <ul className="ml-6 list-disc space-y-0.5 text-[11px] font-semibold text-rose-700">
+                      {conflicts.map((c) => (
+                        <li key={`${c.kind}-${c.id}`}>
+                          [{c.kind === "TOPUP" ? "Wallet Top-Up" : "Exam"}]{" "}
+                          <span className="font-mono font-bold">{c.refNo}</span> — {c.studentName} (
+                          {formatINR(c.amount)} • {c.status})
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              );
+            })()}
 
             {screenshotModal.screenshotFilename ? (
               <div className="space-y-3">

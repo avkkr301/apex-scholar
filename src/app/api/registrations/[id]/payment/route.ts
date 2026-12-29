@@ -13,9 +13,18 @@ const ALLOWED_TYPES: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/jpg": "jpg",
   "image/webp": "webp",
+  "image/gif": "gif",
 };
 
-const MAX_BYTES = 5 * 1024 * 1024; // 5MB
+const EXT_TO_MIME: Record<string, { ext: string; mime: string }> = {
+  png: { ext: "png", mime: "image/png" },
+  jpg: { ext: "jpg", mime: "image/jpeg" },
+  jpeg: { ext: "jpg", mime: "image/jpeg" },
+  webp: { ext: "webp", mime: "image/webp" },
+  gif: { ext: "gif", mime: "image/gif" },
+};
+
+const MAX_BYTES = 4 * 1024 * 1024; // 4MB (safe under Vercel 4.5MB limit)
 
 export async function POST(
   req: Request,
@@ -23,7 +32,15 @@ export async function POST(
 ) {
   try {
     const { id } = await context.params;
-    const formData = await req.formData();
+    let formData: FormData;
+    try {
+      formData = await req.formData();
+    } catch {
+      return NextResponse.json(
+        { error: "Could not read uploaded file. Please try a smaller PNG/JPG screenshot." },
+        { status: 400 }
+      );
+    }
     const file = formData.get("screenshot");
     const confirmedRaw = String(formData.get("confirmed") ?? "false");
     const utrNumber = String(formData.get("utrNumber") ?? "").trim().slice(0, 60);
@@ -44,18 +61,23 @@ export async function POST(
       );
     }
 
-    const ext = ALLOWED_TYPES[file.type];
+    const rawExt = file.name.split(".").pop()?.toLowerCase() ?? "";
+    const resolvedFromExt = EXT_TO_MIME[rawExt];
+    const ext = ALLOWED_TYPES[file.type] ?? resolvedFromExt?.ext;
+    const contentType = ALLOWED_TYPES[file.type]
+      ? file.type
+      : resolvedFromExt?.mime ?? "image/jpeg";
     if (!ext) {
       return NextResponse.json(
-        { error: "Only PNG, JPG, or WEBP screenshot images are allowed." },
+        { error: "Only PNG, JPG, WEBP, or GIF screenshot images are allowed." },
         { status: 400 }
       );
     }
 
     if (file.size > MAX_BYTES) {
       return NextResponse.json(
-        { error: "Screenshot size must be under 5 MB." },
-        { status: 400 }
+        { error: "Screenshot size must be under 4 MB. Please crop or pick a smaller image." },
+        { status: 413 }
       );
     }
 
@@ -91,12 +113,12 @@ export async function POST(
       );
     }
 
-    const bytes = Buffer.from(await file.arrayBuffer());
+    const bytes = new Uint8Array(await file.arrayBuffer());
     const storagePath = await uploadScreenshot(
       reg.userId,
       reg.regNo,
       bytes,
-      file.type,
+      contentType,
       ext
     );
 

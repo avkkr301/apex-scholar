@@ -25,7 +25,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { formatDateTime, formatINR } from "@/lib/format";
-import type { WalletTopupStatus, WithdrawalStatus } from "@/lib/types";
+import type { UtrConflictEntry, WalletTopupStatus, WithdrawalStatus } from "@/lib/types";
 import type {
   AdminTopupRow,
   AdminUserWalletBalance,
@@ -52,6 +52,7 @@ interface AdminWalletOverviewData {
   withdrawals: AdminWithdrawalRow[];
   transactions: AdminWalletTxnRow[];
   userBalances: AdminUserWalletBalance[];
+  utrConflicts?: Record<string, UtrConflictEntry[]>;
   students: { id: string; name: string; email: string; college: string }[];
 }
 
@@ -402,6 +403,12 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
 
   if (!data) return null;
 
+  const getUtrConflicts = (utr?: string | null): UtrConflictEntry[] => {
+    const key = utr?.trim().toUpperCase();
+    if (!key || key.length < 4 || !data.utrConflicts) return [];
+    return data.utrConflicts[key] ?? [];
+  };
+
   return (
     <div className="space-y-6">
       {/* Header & Top Actions */}
@@ -657,6 +664,19 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
                         )}
                         {tp.student?.mobile && ` • ${tp.student.mobile}`}
                       </p>
+                      {(() => {
+                        const conflicts = getUtrConflicts(tp.utrNumber);
+                        if (conflicts.length < 2) return null;
+                        const hasExam = conflicts.some((c) => c.kind === "EXAM");
+                        return (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-rose-300 bg-rose-100 px-2.5 py-0.5 text-[10px] font-extrabold text-rose-700">
+                            <AlertTriangle className="h-3 w-3" />
+                            {hasExam
+                              ? `Duplicate UTR across Exams & Top-Ups! (×${conflicts.length})`
+                              : `Duplicate Top-Up UTR! (×${conflicts.length})`}
+                          </span>
+                        );
+                      })()}
                       {tp.rejectionReason && (
                         <p className="text-xs font-semibold text-rose-700">
                           Reason: {tp.rejectionReason}
@@ -1052,6 +1072,31 @@ export function AdminWalletTab({ onChanged }: { onChanged?: () => void }) {
                 <X className="h-5 w-5" />
               </button>
             </div>
+
+            {(() => {
+              const conflicts = getUtrConflicts(topupProofModal.utrNumber);
+              if (conflicts.length < 2) return null;
+              return (
+                <div className="mb-3 space-y-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-800">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+                    <span>
+                      Fraud Alert: UTR <span className="font-mono">{topupProofModal.utrNumber}</span>{" "}
+                      appears {conflicts.length} times! Verify carefully before crediting wallet.
+                    </span>
+                  </div>
+                  <ul className="ml-6 list-disc space-y-0.5 text-[11px] font-semibold text-rose-700">
+                    {conflicts.map((c) => (
+                      <li key={`${c.kind}-${c.id}`}>
+                        [{c.kind === "TOPUP" ? "Wallet Top-Up" : "Exam"}]{" "}
+                        <span className="font-mono font-bold">{c.refNo}</span> — {c.studentName} (
+                        {formatINR(c.amount)} • {c.status})
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })()}
 
             <div className="mb-3 flex items-center justify-center gap-2">
               <button

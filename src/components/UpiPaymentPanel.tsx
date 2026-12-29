@@ -283,7 +283,12 @@ export function UpiPaymentPanel({
       setError("File size must be under 12 MB.");
       return;
     }
-    const { file: optimized, originalSize, compressedSize } = await compressScreenshot(selected);
+    const { file: optimized, originalSize, compressedSize } = await compressScreenshot(
+      selected,
+      1400,
+      0.82,
+      500 * 1024
+    );
     setFile(optimized);
     setPreviewUrl(URL.createObjectURL(optimized));
     if (compressedSize < originalSize) {
@@ -322,14 +327,29 @@ export function UpiPaymentPanel({
         method: "POST",
         body: fd,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Failed to upload payment screenshot.");
+      const rawText = await res.text();
+      let data: { error?: string } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        if (res.status === 413) {
+          setError("Screenshot is too large for the server (max 4 MB). Please crop or choose a smaller image.");
+        } else {
+          setError(`Upload failed (HTTP ${res.status}). Please try again.`);
+        }
         return;
       }
-      onSuccess();
-    } catch {
-      setError("Network error while uploading screenshot. Please try again.");
+      if (!res.ok) {
+        setError(data.error ?? `Upload failed (HTTP ${res.status}). Please try again.`);
+        return;
+      }
+      onSuccess("proof");
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? `Upload error: ${err.message}`
+          : "Connection failed while uploading screenshot. Please check your internet and try again."
+      );
     } finally {
       setSubmitting(false);
     }

@@ -22,6 +22,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { formatDateTime, formatINR } from "@/lib/format";
+import { compressScreenshot } from "@/lib/image-compress";
 import type {
   WalletSummary,
   WalletTopupRequest,
@@ -123,6 +124,9 @@ export function WalletTab({
   const [amountInput, setAmountInput] = useState("");
   const [upiId, setUpiId] = useState("");
   const [holderName, setHolderName] = useState(defaultName ?? "");
+  const [savingUpi, setSavingUpi] = useState(false);
+  const [upiSaveMsg, setUpiSaveMsg] = useState<string | null>(null);
+  const [upiSaveErr, setUpiSaveErr] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
@@ -134,8 +138,47 @@ export function WalletTab({
 
   const applySummary = useCallback((next: WalletSummary) => {
     setSummary(next);
+    if (next.savedPayoutUpi?.upiId) {
+      setUpiId((prev) => prev || next.savedPayoutUpi!.upiId || "");
+      if (next.savedPayoutUpi.accountHolderName) {
+        setHolderName((prev) => prev || next.savedPayoutUpi!.accountHolderName || "");
+      }
+    }
     onBalanceChangeRef.current?.(next.availableBalance);
   }, []);
+
+  const handleSaveDefaultUpi = async () => {
+    setUpiSaveMsg(null);
+    setUpiSaveErr(null);
+    if (!upiId.trim()) {
+      setUpiSaveErr("Enter a UPI ID first.");
+      return;
+    }
+    setSavingUpi(true);
+    try {
+      const res = await fetch("/api/student/payout-upi", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          upiId: upiId.trim(),
+          accountHolderName: holderName.trim() || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setUpiSaveErr(json.error ?? "Failed to save default UPI ID.");
+        return;
+      }
+      setSummary((prev) =>
+        prev ? { ...prev, savedPayoutUpi: json.savedPayoutUpi } : prev
+      );
+      setUpiSaveMsg("Default payout UPI ID saved securely!");
+    } catch {
+      setUpiSaveErr("Network error while saving UPI ID.");
+    } finally {
+      setSavingUpi(false);
+    }
+  };
 
   const loadWallet = useCallback(
     async (isRefresh = false) => {
@@ -229,18 +272,37 @@ export function WalletTab({
 
     setUploadingProof(true);
     try {
+      const { file: optimizedFile } =
+        proofFile.size > 500 * 1024
+          ? await compressScreenshot(proofFile, 1400, 0.82, 500 * 1024)
+          : { file: proofFile };
+      if (optimizedFile.size > 4 * 1024 * 1024) {
+        setProofError("Screenshot is still over 4 MB after compression. Please crop or choose a smaller image.");
+        return;
+      }
       const fd = new FormData();
       fd.append("paymentConfirmed", "true");
       if (proofUtr.trim()) fd.append("utrNumber", proofUtr.trim());
-      fd.append("screenshot", proofFile);
+      fd.append("screenshot", optimizedFile);
 
       const res = await fetch(`/api/student/wallet/topup/${proofModal.id}/proof`, {
         method: "POST",
         body: fd,
       });
-      const json = await res.json();
+      const rawText = await res.text();
+      let json: { error?: string; summary?: WalletSummary } = {};
+      try {
+        json = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        if (res.status === 413) {
+          setProofError("Screenshot is too large (max 4 MB). Please crop or pick a smaller image.");
+        } else {
+          setProofError(`Upload failed (HTTP ${res.status}). Please try again.`);
+        }
+        return;
+      }
       if (!res.ok) {
-        setProofError(json.error ?? "Failed to upload payment proof.");
+        setProofError(json.error ?? `Upload failed (HTTP ${res.status}).`);
         return;
       }
       if (json.summary) applySummary(json.summary as WalletSummary);
@@ -248,8 +310,12 @@ export function WalletTab({
         `Proof submitted for ${proofModal.requestNo} (${formatINR(proofModal.amount)})! Balance will be credited automatically once the admin verifies & approves.`
       );
       setProofModal(null);
-    } catch {
-      setProofError("Network error while uploading screenshot.");
+    } catch (err) {
+      setProofError(
+        err instanceof Error && err.message
+          ? `Upload error: ${err.message}`
+          : "Connection failed while uploading screenshot. Please check your internet and try again."
+      );
     } finally {
       setUploadingProof(false);
     }
@@ -564,6 +630,36 @@ export function WalletTab({
               </div>
             )}
 
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-[11px] font-semibold text-slate-600">
+              <span>
+                Min: <strong className="text-[#0B1221]">{formatINR(summary.limits?.minAmount ?? 1)}</strong>
+              </span>
+              <span>•</span>
+              <span>
+                Max: <strong className="text-[#0B1221]">{formatINR(summary.limits?.maxAmount ?? 50000)}</strong>
+              </span>
+              {(summary.limits?.maxDailyRequests ?? 0) > 0 && (
+                <>
+                  <span>•</span>
+                  <span>
+                    Daily Limit:{" "}
+                    <strong className="text-[#0B1221]">
+                      {summary.todayWithdrawalCount ?? 0}/{summary.limits?.maxDailyRequests}
+                    </strong>{" "}
+                    used today
+                  </span>
+                </>
+              )}
+              {summary.savedPayoutUpi?.upiId && (
+                <>
+                  <span>•</span>
+                  <span className="text-emerald-700 font-bold">
+                    Saved UPI: <span className="font-mono">{summary.savedPayoutUpi.upiId}</span>
+                  </span>
+                </>
+              )}
+            </div>
+
             <div className="grid gap-4 md:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">
@@ -635,6 +731,27 @@ export function WalletTab({
                   placeholder="Name registered on UPI"
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#2B4EFF] disabled:bg-slate-50"
                 />
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingUpi || !upiId.trim()}
+                    onClick={handleSaveDefaultUpi}
+                    className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[10px] font-extrabold text-[#2B4EFF] hover:bg-indigo-100 disabled:opacity-50"
+                  >
+                    {savingUpi ? "Saving..." : summary.savedPayoutUpi?.upiId ? "Update Saved UPI" : "Save as Default UPI"}
+                  </button>
+                  {summary.savedPayoutUpi && !summary.savedPayoutUpi.canChange && summary.savedPayoutUpi.nextChangeAt && (
+                    <span className="text-[10px] font-semibold text-amber-700">
+                      Locked until {formatDateTime(summary.savedPayoutUpi.nextChangeAt)}
+                    </span>
+                  )}
+                </div>
+                {upiSaveMsg && (
+                  <p className="mt-1 text-[10px] font-bold text-emerald-700">{upiSaveMsg}</p>
+                )}
+                {upiSaveErr && (
+                  <p className="mt-1 text-[10px] font-bold text-rose-600">{upiSaveErr}</p>
+                )}
               </div>
             </div>
 
@@ -949,11 +1066,22 @@ export function WalletTab({
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/gif"
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     const f = e.target.files?.[0] ?? null;
-                    setProofFile(f);
                     if (proofPreviewUrl) URL.revokeObjectURL(proofPreviewUrl);
-                    setProofPreviewUrl(f ? URL.createObjectURL(f) : null);
+                    if (!f) {
+                      setProofFile(null);
+                      setProofPreviewUrl(null);
+                      return;
+                    }
+                    // Pre-compress in background silently if > 500 KB
+                    setProofPreviewUrl(URL.createObjectURL(f));
+                    const { file: ready } =
+                      f.size > 500 * 1024
+                        ? await compressScreenshot(f, 1400, 0.82, 500 * 1024)
+                        : { file: f };
+                    setProofFile(ready);
+                    setProofError(null);
                   }}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-3 file:py-1 file:text-xs file:font-bold file:text-[#2B4EFF]"
                 />

@@ -15,6 +15,14 @@ const ALLOWED_TYPES: Record<string, string> = {
   "image/gif": "gif",
 };
 
+const EXT_TO_MIME: Record<string, { ext: string; mime: string }> = {
+  png: { ext: "png", mime: "image/png" },
+  jpg: { ext: "jpg", mime: "image/jpeg" },
+  jpeg: { ext: "jpg", mime: "image/jpeg" },
+  webp: { ext: "webp", mime: "image/webp" },
+  gif: { ext: "gif", mime: "image/gif" },
+};
+
 export async function POST(
   req: Request,
   context: { params: Promise<{ id: string }> }
@@ -35,7 +43,15 @@ export async function POST(
       );
     }
 
-    const formData = await req.formData();
+    let formData: FormData;
+    try {
+      formData = await req.formData();
+    } catch {
+      return NextResponse.json(
+        { error: "Could not read uploaded file. Please try a smaller PNG/JPG screenshot." },
+        { status: 400 }
+      );
+    }
     const confirmed = formData.get("paymentConfirmed");
     if (confirmed !== "true") {
       return NextResponse.json(
@@ -51,14 +67,19 @@ export async function POST(
         { status: 400 }
       );
     }
-    if (file.size > 5 * 1024 * 1024) {
+    if (file.size > 4 * 1024 * 1024) {
       return NextResponse.json(
-        { error: "Screenshot must be 5 MB or smaller." },
-        { status: 400 }
+        { error: "Screenshot must be under 4 MB. Please crop or pick a smaller image." },
+        { status: 413 }
       );
     }
 
-    const ext = ALLOWED_TYPES[file.type];
+    const rawExt = file.name.split(".").pop()?.toLowerCase() ?? "";
+    const resolvedFromExt = EXT_TO_MIME[rawExt];
+    const ext = ALLOWED_TYPES[file.type] ?? resolvedFromExt?.ext;
+    const contentType = ALLOWED_TYPES[file.type]
+      ? file.type
+      : resolvedFromExt?.mime ?? "image/jpeg";
     if (!ext) {
       return NextResponse.json(
         { error: "Upload a PNG, JPG, WEBP, or GIF image." },
@@ -67,12 +88,12 @@ export async function POST(
     }
 
     const utrNumber = String(formData.get("utrNumber") ?? "").trim().slice(0, 80);
-    const bytes = Buffer.from(await file.arrayBuffer());
+    const bytes = new Uint8Array(await file.arrayBuffer());
     const storagePath = await uploadScreenshot(
       session.userId,
       existing.requestNo,
       bytes,
-      file.type,
+      contentType,
       ext
     );
 
