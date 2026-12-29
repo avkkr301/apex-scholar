@@ -17,6 +17,7 @@ export interface SiteFooterProps {
 
 const PLATFORM_LINKS = [
   { href: "/exams", label: "All Exams & Syllabus" },
+  { href: "/locations", label: "All-India Cities & States" },
   { href: "/daily-quiz", label: "Daily 50-Q SSC Quiz" },
   { href: "/practice", label: "Free Practice Mock" },
   { href: "/guides", label: "Exam Prep Guides" },
@@ -192,8 +193,67 @@ export function SiteFooter({
           </div>
         </div>
 
+        {/* Pan-India SEO City Directory Strip */}
+        <div className="mt-10 border-t border-white/10 pt-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-slate-300">
+              Online Classes &amp; Test Series Across India
+            </h3>
+            <Link
+              href="/locations"
+              className="text-[11px] font-bold text-amber-300 hover:underline"
+            >
+              View All 28 States, 8 UTs &amp; 200+ Cities →
+            </Link>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1.5 text-[11px] text-slate-400">
+            {[
+              ["delhi", "Delhi"],
+              ["lucknow", "Lucknow"],
+              ["prayagraj", "Prayagraj"],
+              ["patna", "Patna"],
+              ["jaipur", "Jaipur"],
+              ["kota", "Kota"],
+              ["bhopal", "Bhopal"],
+              ["indore", "Indore"],
+              ["mumbai", "Mumbai"],
+              ["pune", "Pune"],
+              ["ahmedabad", "Ahmedabad"],
+              ["bengaluru", "Bengaluru"],
+              ["hyderabad", "Hyderabad"],
+              ["chennai", "Chennai"],
+              ["kolkata", "Kolkata"],
+              ["ranchi", "Ranchi"],
+              ["bhubaneswar", "Bhubaneswar"],
+              ["guwahati", "Guwahati"],
+              ["chandigarh", "Chandigarh"],
+              ["dehradun", "Dehradun"],
+              ["kochi", "Kochi"],
+              ["nagpur", "Nagpur"],
+              ["varanasi", "Varanasi"],
+              ["surat", "Surat"],
+            ].map(([slug, label]) => (
+              <span key={slug} className="inline-flex items-center gap-1.5">
+                <Link
+                  href={`/online-classes/${slug}`}
+                  className="transition hover:text-white"
+                >
+                  {label} Classes
+                </Link>
+                <span className="text-slate-600">·</span>
+                <Link
+                  href={`/online-test-series/${slug}`}
+                  className="transition hover:text-amber-300"
+                >
+                  {label} Tests
+                </Link>
+              </span>
+            ))}
+          </div>
+        </div>
+
         {/* Bottom bar */}
-        <div className="mt-12 flex flex-col items-center justify-between gap-4 border-t border-white/10 pt-6 text-center text-xs text-slate-400 sm:flex-row sm:text-left">
+        <div className="mt-8 flex flex-col items-center justify-between gap-4 border-t border-white/10 pt-6 text-center text-xs text-slate-400 sm:flex-row sm:text-left">
           <p className="text-slate-400">
             © {year}{" "}
             <span className="font-semibold text-slate-200">{siteName}</span>. All rights
