@@ -85,10 +85,18 @@ export async function PATCH(
       throw new Error(updErr?.message ?? "Failed to update teacher profile.");
     }
 
+    let actualActive = d.active;
+    if (actualActive === undefined) {
+      const { data: uRes } = await sb.auth.admin.getUserById(id).catch(() => ({ data: null }));
+      const bannedUntil = (uRes?.user as { banned_until?: string | null } | undefined)
+        ?.banned_until;
+      actualActive = !(bannedUntil && new Date(bannedUntil).getTime() > Date.now());
+    }
+
     return jsonNoStore({
       teacher: {
         ...mapProfile(updated as Record<string, unknown>),
-        active: d.active ?? true,
+        active: actualActive,
       },
     });
   } catch (err) {

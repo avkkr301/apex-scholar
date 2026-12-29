@@ -144,23 +144,32 @@ export async function GET() {
       }
     }
 
-    // Load enrollment counts + caller's own enrollment status (gracefully ignored if table not migrated yet)
+    // Load enrollment counts (admin/teacher only) + caller's own enrollment row cleanly
     const countMap = new Map<string, number>();
     const myEnrollMap = new Map<string, CourseEnrollment>();
     if (courseIds.length > 0) {
-      const { data: eRows, error: eErr } = await sb
-        .from("course_enrollments")
-        .select("*")
-        .in("course_id", courseIds);
-      if (!eErr && eRows) {
-        for (const r of eRows as Record<string, unknown>[]) {
-          const cid = String(r.course_id);
-          if (r.status === "APPROVED") {
+      if (session.role === "admin" || session.role === "teacher") {
+        const { data: cntRows, error: cntErr } = await sb
+          .from("course_enrollments")
+          .select("course_id, status")
+          .in("course_id", courseIds)
+          .eq("status", "APPROVED");
+        if (!cntErr && cntRows) {
+          for (const r of cntRows) {
+            const cid = String(r.course_id);
             countMap.set(cid, (countMap.get(cid) ?? 0) + 1);
           }
-          if (String(r.user_id) === session.userId) {
-            myEnrollMap.set(cid, mapCourseEnrollment(r));
-          }
+        }
+      }
+
+      const { data: myRows, error: myErr } = await sb
+        .from("course_enrollments")
+        .select("*")
+        .in("course_id", courseIds)
+        .eq("user_id", session.userId);
+      if (!myErr && myRows) {
+        for (const r of myRows as Record<string, unknown>[]) {
+          myEnrollMap.set(String(r.course_id), mapCourseEnrollment(r));
         }
       }
     }
@@ -169,7 +178,9 @@ export async function GET() {
       const mapped = mapCourse(r, teacherMap, annMap, activeMap);
       return {
         ...mapped,
-        enrollmentCount: countMap.get(mapped.id) ?? 0,
+        ...(session.role === "admin" || session.role === "teacher"
+          ? { enrollmentCount: countMap.get(mapped.id) ?? 0 }
+          : {}),
         myEnrollment: myEnrollMap.get(mapped.id) ?? null,
       };
     });

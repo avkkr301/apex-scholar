@@ -128,13 +128,35 @@ export async function POST(req: Request) {
   const teacherId =
     session.role === "admin" && d.teacherId ? d.teacherId : session.userId;
 
-  const scheduledDate = d.scheduledAt ? new Date(d.scheduledAt) : new Date();
+  // Parse bare datetime-local values as IST (+05:30)
+  const rawSched = d.scheduledAt?.trim();
+  const schedWithTz = rawSched
+    ? /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(rawSched)
+      ? `${rawSched.length === 16 ? `${rawSched}:00` : rawSched}+05:30`
+      : rawSched
+    : "";
+  const scheduledDate = schedWithTz ? new Date(schedWithTz) : new Date();
   const safeScheduledIso = Number.isNaN(scheduledDate.getTime())
     ? new Date().toISOString()
     : scheduledDate.toISOString();
 
   try {
     const sb = getSupabaseAdmin();
+
+    // Ensure non-admin teachers can only attach live classes to their own assigned courses
+    if (session.role !== "admin" && d.courseId) {
+      const { data: crs } = await sb
+        .from("courses")
+        .select("id, teacher_id")
+        .eq("id", d.courseId)
+        .maybeSingle();
+      if (!crs || crs.teacher_id !== session.userId) {
+        return NextResponse.json(
+          { error: "You can only launch live classes for courses assigned to you." },
+          { status: 403 }
+        );
+      }
+    }
     const insertPayload: Record<string, unknown> = {
       title: d.title,
       subject: d.subject,

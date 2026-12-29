@@ -36,7 +36,9 @@ export async function POST(
     const sb = getSupabaseAdmin();
     const { data: course, error: cErr } = await sb
       .from("courses")
-      .select("id, code, title, fee, status, visible_to_students")
+      .select(
+        "id, code, title, fee, status, visible_to_students, registration_start_date, registration_end_date"
+      )
       .eq("id", courseId)
       .maybeSingle();
 
@@ -70,6 +72,37 @@ export async function POST(
 
     let row = existingRow as Record<string, unknown> | null;
     if (!row) {
+      // Enforce registration window for brand-new enrollments
+      const nowMs = Date.now();
+      const regStartMs = course.registration_start_date
+        ? new Date(String(course.registration_start_date)).getTime()
+        : NaN;
+      const regEndMs = course.registration_end_date
+        ? new Date(String(course.registration_end_date)).getTime()
+        : NaN;
+
+      if (!Number.isNaN(regStartMs) && nowMs < regStartMs) {
+        return NextResponse.json(
+          {
+            error: `Registration for this course opens on ${new Date(
+              regStartMs
+            ).toLocaleDateString("en-IN", {
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+              timeZone: "Asia/Kolkata",
+            })}.`,
+          },
+          { status: 400 }
+        );
+      }
+      if (!Number.isNaN(regEndMs) && nowMs > regEndMs) {
+        return NextResponse.json(
+          { error: "Registration for this course has closed." },
+          { status: 400 }
+        );
+      }
+
       const enrollmentNo = generateEnrollmentNo();
       const isFree = fee <= 0;
       const { data: created, error: insErr } = await sb
@@ -102,6 +135,25 @@ export async function POST(
     }
 
     let enrollment = mapCourseEnrollment(row);
+
+    // Sync course fee if admin updated it before the student paid anything
+    if (
+      enrollment.status === "AWAITING_SCREENSHOT" &&
+      enrollment.walletAmountUsed <= 0 &&
+      enrollment.originalFee !== fee
+    ) {
+      const { data: synced } = await sb
+        .from("course_enrollments")
+        .update({
+          original_fee: fee,
+          fee_amount: fee,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", enrollment.id)
+        .select("*")
+        .single();
+      if (synced) enrollment = mapCourseEnrollment(synced as Record<string, unknown>);
+    }
 
     // Handle FREE course immediately
     if (enrollment.feeAmount <= 0 && enrollment.status !== "APPROVED") {
@@ -139,7 +191,7 @@ export async function POST(
         userId: session.userId,
         amount: enrollment.feeAmount,
         description: `Course fee paid via wallet: ${String(course.title)} (${enrollment.enrollmentNo})`,
-        referenceKey: `course-full-${enrollment.id}-${Date.now()}`,
+        referenceKey: `course-full-${enrollment.id}-rem-${enrollment.feeAmount}`,
       });
       const newWalletUsed = Number(
         (enrollment.walletAmountUsed + enrollment.feeAmount).toFixed(2)
@@ -179,7 +231,7 @@ export async function POST(
           userId: session.userId,
           amount: useAmt,
           description: `Partial wallet payment for course: ${String(course.title)} (${enrollment.enrollmentNo})`,
-          referenceKey: `course-part-${enrollment.id}-${Date.now()}`,
+          referenceKey: `course-part-${enrollment.id}-used-${enrollment.walletAmountUsed}-${useAmt}`,
         });
         const remaining = Number(Math.max(0, enrollment.feeAmount - useAmt).toFixed(2));
         const newWalletUsed = Number((enrollment.walletAmountUsed + useAmt).toFixed(2));

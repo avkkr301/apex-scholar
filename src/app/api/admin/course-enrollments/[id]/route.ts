@@ -52,18 +52,13 @@ export async function PATCH(
       updated_at: new Date().toISOString(),
     };
 
-    // Optional wallet refund on rejection (restores full course fee to UPI payable)
+    // Optional wallet refund on rejection (atomic reset FIRST prevents double-refunds!)
+    let refundAmountToCredit = 0;
     const walletUsed = Number(existing.wallet_amount_used ?? 0);
     if (d.status === "REJECTED" && d.refundWallet && walletUsed > 0) {
-      await refundWalletForCourse({
-        userId: String(existing.user_id),
-        amount: walletUsed,
-        description: `Refunded wallet portion for rejected course enrollment (${String(existing.enrollment_no)})`,
-        referenceKey: `course-refund-${id}-${Date.now()}`,
-        adminId: session.userId,
-      });
       patch.wallet_amount_used = 0;
       patch.fee_amount = Number(existing.original_fee ?? Number(existing.fee_amount ?? 0) + walletUsed);
+      refundAmountToCredit = walletUsed;
     }
 
     // Auto-delete payment screenshot after review to keep Supabase Storage free!
@@ -72,14 +67,35 @@ export async function PATCH(
       patch.screenshot_path = null;
     }
 
-    const { data: updated, error: updErr } = await sb
+    const updateQuery = sb
       .from("course_enrollments")
       .update(patch)
-      .eq("id", id)
+      .eq("id", id);
+    const { data: updated, error: updErr } = await (
+      refundAmountToCredit > 0
+        ? updateQuery.eq("wallet_amount_used", walletUsed)
+        : updateQuery
+    )
       .select("*")
       .single();
 
-    if (updErr || !updated) throw new Error(updErr?.message ?? "Failed to update enrollment.");
+    if (updErr || !updated) {
+      throw new Error(
+        refundAmountToCredit > 0
+          ? "Enrollment was already updated/refunded. Please refresh."
+          : updErr?.message ?? "Failed to update enrollment."
+      );
+    }
+
+    if (refundAmountToCredit > 0) {
+      await refundWalletForCourse({
+        userId: String(existing.user_id),
+        amount: refundAmountToCredit,
+        description: `Refunded wallet portion for rejected course enrollment (${String(existing.enrollment_no)})`,
+        referenceKey: `course-refund-${id}-amt-${refundAmountToCredit}-${String(existing.reviewed_at ?? "init")}`,
+        adminId: session.userId,
+      });
+    }
 
     return jsonNoStore({
       ok: true,

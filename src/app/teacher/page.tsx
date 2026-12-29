@@ -68,6 +68,7 @@ export default function TeacherPortalPage() {
   const [uniqueStudentCount, setUniqueStudentCount] = useState(0);
   const [tableReady, setTableReady] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -129,53 +130,88 @@ export default function TeacherPortalPage() {
   const loadAll = useCallback(
     async (silent = false) => {
       if (silent) setRefreshing(true);
-      else setLoading(true);
+      else {
+        setLoading(true);
+        setLoadError(null);
+      }
       try {
-        const [pRes, crsRes, cRes, sRes] = await Promise.all([
+        const [pSettled, crsSettled, cSettled, sSettled] = await Promise.allSettled([
           fetch("/api/teacher/profile", { cache: "no-store" }),
           fetch("/api/courses", { cache: "no-store" }),
           fetch("/api/live-classes", { cache: "no-store" }),
           fetch("/api/teacher/students", { cache: "no-store" }),
         ]);
 
-        if (pRes.status === 401 || pRes.status === 403) {
+        if (pSettled.status === "rejected") {
+          if (!silent) {
+            setLoadError("Network error while loading your teacher profile. Please check your connection and retry.");
+          }
+          return;
+        }
+
+        const pRes = pSettled.value;
+        if (pRes.status === 401) {
+          clearAuthCache();
           router.replace("/login");
           return;
         }
-        const pJson = await pRes.json().catch(() => ({}));
-        const crsJson = await crsRes.json().catch(() => ({}));
-        const cJson = await cRes.json().catch(() => ({}));
-        const sJson = await sRes.json().catch(() => ({}));
 
-        if (pRes.ok && pJson.user) {
-          const u = pJson.user as SafeUser;
-          setUser(u);
-          setProfileForm({
-            name: u.name ?? "",
-            mobile: u.mobile ?? "",
-            subjectSpecialty: u.subjectSpecialty ?? "",
-            qualification: u.qualification ?? "",
-            experienceYears: u.experienceYears ?? 0,
-            bio: u.bio ?? "",
-          });
-          setClassForm((f) => ({
-            ...f,
-            subject: f.subject || u.subjectSpecialty || "SSC CGL Batch",
-          }));
+        const pJson = await pRes.json().catch(() => ({}));
+        if (!pRes.ok || !pJson.user) {
+          // Never bounce back to /login on 403/404/500 — avoids infinite redirect loop!
+          if (!silent) {
+            setLoadError(
+              String(
+                pJson.error ??
+                  (pRes.status === 403
+                    ? "This account does not have teacher access. Sign out and sign in with your teacher credentials."
+                    : "Unable to load your teacher profile right now.")
+              )
+            );
+          }
+          return;
         }
-        if (crsRes.ok) {
+
+        const u = pJson.user as SafeUser;
+        setUser(u);
+        setLoadError(null);
+        setProfileForm((prev) =>
+          silent && prev.name
+            ? prev
+            : {
+                name: u.name ?? "",
+                mobile: u.mobile ?? "",
+                subjectSpecialty: u.subjectSpecialty ?? "",
+                qualification: u.qualification ?? "",
+                experienceYears: u.experienceYears ?? 0,
+                bio: u.bio ?? "",
+              }
+        );
+        setClassForm((f) => ({
+          ...f,
+          subject: f.subject || u.subjectSpecialty || "SSC CGL Batch",
+        }));
+
+        if (crsSettled.status === "fulfilled" && crsSettled.value.ok) {
+          const crsJson = await crsSettled.value.json().catch(() => ({}));
           setCourses((crsJson.courses ?? []) as Course[]);
         }
-        if (cRes.ok) {
+        if (cSettled.status === "fulfilled" && cSettled.value.ok) {
+          const cJson = await cSettled.value.json().catch(() => ({}));
           setTableReady(cJson.tableReady !== false);
           setClasses((cJson.classes ?? []) as LiveClass[]);
         }
-        if (sRes.ok) {
+        if (sSettled.status === "fulfilled" && sSettled.value.ok) {
+          const sJson = await sSettled.value.json().catch(() => ({}));
           setAllStudents((sJson.students ?? []) as TeacherStudentRow[]);
           setUniqueStudentCount(Number(sJson.totalUniqueStudents ?? 0));
         }
       } catch {
-        setToast({ type: "err", text: "Failed to sync teacher dashboard." });
+        if (!silent) {
+          setLoadError("Unexpected error while loading teacher dashboard. Please try again.");
+        } else {
+          setToast({ type: "err", text: "Failed to sync teacher dashboard." });
+        }
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -583,6 +619,38 @@ export default function TeacherPortalPage() {
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#F4F6FB]">
         <Loader2 className="h-7 w-7 animate-spin text-[#2B4EFF]" />
         <p className="text-sm font-semibold text-slate-600">Loading Teacher Dashboard...</p>
+      </div>
+    );
+  }
+
+  if (!user && loadError) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F4F6FB] px-4">
+        <div className="w-full max-w-md rounded-3xl border border-rose-200 bg-white p-7 text-center shadow-sm">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
+            <GraduationCap className="h-6 w-6" />
+          </div>
+          <h1 className="mt-4 text-lg font-extrabold text-[#0B1221]">
+            Could Not Open Teacher Dashboard
+          </h1>
+          <p className="mt-2 text-xs font-semibold text-rose-700">{loadError}</p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => loadAll(false)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-4 py-2.5 text-xs font-extrabold text-white hover:bg-[#1E38CC]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" /> Retry
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            >
+              <LogOut className="h-3.5 w-3.5" /> Sign Out &amp; Switch Account
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
