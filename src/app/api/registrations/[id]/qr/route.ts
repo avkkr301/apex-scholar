@@ -46,7 +46,9 @@ export async function GET(
 
     const settings = await getSettings();
     const hasPromoDiscount = Boolean(reg.promoCode) || (reg.discountAmount ?? 0) > 0;
-    const activeAmount = hasPromoDiscount
+    const walletUsed = reg.walletAmountUsed ?? 0;
+    const hasSplitOrDiscount = hasPromoDiscount || walletUsed > 0;
+    const activeAmount = hasSplitOrDiscount
       ? reg.feeAmount
       : resolveUpiAmount(settings, reg.feeAmount);
     const note = `${settings.upiNotePrefix} ${reg.regNo}`;
@@ -61,9 +63,10 @@ export async function GET(
       payment: {
         upiPayeeName: settings.upiPayeeName,
         amount: activeAmount,
-        originalAmount: hasPromoDiscount ? reg.originalFee : undefined,
+        originalAmount: hasSplitOrDiscount ? reg.originalFee : undefined,
         discountAmount: hasPromoDiscount ? reg.discountAmount : undefined,
         promoCode: reg.promoCode,
+        walletAmountUsed: walletUsed > 0 ? walletUsed : undefined,
         note,
         qrDataUrl,
       },

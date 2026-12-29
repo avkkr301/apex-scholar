@@ -14,7 +14,11 @@ import {
 } from "@/lib/repo";
 import { getMissingProfileFields } from "@/lib/profile";
 import { getSupabaseAdmin } from "@/lib/supabase";
-import { debitWalletForExam, getUserWalletSummary } from "@/lib/wallet";
+import {
+  applyPartialWalletToRegistration,
+  debitWalletForExam,
+  getUserWalletSummary,
+} from "@/lib/wallet";
 import { requireAuth, jsonNoStore } from "@/lib/auth-guards";
 import { generateUpiQrDataUrl, resolveUpiAmount } from "@/lib/upi";
 
@@ -22,6 +26,7 @@ const schema = z.object({
   examId: z.string().trim().min(1),
   promoCode: z.string().trim().max(40).optional(),
   payWithWallet: z.boolean().optional(),
+  usePartialWallet: z.boolean().optional(),
 });
 
 export async function POST(req: Request) {
@@ -98,7 +103,11 @@ export async function POST(req: Request) {
 
     // Pre-check wallet balance BEFORE claiming promo code or creating registration
     const wantsWalletPay = Boolean(parsed.data.payWithWallet) && !autoApproveFree;
-    if (wantsWalletPay) {
+    const wantsPartialWallet =
+      Boolean(parsed.data.usePartialWallet) && !wantsWalletPay && !autoApproveFree;
+    let partialWalletToUse = 0;
+
+    if (wantsWalletPay || wantsPartialWallet) {
       const walletSummary = await getUserWalletSummary(session.userId);
       if (!walletSummary.tableReady) {
         if (claimedPromoId) await releasePromoCodeUse(claimedPromoId).catch(() => {});
@@ -107,28 +116,41 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
-      if (walletSummary.availableBalance < feeAmount) {
+      if (wantsWalletPay && walletSummary.availableBalance < feeAmount) {
         if (claimedPromoId) await releasePromoCodeUse(claimedPromoId).catch(() => {});
         const shortfall = Math.round((feeAmount - walletSummary.availableBalance) * 100) / 100;
         return NextResponse.json(
           {
-            error: `Insufficient wallet balance (Available: ₹${walletSummary.availableBalance.toLocaleString("en-IN")}, Required: ₹${feeAmount.toLocaleString("en-IN")}). Please add ₹${shortfall.toLocaleString("en-IN")} more to your wallet or pay via UPI QR.`,
+            error: `Insufficient wallet balance (Available: ₹${walletSummary.availableBalance.toLocaleString("en-IN")}, Required: ₹${feeAmount.toLocaleString("en-IN")}). Please add ₹${shortfall.toLocaleString("en-IN")} more or use partial wallet split + UPI QR.`,
             code: "INSUFFICIENT_WALLET",
           },
           { status: 400 }
         );
       }
+      if (wantsPartialWallet) {
+        if (walletSummary.availableBalance <= 0) {
+          if (claimedPromoId) await releasePromoCodeUse(claimedPromoId).catch(() => {});
+          return NextResponse.json(
+            { error: "You have ₹0 available in your wallet to apply." },
+            { status: 400 }
+          );
+        }
+        partialWalletToUse = Math.min(walletSummary.availableBalance, feeAmount);
+      }
     }
+
+    const fullyCoveredByPartial =
+      wantsPartialWallet && partialWalletToUse >= feeAmount;
 
     const registration = await createRegistration(session.userId, exam.id, feeAmount, {
       promoCodeId: appliedPromoId,
       promoCode: appliedPromoCode,
       originalFee,
       discountAmount,
-      autoApproveFree: autoApproveFree || wantsWalletPay,
+      autoApproveFree: autoApproveFree || wantsWalletPay || fullyCoveredByPartial,
     });
 
-    if (wantsWalletPay) {
+    if (wantsWalletPay || fullyCoveredByPartial) {
       try {
         const { newAvailableBalance } = await debitWalletForExam({
           userId: session.userId,
@@ -142,13 +164,24 @@ export async function POST(req: Request) {
         const sb = getSupabaseAdmin();
         await sb
           .from("registrations")
-          .update({ utr_number: `WALLET-${registration.regNo}` })
+          .update({
+            utr_number: `WALLET-${registration.regNo}`,
+            wallet_amount_used: feeAmount,
+            fee_amount: 0,
+            original_fee: originalFee,
+          })
           .eq("id", registration.id);
 
         claimedPromoId = null;
         return jsonNoStore(
           {
-            registration: { ...registration, utrNumber: `WALLET-${registration.regNo}` },
+            registration: {
+              ...registration,
+              feeAmount: 0,
+              walletAmountUsed: feeAmount,
+              originalFee,
+              utrNumber: `WALLET-${registration.regNo}`,
+            },
             autoApproved: true,
             paidViaWallet: true,
             newAvailableBalance,
@@ -177,6 +210,43 @@ export async function POST(req: Request) {
       }
     }
 
+    let finalWalletUsed = 0;
+    let finalRemainingFee = feeAmount;
+    if (wantsPartialWallet && partialWalletToUse > 0 && partialWalletToUse < feeAmount) {
+      try {
+        const splitRes = await applyPartialWalletToRegistration({
+          registrationId: registration.id,
+          userId: session.userId,
+          examId: exam.id,
+          examCode: exam.code,
+          examTitle: exam.title,
+          regNo: registration.regNo,
+          currentFeeAmount: feeAmount,
+          currentOriginalFee: originalFee,
+          currentWalletUsed: 0,
+          amountToApply: partialWalletToUse,
+        });
+        finalWalletUsed = splitRes.walletUsed;
+        finalRemainingFee = splitRes.remainingUpiFee;
+      } catch (splitErr) {
+        const sb = getSupabaseAdmin();
+        await sb.from("registrations").delete().eq("id", registration.id);
+        if (claimedPromoId) {
+          await releasePromoCodeUse(claimedPromoId).catch(() => {});
+          claimedPromoId = null;
+        }
+        return NextResponse.json(
+          {
+            error:
+              splitErr instanceof Error
+                ? splitErr.message
+                : "Could not apply wallet balance.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     // Clear rollback marker now that registration succeeded
     claimedPromoId = null;
 
@@ -196,21 +266,28 @@ export async function POST(req: Request) {
     const qrDataUrl = await generateUpiQrDataUrl({
       upiId: settings.upiId,
       payeeName: settings.upiPayeeName,
-      amount: feeAmount > 0 ? feeAmount : undefined,
+      amount: finalRemainingFee > 0 ? finalRemainingFee : undefined,
       note,
     });
 
     return jsonNoStore(
       {
-        registration,
+        registration: {
+          ...registration,
+          feeAmount: finalRemainingFee,
+          walletAmountUsed: finalWalletUsed,
+          originalFee,
+        },
         autoApproved: false,
-        exam: { id: exam.id, title: exam.title, code: exam.code, fee: feeAmount },
+        walletAmountUsed: finalWalletUsed,
+        exam: { id: exam.id, title: exam.title, code: exam.code, fee: finalRemainingFee },
         payment: {
           upiPayeeName: settings.upiPayeeName,
-          amount: feeAmount,
-          originalAmount: discountAmount > 0 ? originalFee : undefined,
+          amount: finalRemainingFee,
+          originalAmount: discountAmount > 0 || finalWalletUsed > 0 ? originalFee : undefined,
           discountAmount: discountAmount > 0 ? discountAmount : undefined,
           promoCode: appliedPromoCode,
+          walletAmountUsed: finalWalletUsed > 0 ? finalWalletUsed : undefined,
           note,
           qrDataUrl,
         },

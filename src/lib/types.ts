@@ -146,6 +146,7 @@ export interface Registration {
   discountAmount?: number;
   promoCode?: string;
   promoCodeId?: string;
+  walletAmountUsed?: number;
   status: RegistrationStatus;
   paymentConfirmed: boolean;
   utrNumber?: string;

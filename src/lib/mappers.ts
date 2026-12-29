@@ -234,6 +234,10 @@ export function mapRegistration(row: Row): Registration {
         : undefined,
     promoCode: row.promo_code ? String(row.promo_code) : undefined,
     promoCodeId: row.promo_code_id ? String(row.promo_code_id) : undefined,
+    walletAmountUsed:
+      row.wallet_amount_used !== null && row.wallet_amount_used !== undefined
+        ? Number(row.wallet_amount_used)
+        : 0,
     status: (row.status as RegistrationStatus) ?? "AWAITING_SCREENSHOT",
     paymentConfirmed: Boolean(row.payment_confirmed),
     utrNumber: row.utr_number ? String(row.utr_number) : undefined,

@@ -23,6 +23,7 @@ export interface PaymentQrData {
   originalAmount?: number;
   discountAmount?: number;
   promoCode?: string;
+  walletAmountUsed?: number;
   note: string;
   qrDataUrl: string;
 }
@@ -37,6 +38,7 @@ interface UpiPaymentPanelProps {
   walletBalance?: number;
   walletTableReady?: boolean;
   onAddBalanceToWallet?: () => void;
+  onWalletUpdated?: (newBalance: number) => void;
   onSuccess: (mode?: "proof" | "wallet" | "promo") => void;
   onUploadLater?: () => void;
 }
@@ -51,6 +53,7 @@ export function UpiPaymentPanel({
   walletBalance = 0,
   walletTableReady = false,
   onAddBalanceToWallet,
+  onWalletUpdated,
   onSuccess,
   onUploadLater,
 }: UpiPaymentPanelProps) {
@@ -73,7 +76,82 @@ export function UpiPaymentPanel({
   const [paidViaWalletSuccess, setPaidViaWalletSuccess] = useState(false);
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletError, setWalletError] = useState<string | null>(null);
+  const [localWalletBalance, setLocalWalletBalance] = useState(walletBalance);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setLocalWalletBalance(walletBalance);
+  }, [walletBalance]);
+
+  const handleApplyPartialWallet = async () => {
+    if (walletBusy) return;
+    setWalletBusy(true);
+    setWalletError(null);
+    setError(null);
+    try {
+      const res = await fetch(`/api/student/registrations/${registrationId}/apply-wallet`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setWalletError(json.error ?? "Failed to apply wallet balance.");
+        return;
+      }
+      if (typeof json.newAvailableBalance === "number") {
+        setLocalWalletBalance(json.newAvailableBalance);
+        onWalletUpdated?.(json.newAvailableBalance);
+      }
+      if (json.fullyPaid) {
+        setPaidViaWalletSuccess(true);
+        setTimeout(() => onSuccess("wallet"), 1100);
+        return;
+      }
+      if (json.payment?.qrDataUrl) {
+        setLivePayment(json.payment as PaymentQrData);
+      }
+      setConfirmed(false);
+      setPromoSuccess(
+        `Applied ${formatINR(json.walletUsed)} from Wallet! Now pay only remaining ${formatINR(json.remainingUpiFee)} using the updated UPI QR.`
+      );
+    } catch {
+      setWalletError("Network error while applying wallet balance.");
+    } finally {
+      setWalletBusy(false);
+    }
+  };
+
+  const handleRemovePartialWallet = async () => {
+    if (walletBusy) return;
+    setWalletBusy(true);
+    setWalletError(null);
+    setError(null);
+    try {
+      const res = await fetch(`/api/student/registrations/${registrationId}/apply-wallet`, {
+        method: "DELETE",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setWalletError(json.error ?? "Failed to remove wallet split.");
+        return;
+      }
+      if (typeof json.newAvailableBalance === "number") {
+        setLocalWalletBalance(json.newAvailableBalance);
+        onWalletUpdated?.(json.newAvailableBalance);
+      }
+      if (json.payment?.qrDataUrl) {
+        setLivePayment(json.payment as PaymentQrData);
+      }
+      setPromoSuccess(
+        `Refunded ${formatINR(json.refundedAmount)} back to your wallet. QR updated to full fee ${formatINR(json.newFeeAmount)}.`
+      );
+    } catch {
+      setWalletError("Network error while removing wallet split.");
+    } finally {
+      setWalletBusy(false);
+    }
+  };
 
   const handlePayWithWallet = async () => {
     if (walletBusy) return;
@@ -292,12 +370,23 @@ export function UpiPaymentPanel({
     );
   }
 
+  const walletUsedOnReg = livePayment.walletAmountUsed ?? 0;
   const canPayWithWallet =
     !lookupCredentials &&
     walletTableReady &&
     livePayment.amount > 0 &&
-    walletBalance >= livePayment.amount;
-  const showWalletBox = !lookupCredentials && walletTableReady && livePayment.amount > 0;
+    localWalletBalance >= livePayment.amount;
+  const canApplyPartialWallet =
+    !lookupCredentials &&
+    walletTableReady &&
+    walletUsedOnReg === 0 &&
+    livePayment.amount > 0 &&
+    localWalletBalance > 0 &&
+    localWalletBalance < livePayment.amount;
+  const showWalletBox =
+    !lookupCredentials &&
+    walletTableReady &&
+    (livePayment.amount > 0 || walletUsedOnReg > 0);
 
   return (
     <div className="space-y-6">
@@ -308,16 +397,18 @@ export function UpiPaymentPanel({
           <p className="mt-1 text-xs text-rose-700">
             {canPayWithWallet
               ? "Re-upload a clear screenshot below, OR pay instantly using your Wallet balance to confirm your seat immediately!"
-              : "Please upload a fresh, clear payment screenshot showing the UTR/Transaction ID and amount."}
+              : walletUsedOnReg > 0
+                ? `Your ${formatINR(walletUsedOnReg)} wallet split is still applied — please upload a clear screenshot for the remaining ${formatINR(livePayment.amount)} UPI payment.`
+                : "Please upload a fresh, clear payment screenshot showing the UTR/Transaction ID and amount."}
           </p>
         </div>
       )}
 
-      {/* Pay Instantly via Wallet Balance (works for new, missed, AND rejected payments) */}
+      {/* Pay Instantly or Split Payment via Wallet Balance (works for new, missed, AND rejected payments) */}
       {showWalletBox && (
         <div
           className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 p-4 ${
-            canPayWithWallet
+            canPayWithWallet || walletUsedOnReg > 0
               ? "border-emerald-300 bg-emerald-50/80"
               : "border-indigo-200 bg-indigo-50/50"
           }`}
@@ -326,30 +417,44 @@ export function UpiPaymentPanel({
             <p className="flex items-center gap-2 text-sm font-extrabold text-[#0B1221]">
               <Wallet
                 className={`h-4 w-4 shrink-0 ${
-                  canPayWithWallet ? "text-emerald-600" : "text-[#2B4EFF]"
+                  canPayWithWallet || walletUsedOnReg > 0 ? "text-emerald-600" : "text-[#2B4EFF]"
                 }`}
               />
-              {canPayWithWallet
-                ? "Skip Screenshot — Pay Instantly with Wallet!"
-                : "Wallet Balance Option"}
+              {walletUsedOnReg > 0
+                ? `Split Payment Active — ${formatINR(walletUsedOnReg)} Applied from Wallet!`
+                : canPayWithWallet
+                  ? "Skip Screenshot — Pay Instantly with Wallet!"
+                  : canApplyPartialWallet
+                    ? "Use Partial Wallet Balance + Pay Remaining via QR"
+                    : "Wallet Balance Option"}
             </p>
             <p className="mt-0.5 text-xs text-slate-600">
-              Available Balance:{" "}
-              <strong className="font-mono text-[#0B1221]">
-                {formatINR(walletBalance)}
-              </strong>
-              {" • "}
-              Exam Fee:{" "}
-              <strong className="font-mono text-[#0B1221]">
-                {formatINR(livePayment.amount)}
-              </strong>
-              {!canPayWithWallet && (
+              {walletUsedOnReg > 0 ? (
                 <>
-                  {" "}• Add{" "}
-                  <strong className="text-[#2B4EFF]">
-                    {formatINR(Math.max(0, livePayment.amount - walletBalance))}
-                  </strong>{" "}
-                  more to pay instantly.
+                  Wallet Paid: <strong className="text-emerald-700">{formatINR(walletUsedOnReg)}</strong>
+                  {" • "}Remaining to Pay via UPI QR:{" "}
+                  <strong className="font-mono text-[#0B1221]">{formatINR(livePayment.amount)}</strong>
+                </>
+              ) : (
+                <>
+                  Available Balance:{" "}
+                  <strong className="font-mono text-[#0B1221]">
+                    {formatINR(localWalletBalance)}
+                  </strong>
+                  {" • "}
+                  {livePayment.walletAmountUsed ? "Remaining Fee: " : "Exam Fee: "}
+                  <strong className="font-mono text-[#0B1221]">
+                    {formatINR(livePayment.amount)}
+                  </strong>
+                  {canApplyPartialWallet && (
+                    <>
+                      {" "}→ Pay only{" "}
+                      <strong className="text-emerald-700">
+                        {formatINR(livePayment.amount - localWalletBalance)}
+                      </strong>{" "}
+                      via UPI QR!
+                    </>
+                  )}
                 </>
               )}
             </p>
@@ -358,36 +463,68 @@ export function UpiPaymentPanel({
             )}
           </div>
 
-          {canPayWithWallet ? (
-            <button
-              type="button"
-              disabled={walletBusy}
-              onClick={handlePayWithWallet}
-              className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-60"
-            >
-              {walletBusy ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Confirming...
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="h-4 w-4" />
-                  Pay {formatINR(livePayment.amount)} via Wallet
-                </>
-              )}
-            </button>
-          ) : (
-            onAddBalanceToWallet && (
+          <div className="flex flex-wrap items-center gap-2">
+            {walletUsedOnReg > 0 && (
               <button
                 type="button"
-                onClick={onAddBalanceToWallet}
-                className="shrink-0 rounded-xl border border-[#2B4EFF] bg-white px-3.5 py-2 text-xs font-extrabold text-[#2B4EFF] transition hover:bg-indigo-100"
+                disabled={walletBusy}
+                onClick={handleRemovePartialWallet}
+                className="shrink-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-[11px] font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
               >
-                Add Balance →
+                {walletBusy ? "Refunding..." : `Remove (${formatINR(walletUsedOnReg)} Refund)`}
               </button>
-            )
-          )}
+            )}
+            {canPayWithWallet ? (
+              <button
+                type="button"
+                disabled={walletBusy}
+                onClick={handlePayWithWallet}
+                className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-60"
+              >
+                {walletBusy ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Confirming...
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    Pay {formatINR(livePayment.amount)} via Wallet
+                  </>
+                )}
+              </button>
+            ) : canApplyPartialWallet ? (
+              <button
+                type="button"
+                disabled={walletBusy}
+                onClick={handleApplyPartialWallet}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#1E38CC] disabled:opacity-60"
+              >
+                {walletBusy ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Applying...
+                  </>
+                ) : (
+                  <>
+                    <Wallet className="h-3.5 w-3.5" />
+                    Apply {formatINR(localWalletBalance)} Wallet
+                  </>
+                )}
+              </button>
+            ) : (
+              walletUsedOnReg === 0 &&
+              onAddBalanceToWallet && (
+                <button
+                  type="button"
+                  onClick={onAddBalanceToWallet}
+                  className="shrink-0 rounded-xl border border-[#2B4EFF] bg-white px-3.5 py-2 text-xs font-extrabold text-[#2B4EFF] transition hover:bg-indigo-100"
+                >
+                  Add Balance →
+                </button>
+              )
+            )}
+          </div>
         </div>
       )}
 
@@ -433,7 +570,11 @@ export function UpiPaymentPanel({
             </div>
           ) : null}
           <p className="mt-1 text-xs font-medium text-slate-500">
-            {livePayment.promoCode ? "Discounted Registration Fee" : "Exact Exam Registration Fee"}
+            {walletUsedOnReg > 0
+              ? `Remaining UPI Amount (${formatINR(walletUsedOnReg)} already paid from Wallet)`
+              : livePayment.promoCode
+                ? "Discounted Registration Fee"
+                : "Exact Exam Registration Fee"}
           </p>
 
           {/* Optional Promo Code box for unpaid registrations */}

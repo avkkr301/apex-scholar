@@ -6,7 +6,7 @@ import { buildPageMetadata } from "@/lib/seo";
 export const metadata: Metadata = buildPageMetadata({
   title: "Privacy Policy",
   description:
-    "How Apex Scholar Arena collects, uses, secures, and manages student data, payment screenshots, cookies, and Google AdSense advertising disclosures.",
+    "How Apex Scholar Arena collects, uses, secures, and manages student data, wallet ledger records, payment proofs, cookies, and advertising disclosures.",
   path: "/privacy-policy",
 });
 
@@ -35,9 +35,24 @@ export default function PrivacyPolicyPage() {
           </li>
           <li>
             <strong>Exam Registration &amp; Payment Verification:</strong> Unique registration
-            number, selected exam, fee amount, optional UTR/transaction reference ID, and uploaded
-            UPI payment screenshot (stored in private, access-controlled cloud storage visible only
-            to you and authorized administrators).
+            number, selected exam, fee amount, promo code applied, optional UTR/transaction reference
+            ID, and uploaded UPI payment screenshot (stored in private, access-controlled cloud
+            storage visible only to you and authorized administrators).
+          </li>
+          <li>
+            <strong>Platform Wallet, Top-Ups &amp; Redemption Data:</strong> Wallet ledger entries
+            (credits, top-ups, merit grants, exam fee debits, split-payment deductions, refunds, and
+            redemptions), top-up request numbers and payment screenshots, payout UTR/reference IDs,
+            and — solely when you submit a redemption request — your <strong>UPI ID</strong> and
+            optional account holder name. Redemption UPI IDs are strictly private, never displayed
+            publicly, and used solely for processing and auditing your requested payout.
+          </li>
+          <li>
+            <strong>Support Tickets &amp; In-App Notifications:</strong> Messages, reference ticket
+            IDs, optional registration numbers, and admin replies submitted via our Contact Us form.
+            We do not operate public email support; important alerts (seat approvals, rejections,
+            result publishing, wallet credits, and redemption updates) are delivered via the
+            in-app Notification Bell inside your Student Dashboard.
           </li>
           <li>
             <strong>Exam Performance &amp; Integrity Logs:</strong> Selected answers, scores,
@@ -53,10 +68,11 @@ export default function PrivacyPolicyPage() {
 
       <LegalSection heading="3. How We Use Your Information">
         <ul className="list-disc space-y-1.5 pl-5">
-          <li>To register your account, verify exam fee payments, and unlock approved exams.</li>
+          <li>To register your account, verify exam fee and wallet top-up payments, and unlock approved exams.</li>
+          <li>To maintain your closed-loop wallet ledger, process full or partial split exam payments, issue eligible refunds, and review redemption requests.</li>
           <li>To generate exam rankings, permanent scorecards, answer keys, and merit certificates.</li>
-          <li>To detect cheating or policy violations during live proctored exams.</li>
-          <li>To display important dashboard updates regarding payment approval, rejections, schedules, and results.</li>
+          <li>To detect cheating, duplicate UTRs, forged screenshots, multiple accounts, or policy violations.</li>
+          <li>To display important dashboard notifications regarding payment approval, rejections, wallet updates, schedules, and results.</li>
           <li>To improve site speed, security, and overall student experience.</li>
         </ul>
       </LegalSection>
@@ -125,13 +141,15 @@ export default function PrivacyPolicyPage() {
       <LegalSection heading="7. Data Retention &amp; Your Rights">
         <p>
           Exam results, ranks, and answer reviews remain stored so participating students can access
-          their verified history permanently. You may update your academic profile anytime inside
-          your Student Dashboard. To request account or personal data deletion, please reach out via
-          our{" "}
+          their verified history permanently. <strong>Financial, wallet ledger, top-up proof, and
+          redemption audit records</strong> may be retained for statutory accounting, tax compliance,
+          dispute resolution, and anti-fraud prevention even after profile changes or account
+          deactivation. You may update your academic profile anytime inside your Student Dashboard.
+          To request account or eligible personal data deletion, please submit a ticket via our{" "}
           <Link href="/contact" className="font-semibold text-[#2B4EFF] hover:underline">
             Contact Us
           </Link>{" "}
-          page.
+          page (we do not offer email support).
         </p>
       </LegalSection>
 

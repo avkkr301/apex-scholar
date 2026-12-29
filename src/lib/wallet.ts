@@ -502,6 +502,206 @@ export async function debitWalletForExam(input: {
   };
 }
 
+/**
+ * Refunds any partial wallet balance already deducted on a registration
+ * back to the student's wallet and restores fee_amount to the full remaining payable amount.
+ * Uses conditional update (`wallet_amount_used > 0`) so double-refund is impossible.
+ */
+export async function refundPartialWalletFromRegistration(input: {
+  registrationId: string;
+  reason?: string;
+  actorUserId?: string;
+}): Promise<{ refundedAmount: number; newFeeAmount: number; newAvailableBalance: number }> {
+  const sb = getSupabaseAdmin();
+  const { data: regRow, error: regErr } = await sb
+    .from("registrations")
+    .select("*")
+    .eq("id", input.registrationId)
+    .maybeSingle();
+  if (regErr) throw new Error(regErr.message);
+  if (!regRow) throw new Error("Registration not found.");
+
+  const currentWalletUsed = roundMoney(Number(regRow.wallet_amount_used ?? 0));
+  const currentFee = roundMoney(Number(regRow.fee_amount ?? 0));
+  if (currentWalletUsed <= 0) {
+    const summary = await getUserWalletSummary(String(regRow.user_id));
+    return {
+      refundedAmount: 0,
+      newFeeAmount: currentFee,
+      newAvailableBalance: summary.availableBalance,
+    };
+  }
+
+  const restoredFee = roundMoney(currentFee + currentWalletUsed);
+  const nowIso = new Date().toISOString();
+
+  // Atomic conditional reset prevents concurrent double-refunds
+  const { data: updatedRows, error: updErr } = await sb
+    .from("registrations")
+    .update({
+      wallet_amount_used: 0,
+      fee_amount: restoredFee,
+      updated_at: nowIso,
+    })
+    .eq("id", input.registrationId)
+    .eq("wallet_amount_used", currentWalletUsed)
+    .select("id");
+  if (updErr) throw new Error(updErr.message);
+  if (!updatedRows || updatedRows.length === 0) {
+    throw new Error("Wallet balance on this registration was already refunded.");
+  }
+
+  const regNo = String(regRow.reg_no ?? "");
+  const userId = String(regRow.user_id);
+  const { error: txErr } = await sb.from("wallet_transactions").insert({
+    user_id: userId,
+    type: "CREDIT",
+    source: "ADMIN_ADJUST",
+    amount: currentWalletUsed,
+    description:
+      input.reason?.trim() ||
+      `Wallet split refunded for registration ${regNo}`,
+    exam_id: String(regRow.exam_id),
+    reference_key: `exam_fee_refund:${input.registrationId}:${Date.now()}`,
+    created_by: input.actorUserId ?? null,
+  });
+  if (txErr) {
+    // Roll back registration row if refund credit failed
+    await sb
+      .from("registrations")
+      .update({
+        wallet_amount_used: currentWalletUsed,
+        fee_amount: currentFee,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", input.registrationId);
+    throw new Error(`Failed to credit refund to wallet: ${txErr.message}`);
+  }
+
+  const summary = await getUserWalletSummary(userId);
+  return {
+    refundedAmount: currentWalletUsed,
+    newFeeAmount: restoredFee,
+    newAvailableBalance: summary.availableBalance,
+  };
+}
+
+/**
+ * Applies partial (or full) wallet balance to an unpaid/rejected registration.
+ * Deducts immediately from wallet to prevent double-spending, stores wallet_amount_used,
+ * and updates fee_amount to the remaining UPI payable amount.
+ */
+export async function applyPartialWalletToRegistration(input: {
+  registrationId: string;
+  userId: string;
+  examId: string;
+  examCode: string;
+  examTitle: string;
+  regNo: string;
+  currentFeeAmount: number;
+  currentOriginalFee?: number;
+  currentWalletUsed: number;
+  amountToApply?: number;
+}): Promise<{
+  walletUsed: number;
+  remainingUpiFee: number;
+  fullyPaid: boolean;
+  newAvailableBalance: number;
+}> {
+  if (input.currentWalletUsed > 0) {
+    throw new Error("Wallet balance is already applied to this registration. Remove it first if you want to change the amount.");
+  }
+
+  const summary = await getUserWalletSummary(input.userId);
+  if (!summary.tableReady) {
+    throw new Error("Wallet system is not activated yet.");
+  }
+  if (summary.availableBalance <= 0) {
+    throw new Error("You have ₹0 available in your wallet.");
+  }
+
+  const payable = roundMoney(input.currentFeeAmount);
+  if (payable <= 0) {
+    throw new Error("No remaining fee left to pay.");
+  }
+
+  const maxApplicable = roundMoney(Math.min(summary.availableBalance, payable));
+  const requested =
+    input.amountToApply !== undefined && Number.isFinite(input.amountToApply)
+      ? roundMoney(input.amountToApply)
+      : maxApplicable;
+
+  if (requested <= 0 || requested > maxApplicable) {
+    throw new Error(`Enter a wallet amount between ₹1 and ₹${maxApplicable.toLocaleString("en-IN")}.`);
+  }
+
+  const remainingUpiFee = Math.max(0, roundMoney(payable - requested));
+  const fullyPaid = remainingUpiFee === 0;
+  const nowIso = new Date().toISOString();
+  const sb = getSupabaseAdmin();
+
+  const { error: txErr } = await sb.from("wallet_transactions").insert({
+    user_id: input.userId,
+    type: "DEBIT",
+    source: "EXAM_FEE",
+    amount: requested,
+    description: fullyPaid
+      ? `Exam fee paid via Wallet — ${input.examCode} (${input.examTitle}) • Reg: ${input.regNo}`
+      : `Partial wallet split applied — ${input.examCode} • Reg: ${input.regNo} (Remaining ₹${remainingUpiFee} via UPI QR)`,
+    exam_id: input.examId,
+    reference_key: `exam_fee_split:${input.registrationId}:${Date.now()}`,
+  });
+  if (txErr) throw new Error(txErr.message);
+
+  const patch: Record<string, unknown> = {
+    wallet_amount_used: requested,
+    fee_amount: remainingUpiFee,
+    original_fee:
+      input.currentOriginalFee && input.currentOriginalFee > 0
+        ? input.currentOriginalFee
+        : payable,
+    updated_at: nowIso,
+  };
+  if (fullyPaid) {
+    patch.status = "APPROVED";
+    patch.payment_confirmed = true;
+    patch.utr_number = `WALLET-${input.regNo}`;
+    patch.rejection_reason = null;
+    patch.reviewed_at = nowIso;
+    patch.reviewed_by = null;
+  }
+
+  const { error: updErr } = await sb
+    .from("registrations")
+    .update(patch)
+    .eq("id", input.registrationId)
+    .eq("wallet_amount_used", 0);
+  if (updErr) {
+    // Refund debit if registration update failed
+    await sb.from("wallet_transactions").insert({
+      user_id: input.userId,
+      type: "CREDIT",
+      source: "ADMIN_ADJUST",
+      amount: requested,
+      description: `Auto-reversal for failed wallet split on ${input.regNo}`,
+      exam_id: input.examId,
+      reference_key: `exam_fee_split_rev:${input.registrationId}:${Date.now()}`,
+    });
+    throw new Error(
+      updErr.message?.includes("wallet_amount_used")
+        ? "Please run the latest Supabase SQL migration to enable partial wallet split payments."
+        : updErr.message
+    );
+  }
+
+  return {
+    walletUsed: requested,
+    remainingUpiFee,
+    fullyPaid,
+    newAvailableBalance: Math.max(0, roundMoney(summary.availableBalance - requested)),
+  };
+}
+
 export async function createWithdrawalRequest(input: {
   userId: string;
   amount: number;

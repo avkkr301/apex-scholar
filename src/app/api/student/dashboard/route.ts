@@ -65,16 +65,19 @@ export async function GET() {
         let payment = null;
         if (reg.status === "AWAITING_SCREENSHOT" || reg.status === "REJECTED") {
           const hasPromoDiscount = Boolean(reg.promoCode) || (reg.discountAmount ?? 0) > 0;
-          const activeAmount = hasPromoDiscount
+          const walletUsed = reg.walletAmountUsed ?? 0;
+          const hasSplitOrDiscount = hasPromoDiscount || walletUsed > 0;
+          const activeAmount = hasSplitOrDiscount
             ? reg.feeAmount
             : resolveUpiAmount(settings, reg.feeAmount);
           const note = `${settings.upiNotePrefix} ${reg.regNo}`;
           payment = {
             upiPayeeName: settings.upiPayeeName,
             amount: activeAmount,
-            originalAmount: hasPromoDiscount ? reg.originalFee : undefined,
+            originalAmount: hasSplitOrDiscount ? reg.originalFee : undefined,
             discountAmount: hasPromoDiscount ? reg.discountAmount : undefined,
             promoCode: reg.promoCode,
+            walletAmountUsed: walletUsed > 0 ? walletUsed : undefined,
             note,
             qrDataUrl: await generateUpiQrDataUrl({
               upiId: settings.upiId,

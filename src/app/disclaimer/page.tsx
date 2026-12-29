@@ -17,12 +17,13 @@ export default function DisclaimerPage() {
       subtitle="General information about our competitive exams, educational content, third-party links, and advertisements."
       activePath="/disclaimer"
     >
-      <LegalSection heading="1. Educational &amp; Competitive Purpose">
+      <LegalSection heading="1. Educational &amp; Skill-Based Purpose">
         <p>
-          <strong>Apex Scholar Arena</strong> is an independent online competitive examination and
-          scholarship platform for college students. Participation, scores, ranks, and certificates
-          reflect performance solely within our organized contests and do not guarantee university
-          admission, government qualification, or employment placement.
+          <strong>Apex Scholar Arena</strong> is an independent online skill-based mock examination
+          and academic benchmarking platform for college students. Participation is purely for
+          learning and self-assessment — not gambling, betting, or guaranteed income. Scores, ranks,
+          and certificates reflect performance solely within our organized assessments and do not
+          guarantee university admission, government qualification, or employment placement.
         </p>
       </LegalSection>
 
@@ -36,30 +37,42 @@ export default function DisclaimerPage() {
         </p>
       </LegalSection>
 
-      <LegalSection heading="3. External Links &amp; Payment Apps">
+      <LegalSection heading="3. Platform Wallet &amp; Financial Disclaimer">
         <p>
-          Our website may contain links to external sites or references to third-party payment apps
-          (such as Google Pay, PhonePe, Paytm, and BHIM). We do not control the availability,
-          security policies, or terms of third-party websites or banking applications.
+          The authenticated Student Dashboard wallet is a <strong>closed-loop internal credit
+          ledger</strong> used only for exam registrations, verified top-ups, and approved
+          redemption requests on Apex Scholar Arena. It is <strong>not</strong> a bank account,
+          investment product, deposit scheme, or regulated Prepaid Payment Instrument (PPI), and
+          carries no interest. Users are responsible for supplying accurate UPI IDs for redemptions
+          and complying with any applicable personal tax obligations.
         </p>
       </LegalSection>
 
-      <LegalSection heading="4. Advertising Disclosure">
+      <LegalSection heading="4. External Links &amp; Payment Apps">
         <p>
-          To help support free practice sandboxes and platform infrastructure, third-party
+          Our website may contain links to external sites or references to third-party payment apps
+          (such as Google Pay, PhonePe, Paytm, and BHIM). We do not control the availability,
+          security policies, transfer delays, or terms of third-party websites or banking
+          applications.
+        </p>
+      </LegalSection>
+
+      <LegalSection heading="5. Advertising Disclosure">
+        <p>
+          To help support free practice quizzes and platform infrastructure, third-party
           advertisements (including Google AdSense) may appear on informational pages. Sponsored
           advertisements do not constitute an endorsement by Apex Scholar Arena. Advertisements are
           never displayed inside active proctored exam sessions.
         </p>
       </LegalSection>
 
-      <LegalSection heading="5. Contact">
+      <LegalSection heading="6. Contact">
         <p>
           If you have any questions about this disclaimer, please reach out through our{" "}
           <Link href="/contact" className="font-semibold text-[#2B4EFF] hover:underline">
             Contact Us
           </Link>{" "}
-          page.
+          ticket form (no email support).
         </p>
       </LegalSection>
     </LegalPageShell>

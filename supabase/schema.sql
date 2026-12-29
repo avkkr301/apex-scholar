@@ -1325,6 +1325,10 @@ CREATE POLICY "wallet_topup_requests_admin_all"
 
 GRANT ALL ON TABLE public.wallet_topup_requests TO service_role;
 
+-- Track partial wallet split payments on registrations
+ALTER TABLE public.registrations
+  ADD COLUMN IF NOT EXISTS wallet_amount_used NUMERIC(10, 2) NOT NULL DEFAULT 0;
+
 -- ============================================================================
 -- DONE!
 -- ============================================================================

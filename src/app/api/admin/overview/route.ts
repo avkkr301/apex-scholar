@@ -191,7 +191,7 @@ export async function GET() {
       pendingWalletActionsCount: pendingWithdrawalsCount + pendingTopupsCount,
       revenueApproved: allRegs
         .filter((r) => r.status === "APPROVED")
-        .reduce((sum, r) => sum + r.feeAmount, 0),
+        .reduce((sum, r) => sum + r.feeAmount + (r.walletAmountUsed ?? 0), 0),
     };
 
     return jsonNoStore({

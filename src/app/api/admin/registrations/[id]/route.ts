@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { moderateRegistration } from "@/lib/repo";
+import { getRegistrationById, moderateRegistration } from "@/lib/repo";
+import { refundPartialWalletFromRegistration } from "@/lib/wallet";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 
 const schema = z.object({
   status: z.enum(["APPROVED", "REJECTED"]),
   rejectionReason: z.string().trim().max(300).optional(),
+  refundWallet: z.boolean().optional(),
 });
 
 export async function PATCH(
@@ -23,6 +25,19 @@ export async function PATCH(
   }
 
   try {
+    let refundedAmount = 0;
+    if (parsed.data.status === "REJECTED" && parsed.data.refundWallet) {
+      const existing = await getRegistrationById(id);
+      if (existing && (existing.walletAmountUsed ?? 0) > 0) {
+        const refRes = await refundPartialWalletFromRegistration({
+          registrationId: id,
+          reason: `Admin rejected ${existing.regNo} and refunded wallet split${parsed.data.rejectionReason ? `: ${parsed.data.rejectionReason}` : ""}`,
+          actorUserId: session.userId,
+        });
+        refundedAmount = refRes.refundedAmount;
+      }
+    }
+
     const registration = await moderateRegistration(
       id,
       parsed.data.status,
@@ -33,7 +48,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Registration not found" }, { status: 404 });
     }
 
-    return jsonNoStore({ registration });
+    return jsonNoStore({ registration, refundedAmount });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to update registration." },

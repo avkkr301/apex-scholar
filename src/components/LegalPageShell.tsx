@@ -24,7 +24,7 @@ interface LegalPageShellProps {
 export function LegalPageShell({
   title,
   subtitle,
-  lastUpdated = "December 22, 2026",
+  lastUpdated = "December 29, 2026",
   activePath,
   contactPhone,
   children,

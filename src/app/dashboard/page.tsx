@@ -60,6 +60,10 @@ interface DashboardReg {
   regNo: string;
   examId: string;
   feeAmount: number;
+  originalFee?: number;
+  discountAmount?: number;
+  promoCode?: string;
+  walletAmountUsed?: number;
   status: RegistrationStatus;
   paymentConfirmed: boolean;
   utrNumber?: string;
@@ -244,7 +248,12 @@ function StudentDashboardContent() {
   }, [fetchDashboardData]);
 
   const submitEnrollWithPromo = useCallback(
-    async (examId: string, promoCode?: string, payWithWallet = false) => {
+    async (
+      examId: string,
+      promoCode?: string,
+      payWithWallet = false,
+      usePartialWallet = false
+    ) => {
       setEnrollingId(examId);
       setEnrollSubmitError(null);
       setEnrollSuccessInfo(null);
@@ -257,6 +266,7 @@ function StudentDashboardContent() {
             examId,
             ...(promoCode ? { promoCode } : {}),
             ...(payWithWallet ? { payWithWallet: true } : {}),
+            ...(usePartialWallet ? { usePartialWallet: true } : {}),
           }),
         });
         const rawText = await res.text();
@@ -1826,7 +1836,26 @@ function StudentDashboardContent() {
 
                               <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-500">
                                 <span>
-                                  Fee: <strong className="text-slate-800">{formatINR(reg.feeAmount)}</strong>
+                                  {(reg.walletAmountUsed ?? 0) > 0 ? (
+                                    <>
+                                      Split:{" "}
+                                      <strong className="text-emerald-700">
+                                        {formatINR(reg.walletAmountUsed ?? 0)} Wallet
+                                      </strong>
+                                      {reg.feeAmount > 0 && (
+                                        <>
+                                          {" + "}
+                                          <strong className="text-slate-800">
+                                            {formatINR(reg.feeAmount)} UPI
+                                          </strong>
+                                        </>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <>
+                                      Fee: <strong className="text-slate-800">{formatINR(reg.feeAmount)}</strong>
+                                    </>
+                                  )}
                                 </span>
                                 <span>Applied: {formatDateTime(reg.createdAt)}</span>
                                 {reg.exam && (
@@ -2214,6 +2243,7 @@ function StudentDashboardContent() {
               rejectionReason={uploadTarget.rejectionReason}
               walletBalance={data.walletAvailableBalance ?? 0}
               walletTableReady={Boolean(data.walletTableReady)}
+              onWalletUpdated={handleWalletBalanceChange}
               onAddBalanceToWallet={() => {
                 setUploadTarget(null);
                 navigateTab("wallet");
@@ -2450,6 +2480,35 @@ function StudentDashboardContent() {
                       )}
                       Pay {formatINR(payable)} from Wallet &amp; Enroll Instantly
                     </button>
+                  ) : bal > 0 ? (
+                    <div className="mt-2.5 space-y-2">
+                      <p className="text-[11px] text-slate-600">
+                        Use <strong className="text-emerald-700">{formatINR(bal)}</strong> from your
+                        wallet and pay only{" "}
+                        <strong className="text-[#0B1221]">{formatINR(payable - bal)}</strong> via
+                        UPI QR!
+                      </p>
+                      <button
+                        type="button"
+                        disabled={enrollingId === enrollTargetExam.id}
+                        onClick={() =>
+                          submitEnrollWithPromo(
+                            enrollTargetExam.id,
+                            enrollPromoApplied?.code,
+                            false,
+                            true
+                          )
+                        }
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
+                      >
+                        {enrollingId === enrollTargetExam.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Wallet className="h-3.5 w-3.5" />
+                        )}
+                        Apply {formatINR(bal)} Wallet &amp; Pay {formatINR(payable - bal)} via QR
+                      </button>
+                    </div>
                   ) : (
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                       <span className="text-slate-600">
