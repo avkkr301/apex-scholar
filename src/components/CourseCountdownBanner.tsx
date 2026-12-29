@@ -112,25 +112,25 @@ export function CourseCountdownBanner({
             : "bg-emerald-100 text-emerald-800 border-emerald-200";
 
     return (
-      <div className={`rounded-2xl border px-3.5 py-2.5 ${pillCls}`}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide">
+      <div className={`rounded-2xl border px-3.5 py-2 shadow-sm ${pillCls}`}>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[10px] font-extrabold uppercase tracking-wider sm:text-[11px]">
             {isLive ? (
-              <Radio className="h-3.5 w-3.5 animate-pulse" />
+              <Radio className="h-3.5 w-3.5 shrink-0 animate-pulse" />
             ) : (
-              <Clock className="h-3.5 w-3.5" />
+              <Clock className="h-3.5 w-3.5 shrink-0" />
             )}
             {milestone.label}
           </span>
           {parts ? (
-            <span className="font-mono text-xs font-extrabold tabular-nums">
+            <span className="whitespace-nowrap font-mono text-xs font-extrabold tabular-nums">
               {parts.days > 0 ? `${parts.days}d ` : ""}
               {String(parts.hours).padStart(2, "0")}h:
               {String(parts.minutes).padStart(2, "0")}m:
               {String(parts.seconds).padStart(2, "0")}s
             </span>
           ) : (
-            <span className="text-[11px] font-extrabold">{milestone.badge}</span>
+            <span className="whitespace-nowrap text-[11px] font-extrabold">{milestone.badge}</span>
           )}
         </div>
       </div>
@@ -146,12 +146,19 @@ export function CourseCountdownBanner({
       <div className="relative mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
         <div className="flex min-w-0 items-center gap-4">
           {bannerImageUrl && (
-            <div className="hidden h-16 w-28 shrink-0 overflow-hidden rounded-xl border border-white/20 bg-slate-900 shadow-md sm:block">
+            <div className="relative hidden h-16 w-28 shrink-0 overflow-hidden rounded-xl border border-white/20 bg-[#0B1221] shadow-md sm:block">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={bannerImageUrl}
+                alt=""
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-md"
+              />
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={bannerImageUrl}
                 alt={courseTitle || "Upcoming course banner"}
-                className="h-full w-full object-cover"
+                className="relative z-10 h-full w-full object-contain p-0.5"
               />
             </div>
           )}

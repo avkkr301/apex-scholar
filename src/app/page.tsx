@@ -15,6 +15,7 @@ import {
   GraduationCap,
   Lock,
   Medal,
+  Megaphone,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -493,58 +494,62 @@ async function LandingContent() {
                   key={course.id}
                   className="group overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm transition duration-200 hover:border-[#2B4EFF]/50 hover:shadow-xl lg:flex lg:items-stretch"
                 >
-                  {/* Left: Banner (full-width on mobile, crisp fixed rail on desktop) */}
+                  {/* Left: Full-frame Banner (zero cropped text on any screen size) */}
                   {course.bannerImageUrl && (
-                    <div className="relative aspect-[16/7] w-full shrink-0 overflow-hidden bg-slate-100 lg:aspect-auto lg:w-80 xl:w-96">
+                    <div className="relative aspect-[16/9] w-full shrink-0 overflow-hidden bg-[#0B1221] lg:aspect-auto lg:min-h-[250px] lg:w-[380px] xl:w-[440px]">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={course.bannerImageUrl}
+                        alt=""
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-xl"
+                      />
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={course.bannerImageUrl}
                         alt={course.title}
-                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                        className="relative z-10 h-full w-full object-contain p-2 drop-shadow-md transition duration-300 group-hover:scale-[1.02]"
                       />
                     </div>
                   )}
 
-                  {/* Right: Full-Row Structured Details + Aligned Action Column */}
+                  {/* Right: Full-Row Structured Details + Aligned Action Bar */}
                   <div className="flex min-w-0 flex-1 flex-col justify-between gap-4 p-5 sm:p-6">
                     <div className="space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-md bg-indigo-50 px-2.5 py-0.5 font-mono text-xs font-extrabold text-[#2B4EFF] ring-1 ring-indigo-200">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <span className="shrink-0 rounded-md bg-indigo-50 px-2.5 py-0.5 font-mono text-xs font-extrabold text-[#2B4EFF] ring-1 ring-indigo-200">
                             {course.code}
                           </span>
-                          <span className="text-xs font-extrabold uppercase tracking-wider text-[#2B4EFF]">
+                          <span className="truncate text-xs font-extrabold uppercase tracking-wider text-[#2B4EFF]">
                             {course.subject}
                           </span>
                         </div>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-[11px] font-extrabold text-amber-900">
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100/90 px-3 py-1 text-[11px] font-extrabold text-amber-900 ring-1 ring-amber-200/80">
                           <Clock className="h-3.5 w-3.5" />
                           {course.dailyAutoStartEnabled
-                            ? `Daily ${formatTime12h(course.dailyStartTime)} IST`
+                            ? `Daily ${formatTime12h(course.dailyStartTime)} IST • ${course.durationMinutes}m`
                             : `${course.durationMinutes} min`}
                         </span>
                       </div>
 
-                      <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-                        <div className="min-w-0">
-                          <h3 className="text-xl font-extrabold leading-snug text-[#0B1221] sm:text-2xl">
+                      <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between xl:gap-5">
+                        <div className="min-w-0 flex-1">
+                          <h3 className="text-lg font-extrabold leading-snug tracking-tight text-[#0B1221] [text-wrap:balance] sm:text-xl">
                             {course.title}
                           </h3>
                           {course.teacherName && (
-                            <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-                              <GraduationCap className="h-4 w-4 text-[#2B4EFF]" />
-                              Faculty: <strong className="text-[#0B1221]">{course.teacherName}</strong>
-                              {course.teacherQualification ? ` (${course.teacherQualification})` : ""}
-                            </p>
-                          )}
-                          {course.description && (
-                            <p className="mt-2 line-clamp-2 text-sm text-slate-600">
-                              {course.description}
+                            <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-semibold text-slate-600">
+                              <GraduationCap className="h-4 w-4 shrink-0 text-[#2B4EFF]" />
+                              <span>
+                                Faculty: <strong className="text-[#0B1221]">{course.teacherName}</strong>
+                                {course.teacherQualification ? ` (${course.teacherQualification})` : ""}
+                              </span>
                             </p>
                           )}
                         </div>
 
-                        <div className="shrink-0 xl:min-w-[260px]">
+                        <div className="shrink-0 self-start xl:max-w-[300px]">
                           <CourseCountdownBanner
                             variant="card"
                             startDate={course.startDate}
@@ -555,16 +560,25 @@ async function LandingContent() {
                         </div>
                       </div>
 
-                      {safeAnn && (
-                        <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 line-clamp-2">
-                          {safeAnn}
+                      {course.description && (
+                        <p className="line-clamp-2 text-sm leading-relaxed text-slate-600">
+                          {course.description}
                         </p>
+                      )}
+
+                      {safeAnn && (
+                        <div className="flex items-start gap-2.5 rounded-xl border border-amber-200/90 bg-amber-50/90 px-3.5 py-2.5">
+                          <Megaphone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                          <p className="min-w-0 flex-1 line-clamp-2 text-xs font-semibold leading-relaxed text-amber-900">
+                            {safeAnn}
+                          </p>
+                        </div>
                       )}
                     </div>
 
-                    {/* Bottom Aligned Bar: 3 Key Dates + Schedule + CTA */}
+                    {/* Bottom Aligned Bar: Key Dates + Schedule + CTA */}
                     <div className="flex flex-col gap-4 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="grid grid-cols-3 gap-4 sm:flex sm:flex-wrap sm:items-center sm:gap-6">
+                      <div className="grid grid-cols-2 gap-x-5 gap-y-2.5 sm:flex sm:flex-wrap sm:items-center sm:gap-x-6 sm:gap-y-2">
                         <div>
                           <p className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
                             Reg. Start
@@ -573,7 +587,7 @@ async function LandingContent() {
                             {fmtDate(course.registrationStartDate)}
                           </p>
                         </div>
-                        <div>
+                        <div className="sm:border-l sm:border-slate-200 sm:pl-6">
                           <p className="text-[10px] font-extrabold uppercase tracking-wide text-amber-700">
                             Reg. End
                           </p>
@@ -581,7 +595,7 @@ async function LandingContent() {
                             {fmtDate(course.registrationEndDate)}
                           </p>
                         </div>
-                        <div>
+                        <div className="sm:border-l sm:border-slate-200 sm:pl-6">
                           <p className="text-[10px] font-extrabold uppercase tracking-wide text-emerald-700">
                             Course Starts
                           </p>
@@ -590,12 +604,12 @@ async function LandingContent() {
                           </p>
                         </div>
                         {course.dailyAutoStartEnabled && course.activeDays.length > 0 && (
-                          <div className="hidden md:block">
+                          <div className="col-span-2 sm:col-span-1 sm:border-l sm:border-slate-200 sm:pl-6">
                             <p className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
                               Class Days
                             </p>
                             <p className="mt-0.5 text-xs font-semibold text-slate-700">
-                              {course.activeDays.map((d) => DAY_SHORT_LABELS[d]).join(", ")} • {course.durationMinutes}m
+                              {course.activeDays.map((d) => DAY_SHORT_LABELS[d]).join(", ")}
                             </p>
                           </div>
                         )}
@@ -603,7 +617,7 @@ async function LandingContent() {
 
                       <Link
                         href="/dashboard?tab=live-classes"
-                        className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-xl px-6 py-3 text-xs font-extrabold text-white shadow-sm transition ${
+                        className={`inline-flex w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-6 py-3 text-xs font-extrabold text-white shadow-sm transition sm:w-auto ${
                           isLive
                             ? "bg-red-600 hover:bg-red-700"
                             : "bg-[#2B4EFF] hover:bg-[#1E38CC]"

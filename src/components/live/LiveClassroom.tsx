@@ -202,6 +202,45 @@ function getInitials(name: string): string {
     .join("");
 }
 
+function classifyMediaError(err: unknown, kind: "camera" | "microphone" | "media"): string {
+  const e = err as { name?: string; message?: string } | null;
+  const name = (e?.name ?? "").toLowerCase();
+  const msg = (e?.message ?? "").toLowerCase();
+  const label = kind === "camera" ? "Camera" : kind === "microphone" ? "Microphone" : "Camera & Microphone";
+
+  if (name === "notallowederror" || name === "permissiondeniederror" || msg.includes("denied") || msg.includes("permission")) {
+    return `${label} permission is blocked. Click the lock/camera icon in your browser address bar, set ${label} to Allow, and check Windows Settings → Privacy & security → ${kind === "microphone" ? "Microphone" : "Camera"}.`;
+  }
+  if (name === "securityerror") {
+    return `${label} requires a secure HTTPS connection (or localhost).`;
+  }
+  if (name === "notreadableerror" || name === "trackstarterror" || msg.includes("could not start") || msg.includes("in use") || msg.includes("busy")) {
+    return `${label} is already in use by another app or tab (Zoom, Teams, Camera app, OBS, etc.). Close it and click Retry.`;
+  }
+  if (name === "overconstrainederror" || name === "constraintnotsatisfiederror") {
+    return `${label} rejected the video resolution setting. Click Retry or choose another camera from the dropdown.`;
+  }
+  if (name === "notfounderror" || name === "devicesnotfounderror" || msg.includes("requested device not found")) {
+    return `${label} was not found by the browser. Check your laptop's physical camera shutter / Fn camera key, Windows Privacy settings, or select a different device.`;
+  }
+  if (name === "aborterror") {
+    return `${label} startup was interrupted. Please click Retry.`;
+  }
+  return `Unable to start ${label.toLowerCase()}. Close other apps using it and click Retry.`;
+}
+
+function isLowPriorityCameraLabel(label: string): boolean {
+  return /\b(ir|infrared|depth|virtual|obs|snap|manycam|splitcam|droidcam|ndi)\b/i.test(label);
+}
+
+function rankVideoDevices(devices: MediaDeviceInfo[]): MediaDeviceInfo[] {
+  return [...devices].sort((a, b) => {
+    const aLow = isLowPriorityCameraLabel(a.label) ? 1 : 0;
+    const bLow = isLowPriorityCameraLabel(b.label) ? 1 : 0;
+    return aLow - bLow;
+  });
+}
+
 export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
   const router = useRouter();
   const isHost = viewer.canHost;
@@ -221,9 +260,12 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
   const [phase, setPhase] = useState<"lobby" | "room">("lobby");
   const [joining, setJoining] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [mediaLoading, setMediaLoading] = useState(false);
   const [connStatus, setConnStatus] = useState<"idle" | "connecting" | "connected" | "error">("idle");
   const [copiedLink, setCopiedLink] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [endClassModalOpen, setEndClassModalOpen] = useState(false);
+  const [endClassError, setEndClassError] = useState<string | null>(null);
   const [audioBlockedNotice, setAudioBlockedNotice] = useState(false);
   const [announcementBanner, setAnnouncementBanner] = useState<string | null>(
     initialClass.courseAnnouncement ?? null
@@ -232,6 +274,17 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
   const [announceDraft, setAnnounceDraft] = useState("");
   const [saveAnnounceToCourse, setSaveAnnounceToCourse] = useState(true);
   const [sendingAnnounce, setSendingAnnounce] = useState(false);
+
+  // Device lists & selection (laptop multi-cam / IR cam / USB headset support)
+  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
+  const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedVideoId, setSelectedVideoId] = useState<string>("");
+  const [selectedAudioId, setSelectedAudioId] = useState<string>("");
+  const selectedVideoIdRef = useRef("");
+  const selectedAudioIdRef = useRef("");
+  selectedVideoIdRef.current = selectedVideoId;
+  selectedAudioIdRef.current = selectedAudioId;
+  const acquireLockRef = useRef(false);
 
   // Local media state
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
@@ -274,14 +327,17 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
   speakingRef.current = localSpeaking;
   handRef.current = handRaised;
 
-  // Escape key exits spotlight view
+  // Escape key exits spotlight view or closes end-class modal
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSpotlightPeerId(null);
+      if (e.key === "Escape") {
+        setSpotlightPeerId(null);
+        setEndClassModalOpen((open) => (updatingStatus ? open : false));
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [updatingStatus]);
 
   const broadcast = useCallback(
     (event: string, payload: Record<string, unknown>) => {
@@ -303,74 +359,265 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
     [viewer.userId, viewer.name, viewer.college, isHost]
   );
 
-  // Acquire camera + microphone safely (mobile & laptop friendly)
+  // Enumerate cameras & microphones cleanly
+  const refreshDevices = useCallback(async () => {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const list = await navigator.mediaDevices.enumerateDevices();
+      const vids = rankVideoDevices(list.filter((d) => d.kind === "videoinput"));
+      const auds = list.filter((d) => d.kind === "audioinput");
+      setVideoDevices(vids);
+      setAudioDevices(auds);
+    } catch {
+      // ignore enumeration failure
+    }
+  }, []);
+
+  // Listen for USB webcam / headset plug & unplug live
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.addEventListener) return;
+    const onDeviceChange = () => {
+      refreshDevices();
+    };
+    navigator.mediaDevices.addEventListener("devicechange", onDeviceChange);
+    return () => {
+      navigator.mediaDevices.removeEventListener("devicechange", onDeviceChange);
+    };
+  }, [refreshDevices]);
+
+  // Robust laptop & mobile camera/mic acquisition with multi-step fallback chain
+  // (Prevents OverconstrainedError / IR camera / mic failure / DirectShow lock from showing "camera not found")
   const acquireMedia = useCallback(
-    async (mode: "user" | "environment" = "user", wantVideo = true, wantAudio = true) => {
+    async (
+      mode: "user" | "environment" = "user",
+      wantVideo = true,
+      wantAudio = true,
+      opts?: { videoDeviceId?: string; audioDeviceId?: string; releaseExisting?: boolean }
+    ) => {
       setMediaError(null);
       if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
         setMediaError(
-          "Your browser does not support live camera/mic access. Use Chrome, Safari, or Edge over HTTPS."
+          "Your browser does not support live camera/mic access. Use Chrome, Edge, or Safari over HTTPS."
         );
         return null;
       }
+
+      if (opts?.releaseExisting && localStreamRef.current) {
+        if (wantVideo) {
+          localStreamRef.current.getVideoTracks().forEach((t) => t.stop());
+        }
+        if (wantAudio) {
+          localStreamRef.current.getAudioTracks().forEach((t) => t.stop());
+        }
+        // Small tick so Windows DirectShow releases exclusive camera lock cleanly
+        await new Promise((r) => setTimeout(r, 120));
+      }
+
+      setMediaLoading(true);
       try {
-        // Low-bandwidth crisp constraints so teacher can view MANY student cams smoothly!
-        const constraints: MediaStreamConstraints = {
-          audio: wantAudio
-            ? {
-                echoCancellation: true,
-                noiseSuppression: true,
-                autoGainControl: true,
-              }
-            : false,
-          video: wantVideo
-            ? isHost
-              ? {
-                  facingMode: mode,
-                  width: { ideal: 1280, max: 1280 },
-                  height: { ideal: 720, max: 720 },
-                  frameRate: { ideal: 24, max: 30 },
-                }
-              : {
-                  facingMode: mode,
-                  width: { ideal: 480, max: 640 },
-                  height: { ideal: 360, max: 480 },
-                  frameRate: { ideal: 15, max: 24 },
-                }
-            : false,
-        };
-        const stream = await navigator.mediaDevices.getUserMedia(constraints);
-        return stream;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "";
-        if (msg.toLowerCase().includes("denied") || msg.toLowerCase().includes("permission")) {
-          setMediaError(
-            "Camera/Microphone permission was blocked. Please allow Camera & Mic in your browser address bar and try again."
-          );
-        } else {
-          // Try audio-only fallback so student/teacher can still participate
+        const videoDeviceId = opts?.videoDeviceId ?? selectedVideoIdRef.current;
+        const audioDeviceId = opts?.audioDeviceId ?? selectedAudioIdRef.current;
+
+        const preferredVideoConstraints: MediaTrackConstraints = videoDeviceId
+          ? {
+              deviceId: { exact: videoDeviceId },
+              width: { ideal: isHost ? 1280 : 640 },
+              height: { ideal: isHost ? 720 : 480 },
+              frameRate: { ideal: isHost ? 24 : 20 },
+            }
+          : {
+              facingMode: { ideal: mode },
+              width: { ideal: isHost ? 1280 : 640 },
+              height: { ideal: isHost ? 720 : 480 },
+              frameRate: { ideal: isHost ? 24 : 20 },
+            };
+
+        const preferredAudioConstraints: MediaTrackConstraints = audioDeviceId
+          ? {
+              deviceId: { exact: audioDeviceId },
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            }
+          : {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            };
+
+        // Fast path: try combined stream with soft ideal constraints (NO hard max caps!)
+        if (wantVideo && wantAudio) {
           try {
-            const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-            setCamOn(false);
-            setMediaError("No camera detected — joined in audio-only mode.");
-            return audioOnly;
-          } catch {
-            setMediaError(
-              "Unable to access camera or microphone. Close other apps using the camera and retry."
-            );
-            return null;
+            const combined = await navigator.mediaDevices.getUserMedia({
+              video: preferredVideoConstraints,
+              audio: preferredAudioConstraints,
+            });
+            await refreshDevices();
+            const vt = combined.getVideoTracks()[0];
+            const at = combined.getAudioTracks()[0];
+            if (vt) setSelectedVideoId(vt.getSettings().deviceId ?? videoDeviceId);
+            if (at) setSelectedAudioId(at.getSettings().deviceId ?? audioDeviceId);
+            return combined;
+          } catch (combinedErr) {
+            const errName = ((combinedErr as { name?: string })?.name ?? "").toLowerCase();
+            if (errName === "securityerror") {
+              setMediaError(classifyMediaError(combinedErr, "media"));
+              return null;
+            }
+            // Fall through to independent video + audio acquisition!
           }
         }
-        return null;
+
+        // Independent Video Acquisition with progressive fallbacks
+        let videoTrack: MediaStreamTrack | null = null;
+        let videoErr: unknown = null;
+        if (wantVideo) {
+          const videoAttempts: Array<MediaTrackConstraints | true> = [
+            preferredVideoConstraints,
+            videoDeviceId ? { deviceId: { exact: videoDeviceId } } : true,
+            true,
+          ];
+          // Avoid duplicate attempts
+          const seen = new Set<string>();
+          for (const vConstraint of videoAttempts) {
+            const key = JSON.stringify(vConstraint);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            try {
+              const vs = await navigator.mediaDevices.getUserMedia({
+                video: vConstraint,
+                audio: false,
+              });
+              const t = vs.getVideoTracks()[0];
+              if (t) {
+                videoTrack = t;
+                break;
+              }
+            } catch (e) {
+              videoErr = e;
+              const n = ((e as { name?: string })?.name ?? "").toLowerCase();
+              if (n === "notallowederror" || n === "permissiondeniederror" || n === "securityerror") {
+                break;
+              }
+            }
+          }
+
+          // Final video fallback: enumerate & try each real camera explicitly (skips Windows IR cam first)
+          if (!videoTrack) {
+            const n = ((videoErr as { name?: string })?.name ?? "").toLowerCase();
+            if (n !== "notallowederror" && n !== "permissiondeniederror" && n !== "securityerror") {
+              try {
+                const all = await navigator.mediaDevices.enumerateDevices();
+                const cams = rankVideoDevices(all.filter((d) => d.kind === "videoinput"));
+                for (const cam of cams) {
+                  if (!cam.deviceId) continue;
+                  try {
+                    const vs = await navigator.mediaDevices.getUserMedia({
+                      video: { deviceId: { exact: cam.deviceId } },
+                      audio: false,
+                    });
+                    const t = vs.getVideoTracks()[0];
+                    if (t) {
+                      videoTrack = t;
+                      videoErr = null;
+                      break;
+                    }
+                  } catch (e) {
+                    videoErr = e;
+                  }
+                }
+              } catch {
+                // ignore enumerate failure
+              }
+            }
+          }
+        }
+
+        // Independent Audio Acquisition with progressive fallbacks
+        let audioTrack: MediaStreamTrack | null = null;
+        let audioErr: unknown = null;
+        if (wantAudio) {
+          const audioAttempts: Array<MediaTrackConstraints | true> = [
+            preferredAudioConstraints,
+            audioDeviceId ? { deviceId: { exact: audioDeviceId } } : true,
+            true,
+          ];
+          const seen = new Set<string>();
+          for (const aConstraint of audioAttempts) {
+            const key = JSON.stringify(aConstraint);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            try {
+              const as = await navigator.mediaDevices.getUserMedia({
+                audio: aConstraint,
+                video: false,
+              });
+              const t = as.getAudioTracks()[0];
+              if (t) {
+                audioTrack = t;
+                break;
+              }
+            } catch (e) {
+              audioErr = e;
+              const n = ((e as { name?: string })?.name ?? "").toLowerCase();
+              if (n === "notallowederror" || n === "permissiondeniederror" || n === "securityerror") {
+                break;
+              }
+            }
+          }
+        }
+
+        await refreshDevices();
+
+        if (!videoTrack && !audioTrack) {
+          if (wantVideo && videoErr) {
+            setMediaError(classifyMediaError(videoErr, "camera"));
+          } else if (wantAudio && audioErr) {
+            setMediaError(classifyMediaError(audioErr, "microphone"));
+          } else {
+            setMediaError("Unable to access camera or microphone. Please check permissions and click Retry.");
+          }
+          if (wantVideo) setCamOn(false);
+          if (wantAudio) setMicOn(false);
+          return null;
+        }
+
+        const tracks: MediaStreamTrack[] = [];
+        if (videoTrack) {
+          tracks.push(videoTrack);
+          setSelectedVideoId(videoTrack.getSettings().deviceId ?? videoDeviceId);
+        } else if (wantVideo) {
+          setCamOn(false);
+          setMediaError(
+            `${classifyMediaError(videoErr, "camera")} Joined with microphone only.`
+          );
+        }
+        if (audioTrack) {
+          tracks.push(audioTrack);
+          setSelectedAudioId(audioTrack.getSettings().deviceId ?? audioDeviceId);
+        } else if (wantAudio) {
+          setMicOn(false);
+          setMediaError(
+            `${classifyMediaError(audioErr, "microphone")} Camera is still working.`
+          );
+        }
+
+        return new MediaStream(tracks);
+      } finally {
+        setMediaLoading(false);
       }
     },
-    [isHost]
+    [isHost, refreshDevices]
   );
 
-  // Start lobby preview on mount
+  // Start lobby preview on mount (guarded against React StrictMode overlapping calls)
   useEffect(() => {
     let cancelled = false;
+    if (acquireLockRef.current) return;
+    acquireLockRef.current = true;
+    refreshDevices();
     acquireMedia("user", true, true).then((stream) => {
+      acquireLockRef.current = false;
       if (cancelled) {
         stream?.getTracks().forEach((t) => t.stop());
         return;
@@ -382,8 +629,120 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
     });
     return () => {
       cancelled = true;
+      acquireLockRef.current = false;
     };
-  }, [acquireMedia]);
+  }, [acquireMedia, refreshDevices]);
+
+  // Replace or add a track in localStream + all active RTCPeerConnections
+  const applyLocalTrack = useCallback((newTrack: MediaStreamTrack, kind: "video" | "audio") => {
+    const ls = localStreamRef.current;
+    if (ls) {
+      ls.getTracks()
+        .filter((t) => t.kind === kind && t !== newTrack)
+        .forEach((old) => {
+          ls.removeTrack(old);
+          old.stop();
+        });
+      ls.addTrack(newTrack);
+      setLocalStream(new MediaStream(ls.getTracks()));
+    } else {
+      const fresh = new MediaStream([newTrack]);
+      localStreamRef.current = fresh;
+      setLocalStream(fresh);
+    }
+
+    pcsRef.current.forEach((pc) => {
+      const sender = pc.getSenders().find((s) => s.track?.kind === kind);
+      if (sender) {
+        sender.replaceTrack(newTrack).catch(() => null);
+      } else if (localStreamRef.current) {
+        try {
+          pc.addTrack(newTrack, localStreamRef.current);
+        } catch {
+          // ignore
+        }
+      }
+    });
+  }, []);
+
+  // Retry Camera & Mic cleanly (releases stale DirectShow locks first)
+  const retryMedia = useCallback(async () => {
+    const fresh = await acquireMedia(facingMode, true, true, {
+      videoDeviceId: selectedVideoIdRef.current || undefined,
+      audioDeviceId: selectedAudioIdRef.current || undefined,
+      releaseExisting: true,
+    });
+    if (!fresh) return;
+    localStreamRef.current?.getTracks().forEach((t) => t.stop());
+    localStreamRef.current = fresh;
+    setLocalStream(fresh);
+    const hasVideo = fresh.getVideoTracks().length > 0;
+    const hasAudio = fresh.getAudioTracks().length > 0;
+    setCamOn(hasVideo);
+    setMicOn(hasAudio);
+    fresh.getVideoTracks().forEach((vt) => {
+      pcsRef.current.forEach((pc) => {
+        const sender = pc.getSenders().find((s) => s.track?.kind === "video");
+        if (sender) sender.replaceTrack(vt).catch(() => null);
+      });
+    });
+    fresh.getAudioTracks().forEach((at) => {
+      pcsRef.current.forEach((pc) => {
+        const sender = pc.getSenders().find((s) => s.track?.kind === "audio");
+        if (sender) sender.replaceTrack(at).catch(() => null);
+      });
+    });
+    broadcast("state", {
+      micOn: hasAudio,
+      camOn: hasVideo,
+      speaking: false,
+      handRaised: handRef.current,
+    });
+  }, [acquireMedia, facingMode, broadcast]);
+
+  // Switch active camera from dropdown (laptop webcams / USB / virtual)
+  const switchVideoDevice = useCallback(
+    async (deviceId: string) => {
+      setSelectedVideoId(deviceId);
+      const fresh = await acquireMedia(facingMode, true, false, {
+        videoDeviceId: deviceId || undefined,
+        releaseExisting: true,
+      });
+      const vt = fresh?.getVideoTracks()[0];
+      if (!vt) return;
+      applyLocalTrack(vt, "video");
+      setCamOn(true);
+      broadcast("state", {
+        micOn: micOnRef.current,
+        camOn: true,
+        speaking: speakingRef.current,
+        handRaised: handRef.current,
+      });
+    },
+    [acquireMedia, applyLocalTrack, broadcast, facingMode]
+  );
+
+  // Switch active microphone from dropdown
+  const switchAudioDevice = useCallback(
+    async (deviceId: string) => {
+      setSelectedAudioId(deviceId);
+      const fresh = await acquireMedia(facingMode, false, true, {
+        audioDeviceId: deviceId || undefined,
+        releaseExisting: true,
+      });
+      const at = fresh?.getAudioTracks()[0];
+      if (!at) return;
+      applyLocalTrack(at, "audio");
+      setMicOn(true);
+      broadcast("state", {
+        micOn: true,
+        camOn: camOnRef.current,
+        speaking: speakingRef.current,
+        handRaised: handRef.current,
+      });
+    },
+    [acquireMedia, applyLocalTrack, broadcast, facingMode]
+  );
 
   // Monitor local microphone volume -> updates own RED speaking border & broadcasts to room
   useEffect(() => {
@@ -880,8 +1239,23 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
   }, []);
 
   // Controls
-  const toggleMic = () => {
+  const toggleMic = async () => {
     const next = !micOn;
+    const liveAudio = localStreamRef.current?.getAudioTracks().filter((t) => t.readyState === "live") ?? [];
+    if (next && liveAudio.length === 0) {
+      const fresh = await acquireMedia(facingMode, false, true);
+      const at = fresh?.getAudioTracks()[0];
+      if (!at) return;
+      applyLocalTrack(at, "audio");
+      setMicOn(true);
+      broadcast("state", {
+        micOn: true,
+        camOn: camOnRef.current,
+        speaking: false,
+        handRaised: handRef.current,
+      });
+      return;
+    }
     setMicOn(next);
     if (!next) setLocalSpeaking(false);
     localStreamRef.current?.getAudioTracks().forEach((t) => (t.enabled = next));
@@ -893,8 +1267,25 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
     });
   };
 
-  const toggleCam = () => {
+  const toggleCam = async () => {
     const next = !camOn;
+    const liveVideo = localStreamRef.current?.getVideoTracks().filter((t) => t.readyState === "live") ?? [];
+    if (next && liveVideo.length === 0) {
+      const fresh = await acquireMedia(facingMode, true, false, {
+        videoDeviceId: selectedVideoIdRef.current || undefined,
+      });
+      const vt = fresh?.getVideoTracks()[0];
+      if (!vt) return;
+      applyLocalTrack(vt, "video");
+      setCamOn(true);
+      broadcast("state", {
+        micOn: micOnRef.current,
+        camOn: true,
+        speaking: speakingRef.current,
+        handRaised: handRef.current,
+      });
+      return;
+    }
     setCamOn(next);
     localStreamRef.current?.getVideoTracks().forEach((t) => (t.enabled = next));
     broadcast("state", {
@@ -908,30 +1299,16 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
   const flipCamera = async () => {
     const nextMode = facingMode === "user" ? "environment" : "user";
     setFacingMode(nextMode);
-    const fresh = await acquireMedia(nextMode, true, micOnRef.current);
+    setSelectedVideoId("");
+    const fresh = await acquireMedia(nextMode, true, false, {
+      videoDeviceId: "",
+      releaseExisting: true,
+    });
     if (!fresh) return;
     const newVideoTrack = fresh.getVideoTracks()[0];
     if (!newVideoTrack) return;
-
-    // Replace video track across ALL active peer connections cleanly
-    pcsRef.current.forEach((pc) => {
-      const sender = pc.getSenders().find((s) => s.track?.kind === "video");
-      if (sender) sender.replaceTrack(newVideoTrack).catch(() => null);
-    });
-
-    const oldVideo = localStreamRef.current?.getVideoTracks()[0];
-    if (oldVideo) {
-      localStreamRef.current?.removeTrack(oldVideo);
-      oldVideo.stop();
-    }
-    if (localStreamRef.current) {
-      localStreamRef.current.addTrack(newVideoTrack);
-      setLocalStream(new MediaStream(localStreamRef.current.getTracks()));
-    } else {
-      localStreamRef.current = fresh;
-      setLocalStream(fresh);
-    }
-    fresh.getAudioTracks().forEach((t) => t.stop());
+    applyLocalTrack(newVideoTrack, "video");
+    setCamOn(true);
   };
 
   const toggleScreenShare = async () => {
@@ -996,17 +1373,27 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
 
   const updateClassStatus = async (status: LiveClassStatus) => {
     setUpdatingStatus(true);
+    setEndClassError(null);
     try {
       const res = await fetch(`/api/live-classes/${liveClass.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status }),
       });
-      const json = await res.json();
-      if (res.ok && json.liveClass) {
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setEndClassError(json.error ?? "Failed to update live class status. Please try again.");
+        return false;
+      }
+      if (json.liveClass) {
         setLiveClass((prev) => ({ ...prev, status: json.liveClass.status }));
         broadcast("class-status", { status: json.liveClass.status });
       }
+      setEndClassModalOpen(false);
+      return true;
+    } catch {
+      setEndClassError("Network error while updating class status. Please try again.");
+      return false;
     } finally {
       setUpdatingStatus(false);
     }
@@ -1161,9 +1548,72 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
             </div>
 
             {mediaError && (
-              <div className="mt-4 flex items-start gap-2 rounded-2xl border border-amber-400/40 bg-amber-500/15 px-4 py-3 text-xs font-semibold text-amber-200">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{mediaError}</span>
+              <div className="mt-4 rounded-2xl border border-amber-400/40 bg-amber-500/15 px-4 py-3 text-xs font-semibold text-amber-100">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <p className="leading-relaxed">{mediaError}</p>
+                    <button
+                      type="button"
+                      disabled={mediaLoading}
+                      onClick={retryMedia}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3 py-1.5 text-[11px] font-extrabold text-[#0B1221] transition hover:bg-amber-300 disabled:opacity-60"
+                    >
+                      {mediaLoading ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      )}
+                      Retry Camera &amp; Mic
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Device Selector Bar (Switch Laptop Webcam / USB Cam / Headset) */}
+            {(videoDevices.length > 0 || audioDevices.length > 0) && (
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                {videoDevices.length > 0 && (
+                  <label className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-[11px] text-slate-300">
+                    <Camera className="h-3.5 w-3.5 shrink-0 text-[#2B4EFF]" />
+                    <select
+                      value={selectedVideoId}
+                      disabled={mediaLoading}
+                      onChange={(e) => switchVideoDevice(e.target.value)}
+                      className="min-w-0 flex-1 bg-transparent font-semibold text-white outline-none"
+                    >
+                      <option value="" className="bg-[#0B1221]">
+                        Default Camera
+                      </option>
+                      {videoDevices.map((d, idx) => (
+                        <option key={d.deviceId || idx} value={d.deviceId} className="bg-[#0B1221]">
+                          {d.label || `Camera ${idx + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {audioDevices.length > 0 && (
+                  <label className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-[11px] text-slate-300">
+                    <Mic className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    <select
+                      value={selectedAudioId}
+                      disabled={mediaLoading}
+                      onChange={(e) => switchAudioDevice(e.target.value)}
+                      className="min-w-0 flex-1 bg-transparent font-semibold text-white outline-none"
+                    >
+                      <option value="" className="bg-[#0B1221]">
+                        Default Microphone
+                      </option>
+                      {audioDevices.map((d, idx) => (
+                        <option key={d.deviceId || idx} value={d.deviceId} className="bg-[#0B1221]">
+                          {d.label || `Microphone ${idx + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
               </div>
             )}
           </div>
@@ -1293,17 +1743,12 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
                   type="button"
                   disabled={updatingStatus}
                   onClick={() => {
-                    if (
-                      window.confirm(
-                        "End and stop this live class for all students? Auto-start will NOT reopen it today."
-                      )
-                    ) {
-                      updateClassStatus("ENDED");
-                    }
+                    setEndClassError(null);
+                    setEndClassModalOpen(true);
                   }}
-                  className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-3 py-1.5 text-[11px] font-extrabold text-white shadow-sm hover:bg-red-700 disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3 py-1.5 text-[11px] font-extrabold text-white shadow-sm shadow-red-600/30 transition hover:bg-red-700 disabled:opacity-60"
                 >
-                  <Square className="h-3 w-3" /> Stop / End Class
+                  <Square className="h-3 w-3 fill-current" /> Stop / End Class
                 </button>
               )}
 
@@ -1359,6 +1804,34 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
               <X className="h-3.5 w-3.5" />
             </button>
           )}
+        </div>
+      )}
+
+      {mediaError && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/30 bg-amber-500/15 px-4 py-2 text-xs font-semibold text-amber-100">
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
+            <span className="truncate sm:whitespace-normal">{mediaError}</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              disabled={mediaLoading}
+              onClick={retryMedia}
+              className="inline-flex items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold text-[#0B1221] hover:bg-amber-300 disabled:opacity-60"
+            >
+              {mediaLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => setMediaError(null)}
+              className="rounded-lg p-1 text-amber-200 hover:bg-white/10"
+              aria-label="Dismiss media alert"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -1873,6 +2346,127 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
           <span>Leave</span>
         </button>
       </footer>
+
+      {/* Professional Stop / End Live Class Confirmation Modal */}
+      {endClassModalOpen && isHost && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="end-live-class-title"
+          onClick={() => {
+            if (!updatingStatus) setEndClassModalOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-md overflow-hidden rounded-3xl border border-red-500/30 bg-[#0B1221] text-white shadow-2xl shadow-red-950/50"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Top Accent Bar */}
+            <div className="h-1.5 w-full bg-gradient-to-r from-red-600 via-rose-500 to-amber-500" />
+
+            <div className="p-6">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3.5">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-red-500/30 bg-red-500/15 text-red-400">
+                    <Square className="h-5 w-5 fill-current" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 id="end-live-class-title" className="text-lg font-extrabold tracking-tight text-white">
+                      End Live Class?
+                    </h3>
+                    <p className="mt-0.5 truncate text-xs font-semibold text-slate-400">
+                      {liveClass.title}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={updatingStatus}
+                  onClick={() => setEndClassModalOpen(false)}
+                  className="rounded-xl p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
+                  aria-label="Close dialog"
+                >
+                  <X className="h-4.5 w-4.5" />
+                </button>
+              </div>
+
+              {/* Live Session Snapshot */}
+              <div className="mt-5 grid grid-cols-2 gap-3 rounded-2xl border border-white/10 bg-white/5 p-3.5">
+                <div>
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Connected Students
+                  </p>
+                  <p className="mt-1 flex items-center gap-1.5 text-base font-extrabold text-white tabular-nums">
+                    <Users className="h-4 w-4 text-emerald-400" />
+                    {studentPeers.length} online
+                  </p>
+                </div>
+                <div className="border-l border-white/10 pl-3">
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Session Status
+                  </p>
+                  <p className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-red-500/20 px-2.5 py-0.5 text-xs font-extrabold text-red-300">
+                    <Radio className="h-3 w-3 animate-pulse" />
+                    LIVE • {liveClass.roomCode}
+                  </p>
+                </div>
+              </div>
+
+              {/* Consequences */}
+              <ul className="mt-4 space-y-2 rounded-2xl border border-amber-400/20 bg-amber-500/10 p-3.5 text-xs text-amber-100">
+                <li className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  <span>
+                    The live stream will stop immediately for all connected students.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                  <span>
+                    Daily auto-start will <strong>NOT</strong> reopen this class again today. You can manually restart anytime.
+                  </span>
+                </li>
+              </ul>
+
+              {endClassError && (
+                <div className="mt-3 flex items-start gap-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{endClassError}</span>
+                </div>
+              )}
+
+              {/* Actions */}
+              <div className="mt-6 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  disabled={updatingStatus}
+                  onClick={() => setEndClassModalOpen(false)}
+                  className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-white/5 px-5 py-2.5 text-xs font-bold text-slate-200 transition hover:bg-white/10 disabled:opacity-50"
+                >
+                  Keep Class Live
+                </button>
+                <button
+                  type="button"
+                  disabled={updatingStatus}
+                  onClick={() => updateClassStatus("ENDED")}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-xs font-extrabold text-white shadow-lg shadow-red-600/30 transition hover:bg-red-700 disabled:opacity-60"
+                >
+                  {updatingStatus ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" /> Ending Class...
+                    </>
+                  ) : (
+                    <>
+                      <Square className="h-3 w-3 fill-current" /> Yes, End Class Now
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Teacher Live Announcement Broadcast Modal */}
       {announceOpen && isHost && (

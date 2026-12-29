@@ -689,12 +689,19 @@ export function AdminLiveClassesTab() {
                   }`}
                 >
                   {c.bannerImageUrl && (
-                    <div className="aspect-[16/6] w-full shrink-0 overflow-hidden bg-slate-100 lg:aspect-auto lg:w-72">
+                    <div className="relative aspect-[16/9] w-full shrink-0 overflow-hidden bg-[#0B1221] lg:aspect-auto lg:min-h-[220px] lg:w-[320px] xl:w-[360px]">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={c.bannerImageUrl}
+                        alt=""
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-xl"
+                      />
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={c.bannerImageUrl}
                         alt={c.title}
-                        className="h-full w-full object-cover"
+                        className="relative z-10 h-full w-full object-contain p-2 drop-shadow-md"
                       />
                     </div>
                   )}
@@ -755,9 +762,11 @@ export function AdminLiveClassesTab() {
 
                       {/* Pinned Announcement */}
                       {c.announcement && (
-                        <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                        <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-amber-900">
                           <Megaphone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
-                          <span className="line-clamp-2">{c.announcement}</span>
+                          <p className="min-w-0 flex-1 line-clamp-2 text-[11px] font-semibold leading-relaxed">
+                            {c.announcement}
+                          </p>
                         </div>
                       )}
                     </div>
