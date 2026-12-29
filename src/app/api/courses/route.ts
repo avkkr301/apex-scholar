@@ -27,8 +27,8 @@ const createCourseSchema = z.object({
   title: z.string().trim().min(3, "Course title is required.").max(140),
   code: z.string().trim().max(24).optional().default(""),
   subject: z.string().trim().min(2).max(80).default("General Studies"),
-  description: z.string().trim().max(600).optional().default(""),
-  announcement: z.string().trim().max(500).optional().default(""),
+  description: z.string().trim().max(2000).optional().default(""),
+  announcement: z.string().trim().max(2000).optional().default(""),
   teacherId: z.string().uuid().optional().nullable(),
   dailyAutoStartEnabled: z.boolean().optional().default(false),
   dailyStartTime: z

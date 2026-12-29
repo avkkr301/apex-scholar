@@ -12,7 +12,7 @@ import { jsonNoStore, requireAuth, requireTeacher } from "@/lib/auth-guards";
 const createClassSchema = z.object({
   title: z.string().trim().min(3, "Class title must be at least 3 characters.").max(140),
   subject: z.string().trim().min(2).max(80).default("General Studies"),
-  description: z.string().trim().max(500).optional().default(""),
+  description: z.string().trim().max(2000).optional().default(""),
   courseId: z.string().uuid().optional().nullable(),
   teacherId: z.string().uuid().optional(),
   scheduledAt: z.string().optional(),
