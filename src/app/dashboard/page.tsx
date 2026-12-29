@@ -28,6 +28,7 @@ import {
   Trophy,
   Upload,
   UserCircle2,
+  Wallet,
   X,
 } from "lucide-react";
 import { Navbar, clearAuthCache } from "@/components/Navbar";
@@ -37,6 +38,7 @@ import { ProfileTab, getProfileCompletion } from "@/components/student/ProfileTa
 import { ProfileGateModal } from "@/components/student/ProfileGateModal";
 import { CountdownTimer } from "@/components/student/CountdownTimer";
 import { NotificationBell } from "@/components/student/NotificationBell";
+import { WalletTab } from "@/components/student/WalletTab";
 import { getMissingProfileFields } from "@/lib/profile";
 import {
   formatDateTime,
@@ -102,7 +104,7 @@ interface DashboardData {
   availableExams: (Exam & { questionCount: number; totalMarks: number })[];
 }
 
-type TabId = "overview" | "exams" | "applied" | "history" | "profile";
+type TabId = "overview" | "exams" | "applied" | "history" | "wallet" | "profile";
 
 type ExamCatalogFilter = "ALL" | "OPEN" | "LIVE" | "UPCOMING" | "APPLIED" | "COMPLETED";
 type AppliedFilter = "ALL" | "APPROVED" | "ACTION_NEEDED" | "PENDING_APPROVAL" | "REJECTED";
@@ -147,7 +149,7 @@ function StudentDashboardContent() {
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>(
     initialTabParam &&
-      ["overview", "exams", "applied", "history", "profile"].includes(initialTabParam)
+      ["overview", "exams", "applied", "history", "wallet", "profile"].includes(initialTabParam)
       ? initialTabParam
       : "overview"
   );
@@ -591,6 +593,11 @@ function StudentDashboardContent() {
       badgeTone: "emerald",
     },
     {
+      id: "wallet",
+      label: "My Wallet & Redeem",
+      icon: Wallet,
+    },
+    {
       id: "profile",
       label: "My Profile",
       icon: UserCircle2,
@@ -701,7 +708,7 @@ function StudentDashboardContent() {
 
         <div className="flex gap-6 lg:items-start">
           {/* Desktop Persistent Sidebar */}
-          <aside className="sticky top-22 hidden w-68 shrink-0 flex-col rounded-3xl border border-slate-200 bg-white p-4 shadow-sm lg:flex">
+          <aside className="sticky top-22 z-20 hidden w-68 shrink-0 flex-col rounded-3xl border border-slate-200 bg-white p-4 shadow-sm lg:flex">
             {/* Profile mini-card */}
             <div className="rounded-2xl bg-gradient-to-br from-[#060B18] to-[#13214A] p-4 text-white">
               <div className="flex items-center justify-between gap-2">
@@ -714,7 +721,7 @@ function StudentDashboardContent() {
                     <p className="truncate text-[11px] text-slate-300">{data.user.email}</p>
                   </div>
                 </div>
-                <NotificationBell userId={data.user.id} />
+                <NotificationBell userId={data.user.id} align="left" />
               </div>
               <div className="mt-3.5">
                 <div className="flex items-center justify-between text-[10px] font-bold text-slate-300">
@@ -2019,6 +2026,9 @@ function StudentDashboardContent() {
                 </section>
               </div>
             )}
+
+            {/* ============ TAB: MY WALLET & REDEEM ============ */}
+            {activeTab === "wallet" && <WalletTab defaultName={data.user.name} />}
 
             {/* ============ TAB 5: MY PROFILE ============ */}
             {activeTab === "profile" && (

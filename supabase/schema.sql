@@ -1221,5 +1221,70 @@ VALUES ('question-images', 'question-images', TRUE)
 ON CONFLICT (id) DO NOTHING;
 
 -- ============================================================================
+-- 13. WINNINGS WALLET & WITHDRAWAL / REDEMPTION FLOW
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.withdrawal_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  request_no TEXT NOT NULL UNIQUE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  amount NUMERIC(10, 2) NOT NULL CHECK (amount > 0),
+  upi_id TEXT NOT NULL,
+  account_holder_name TEXT,
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+  payout_utr TEXT,
+  admin_note TEXT,
+  reviewed_at TIMESTAMPTZ,
+  reviewed_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_withdrawal_requests_user_status
+  ON public.withdrawal_requests (user_id, status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.wallet_transactions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('CREDIT', 'DEBIT')),
+  source TEXT NOT NULL CHECK (source IN ('EXAM_WIN', 'WITHDRAWAL', 'ADMIN_ADJUST')),
+  amount NUMERIC(10, 2) NOT NULL CHECK (amount > 0),
+  description TEXT NOT NULL,
+  exam_id UUID REFERENCES public.exams(id) ON DELETE SET NULL,
+  withdrawal_request_id UUID REFERENCES public.withdrawal_requests(id) ON DELETE SET NULL,
+  reference_key TEXT,
+  created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_wallet_transactions_user_created
+  ON public.wallet_transactions (user_id, created_at DESC);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_transactions_ref_unique
+  ON public.wallet_transactions (reference_key)
+  WHERE reference_key IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_transactions_withdrawal_unique
+  ON public.wallet_transactions (withdrawal_request_id)
+  WHERE withdrawal_request_id IS NOT NULL;
+
+ALTER TABLE public.withdrawal_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.wallet_transactions ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "withdrawal_requests_admin_all" ON public.withdrawal_requests;
+CREATE POLICY "withdrawal_requests_admin_all"
+  ON public.withdrawal_requests FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+DROP POLICY IF EXISTS "wallet_transactions_admin_all" ON public.wallet_transactions;
+CREATE POLICY "wallet_transactions_admin_all"
+  ON public.wallet_transactions FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+GRANT ALL ON TABLE public.withdrawal_requests TO service_role;
+GRANT ALL ON TABLE public.wallet_transactions TO service_role;
+
+-- ============================================================================
 -- DONE!
 -- ============================================================================

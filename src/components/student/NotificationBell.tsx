@@ -9,24 +9,40 @@ import {
   CheckCheck,
   CheckCircle2,
   MessageSquareText,
+  Wallet,
 } from "lucide-react";
 import { formatDateTime } from "@/lib/format";
 
 interface StudentNotification {
   id: string;
-  type: "approved" | "rejected" | "result" | "reply";
+  type:
+    | "approved"
+    | "rejected"
+    | "result"
+    | "reply"
+    | "wallet_credit"
+    | "withdrawal_approved"
+    | "withdrawal_rejected";
   title: string;
   body: string;
   href: string;
   timestamp: string;
 }
 
-export function NotificationBell({ userId }: { userId: string }) {
+export function NotificationBell({
+  userId,
+  align = "right",
+}: {
+  userId: string;
+  align?: "left" | "right";
+}) {
   const storageKey = `apex_notif_read_ids_${userId}`;
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<StudentNotification[]>([]);
   const [readIds, setReadIds] = useState<Set<string>>(new Set());
+  const [mobileTop, setMobileTop] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     try {
@@ -64,8 +80,15 @@ export function NotificationBell({ userId }: { userId: string }) {
         setOpen(false);
       }
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
     document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, [open]);
 
   const persistRead = (next: Set<string>) => {
@@ -102,16 +125,30 @@ export function NotificationBell({ userId }: { userId: string }) {
         return <Award className="h-4 w-4 shrink-0 text-amber-600" />;
       case "reply":
         return <MessageSquareText className="h-4 w-4 shrink-0 text-[#2B4EFF]" />;
+      case "wallet_credit":
+        return <Wallet className="h-4 w-4 shrink-0 text-emerald-600" />;
+      case "withdrawal_approved":
+        return <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />;
+      case "withdrawal_rejected":
+        return <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />;
     }
   };
 
   return (
     <div ref={containerRef} className="relative">
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => {
-          setOpen((v) => !v);
-          if (!open) fetchNotifications();
+          const willOpen = !open;
+          if (willOpen && typeof window !== "undefined" && window.innerWidth < 640) {
+            const rect = buttonRef.current?.getBoundingClientRect();
+            setMobileTop(rect ? Math.round(rect.bottom + 8) : 72);
+          } else {
+            setMobileTop(null);
+          }
+          setOpen(willOpen);
+          if (willOpen) fetchNotifications();
         }}
         aria-label="Notifications"
         className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-50"
@@ -125,7 +162,16 @@ export function NotificationBell({ userId }: { userId: string }) {
       </button>
 
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:w-96">
+        <div
+          style={mobileTop !== null ? { top: `${mobileTop}px` } : undefined}
+          className={`z-50 overflow-hidden rounded-2xl border border-slate-200 bg-white text-left shadow-2xl ${
+            mobileTop !== null
+              ? "fixed inset-x-4 max-w-none"
+              : `absolute mt-2 w-80 max-w-[calc(100vw-2rem)] sm:w-96 ${
+                  align === "left" ? "left-0" : "right-0"
+                }`
+          }`}
+        >
           <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-3">
             <p className="text-xs font-extrabold text-[#0B1221]">
               Notifications {unreadCount > 0 && `(${unreadCount} new)`}

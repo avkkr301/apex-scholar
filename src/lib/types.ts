@@ -283,6 +283,53 @@ export interface SampleLeaderboard {
   updatedAt: string;
 }
 
+export type WalletTxnType = "CREDIT" | "DEBIT";
+export type WalletTxnSource = "EXAM_WIN" | "WITHDRAWAL" | "ADMIN_ADJUST";
+export type WithdrawalStatus = "PENDING" | "APPROVED" | "REJECTED";
+
+export interface WalletTransaction {
+  id: string;
+  userId: string;
+  type: WalletTxnType;
+  source: WalletTxnSource;
+  amount: number;
+  description: string;
+  examId?: string | null;
+  withdrawalRequestId?: string | null;
+  referenceKey?: string | null;
+  createdBy?: string | null;
+  createdAt: string;
+}
+
+export interface WithdrawalRequest {
+  id: string;
+  requestNo: string;
+  userId: string;
+  amount: number;
+  upiId: string;
+  accountHolderName?: string | null;
+  status: WithdrawalStatus;
+  payoutUtr?: string | null;
+  adminNote?: string | null;
+  reviewedAt?: string | null;
+  reviewedBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WalletSummary {
+  tableReady: boolean;
+  totalWon: number;
+  totalCredited: number;
+  totalWithdrawn: number;
+  totalDebited: number;
+  pendingWithdrawal: number;
+  settledBalance: number;
+  availableBalance: number;
+  transactions: WalletTransaction[];
+  withdrawals: WithdrawalRequest[];
+}
+
 export interface Database {
   meta: {
     regSeq: number;

@@ -9,6 +9,7 @@ import {
   listResults,
   listUsers,
 } from "@/lib/repo";
+import { countPendingWithdrawals } from "@/lib/wallet";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 import { buildUpiUri, generateUpiQrDataUrl } from "@/lib/upi";
 
@@ -27,6 +28,7 @@ export async function GET() {
       allUsers,
       authStatusMap,
       newMessagesCount,
+      pendingWithdrawalsCount,
     ] = await Promise.all([
       getSettings(),
       listExams(),
@@ -37,6 +39,7 @@ export async function GET() {
       listUsers(),
       getAuthUsersStatusMap(),
       countNewContactMessages(),
+      countPendingWithdrawals(),
     ]);
 
     const exams = allExams
@@ -181,6 +184,7 @@ export async function GET() {
       liveExams: allExams.filter((e) => e.status === "LIVE").length,
       publishedExams: allExams.filter((e) => e.resultsPublished).length,
       newMessagesCount,
+      pendingWithdrawalsCount,
       revenueApproved: allRegs
         .filter((r) => r.status === "APPROVED")
         .reduce((sum, r) => sum + r.feeAmount, 0),

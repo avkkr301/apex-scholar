@@ -25,6 +25,7 @@ import {
   Tag,
   Trophy,
   Users,
+  Wallet,
   X,
   XCircle,
   ZoomIn,
@@ -39,6 +40,7 @@ import { AdminResultsTab } from "@/components/admin/AdminResultsTab";
 import { AdminSampleRankingsTab } from "@/components/admin/AdminSampleRankingsTab";
 import { AdminSettingsTab } from "@/components/admin/AdminSettingsTab";
 import { AdminStudentsTab, type AdminStudentRow } from "@/components/admin/AdminStudentsTab";
+import { AdminWalletTab } from "@/components/admin/AdminWalletTab";
 import { formatDateTime, formatINR, getRegistrationStatusMeta } from "@/lib/format";
 import type { Registration, SafeUser, SiteSettings } from "@/lib/types";
 
@@ -67,6 +69,7 @@ interface AdminOverviewData {
     liveExams: number;
     publishedExams: number;
     newMessagesCount?: number;
+    pendingWithdrawalsCount?: number;
     revenueApproved: number;
   };
   exams: AdminExamRow[];
@@ -84,6 +87,7 @@ type AdminTab =
   | "proctor"
   | "results"
   | "sample-rankings"
+  | "wallet"
   | "messages"
   | "settings";
 
@@ -267,6 +271,12 @@ export default function AdminPortalPage() {
     { id: "proctor", label: "Live Proctor", icon: Radio },
     { id: "results", label: "Results & Publish", icon: Award },
     { id: "sample-rankings", label: "Sample Rankings", icon: Trophy },
+    {
+      id: "wallet",
+      label: "Wallet & Payouts",
+      icon: Wallet,
+      badge: data.stats.pendingWithdrawalsCount || undefined,
+    },
     {
       id: "messages",
       label: "Messages",
@@ -730,6 +740,9 @@ export default function AdminPortalPage() {
 
         {/* TAB: SAMPLE RANKINGS (ADMIN-CONTROLLED DEMO LEADERBOARDS) */}
         {tab === "sample-rankings" && <AdminSampleRankingsTab exams={data.exams} />}
+
+        {/* TAB: WALLET & PAYOUTS */}
+        {tab === "wallet" && <AdminWalletTab onChanged={loadData} />}
 
         {/* TAB: MESSAGES */}
         {tab === "messages" && <AdminMessagesTab onCountsChanged={loadData} />}

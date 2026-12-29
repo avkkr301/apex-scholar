@@ -7,6 +7,7 @@ import {
   listResults,
   updateExam,
 } from "@/lib/repo";
+import { creditExamWinners } from "@/lib/wallet";
 import { requireAdmin, jsonNoStore } from "@/lib/auth-guards";
 
 const schema = z.object({
@@ -45,9 +46,19 @@ export async function PATCH(req: Request) {
 
     const allRes = await listResults({ examId: exam.id });
 
+    let creditedWinnersCount = 0;
+    if (parsed.data.published) {
+      try {
+        creditedWinnersCount = await creditExamWinners(exam.id);
+      } catch {
+        // Non-blocking: wallet tables may not be migrated yet
+      }
+    }
+
     return jsonNoStore({
       exam: updated,
       resultCount: allRes.length,
+      creditedWinnersCount,
     });
   } catch (err) {
     return NextResponse.json(

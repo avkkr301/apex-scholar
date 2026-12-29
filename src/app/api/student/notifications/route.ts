@@ -4,11 +4,19 @@ import {
   listRegistrations,
   listResults,
 } from "@/lib/repo";
+import { getUserWalletSummary } from "@/lib/wallet";
 import { requireAuth, jsonNoStore } from "@/lib/auth-guards";
 
 export interface StudentNotification {
   id: string;
-  type: "approved" | "rejected" | "result" | "reply";
+  type:
+    | "approved"
+    | "rejected"
+    | "result"
+    | "reply"
+    | "wallet_credit"
+    | "withdrawal_approved"
+    | "withdrawal_rejected";
   title: string;
   body: string;
   href: string;
@@ -20,11 +28,12 @@ export async function GET() {
   if (error) return error;
 
   try {
-    const [regs, exams, results, tickets] = await Promise.all([
+    const [regs, exams, results, tickets, wallet] = await Promise.all([
       listRegistrations({ userId: session.userId }),
       listExams(),
       listResults({ userId: session.userId }),
       listContactMessagesByUser(session.userId),
+      getUserWalletSummary(session.userId).catch(() => null),
     ]);
 
     const examMap = new Map(exams.map((e) => [e.id, e]));
@@ -79,6 +88,43 @@ export async function GET() {
         href: "/contact",
         timestamp: t.repliedAt ?? t.updatedAt ?? t.createdAt,
       });
+    }
+
+    if (wallet?.tableReady) {
+      for (const tx of wallet.transactions.slice(0, 10)) {
+        if (tx.type !== "CREDIT") continue;
+        items.push({
+          id: `wallet-credit-${tx.id}`,
+          type: "wallet_credit",
+          title: `Wallet Credited — +₹${tx.amount.toLocaleString("en-IN")}`,
+          body: tx.description,
+          href: "/dashboard?tab=wallet",
+          timestamp: tx.createdAt,
+        });
+      }
+      for (const wd of wallet.withdrawals.slice(0, 10)) {
+        if (wd.status === "APPROVED") {
+          items.push({
+            id: `wd-approved-${wd.id}`,
+            type: "withdrawal_approved",
+            title: `Redemption Approved — ₹${wd.amount.toLocaleString("en-IN")}`,
+            body: `Deducted from wallet (${wd.requestNo}) to ${wd.upiId}${wd.payoutUtr ? ` • UTR: ${wd.payoutUtr}` : ""}.`,
+            href: "/dashboard?tab=wallet",
+            timestamp: wd.reviewedAt ?? wd.updatedAt ?? wd.createdAt,
+          });
+        } else if (wd.status === "REJECTED") {
+          items.push({
+            id: `wd-rejected-${wd.id}-${wd.updatedAt}`,
+            type: "withdrawal_rejected",
+            title: `Redemption Rejected — ₹${wd.amount.toLocaleString("en-IN")}`,
+            body: wd.adminNote
+              ? `${wd.requestNo}: ${wd.adminNote} Amount stays in your wallet.`
+              : `${wd.requestNo} was rejected. Your amount stays available in your wallet.`,
+            href: "/dashboard?tab=wallet",
+            timestamp: wd.reviewedAt ?? wd.updatedAt ?? wd.createdAt,
+          });
+        }
+      }
     }
 
     items.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
