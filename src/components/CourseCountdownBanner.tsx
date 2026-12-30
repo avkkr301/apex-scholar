@@ -143,7 +143,7 @@ export function CourseCountdownBanner({
       <div className="pointer-events-none absolute -left-20 top-0 h-40 w-40 rounded-full bg-amber-400/20 blur-3xl" />
       <div className="pointer-events-none absolute -right-20 bottom-0 h-40 w-40 rounded-full bg-[#2B4EFF]/30 blur-3xl" />
 
-      <div className="relative mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
+      <div className="relative mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 sm:px-14 lg:flex-row lg:items-center lg:justify-between lg:px-16">
         <div className="flex min-w-0 items-center gap-4">
           {bannerImageUrl && (
             <div className="relative hidden h-16 w-28 shrink-0 overflow-hidden rounded-xl border border-white/20 bg-[#0B1221] shadow-md sm:block">
@@ -242,7 +242,7 @@ export function CourseCountdownBanner({
 
           <div className="flex items-center gap-2">
             <a
-              href="#courses"
+              href={courseCode ? `/courses/${encodeURIComponent(courseCode.toLowerCase())}` : "#courses"}
               className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2.5 text-xs font-bold text-white transition hover:bg-white/20"
             >
               Details

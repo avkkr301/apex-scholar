@@ -42,6 +42,7 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { ExamDetailsModal } from "@/components/ExamDetailsModal";
 import { LeaderboardPreviewSection } from "@/components/LeaderboardPreviewSection";
 import { CourseCountdownBanner } from "@/components/CourseCountdownBanner";
+import { CourseSpotlightCarousel } from "@/components/CourseSpotlightCarousel";
 
 const PROMO_FILTER_RE =
   /\b(prize|prizes|cash|win|winner|winners|reward|rewards|jackpot|lottery|pool|scholarship\s+cash)\b|₹\s*\d/i;
@@ -61,19 +62,33 @@ async function LandingContent() {
     listSampleLeaderboards(),
   ]);
 
-  // Fetch public visible upcoming/active online courses (gracefully skips if table not migrated yet)
+  // Fetch ALL public visible upcoming/active online courses (gracefully skips if table not migrated yet)
   let publicCourses: Course[] = [];
   try {
     const sb = getSupabaseAdmin();
     await syncDailyCourseClasses(sb);
-    const { data: cRows, error: cErr } = await sb
+    let cRes = await sb
       .from("courses")
       .select("*")
-      .eq("visible_to_students", true)
+      .neq("visible_to_students", false)
       .in("status", ["UPCOMING", "ACTIVE"])
       .order("start_date", { ascending: true, nullsFirst: false })
       .order("created_at", { ascending: false })
-      .limit(6);
+      .limit(24);
+
+    // Safe fallback if optional start_date column isn't migrated yet
+    if (cRes.error && /start_date/i.test(cRes.error.message ?? "")) {
+      cRes = await sb
+        .from("courses")
+        .select("*")
+        .neq("visible_to_students", false)
+        .in("status", ["UPCOMING", "ACTIVE"])
+        .order("created_at", { ascending: false })
+        .limit(24);
+    }
+
+    const cRows = cRes.data;
+    const cErr = cRes.error;
 
     if (!cErr && cRows && cRows.length > 0) {
       const rows = cRows as Record<string, unknown>[];
@@ -108,17 +123,34 @@ async function LandingContent() {
           }
         }
       }
-      publicCourses = rows.map((r) => mapCourse(r, tMap, undefined, activeMap));
+      publicCourses = rows
+        .map((r) => mapCourse(r, tMap, undefined, activeMap))
+        .sort((a, b) => {
+          const aLive = a.activeLiveClassStatus === "LIVE" ? 0 : 1;
+          const bLive = b.activeLiveClassStatus === "LIVE" ? 0 : 1;
+          if (aLive !== bLive) return aLive - bLive;
+          const aUp = a.status === "UPCOMING" ? 0 : 1;
+          const bUp = b.status === "UPCOMING" ? 0 : 1;
+          if (aUp !== bUp) return aUp - bUp;
+          return 0;
+        });
     }
   } catch {
     publicCourses = [];
   }
 
-  const featuredCourse =
-    publicCourses.find((c) => c.activeLiveClassStatus === "LIVE") ??
-    publicCourses.find((c) => c.status === "UPCOMING") ??
-    publicCourses[0] ??
-    null;
+  const spotlightCourses = publicCourses.map((c) => ({
+    id: c.id,
+    courseTitle: sanitizeLandingText(c.title, c.title),
+    courseCode: c.code,
+    subject: c.subject,
+    teacherName: c.teacherName,
+    bannerImageUrl: c.bannerImageUrl,
+    startDate: c.startDate,
+    registrationStartDate: c.registrationStartDate,
+    registrationEndDate: c.registrationEndDate,
+    isLive: c.activeLiveClassStatus === "LIVE",
+  }));
 
   const visibleExams = allExams
     .filter((e) => e.visibleOnLanding && e.status !== "ARCHIVED")
@@ -279,20 +311,9 @@ async function LandingContent() {
 
       <Navbar siteName={settings.siteName} transparent />
 
-      {/* TOP UPCOMING ONLINE COURSE COUNTDOWN HIGHLIGHT */}
-      {featuredCourse && (
-        <CourseCountdownBanner
-          variant="spotlight"
-          courseTitle={sanitizeLandingText(featuredCourse.title, featuredCourse.title)}
-          courseCode={featuredCourse.code}
-          subject={featuredCourse.subject}
-          teacherName={featuredCourse.teacherName}
-          bannerImageUrl={featuredCourse.bannerImageUrl}
-          startDate={featuredCourse.startDate}
-          registrationStartDate={featuredCourse.registrationStartDate}
-          registrationEndDate={featuredCourse.registrationEndDate}
-          isLive={featuredCourse.activeLiveClassStatus === "LIVE"}
-        />
+      {/* TOP UPCOMING ONLINE COURSES AUTO-SCROLLING CAROUSEL */}
+      {spotlightCourses.length > 0 && (
+        <CourseSpotlightCarousel courses={spotlightCourses} intervalMs={5000} />
       )}
 
       {/* HERO SECTION */}
