@@ -8,7 +8,7 @@ import {
 import { jsonNoStore, requireTeacher } from "@/lib/auth-guards";
 
 const postAnnouncementSchema = z.object({
-  title: z.string().trim().min(2, "Announcement title is required.").max(120),
+  title: z.string().trim().min(2, "Announcement title is required."),
   message: z.string().trim().min(2, "Announcement message is required."),
   pinned: z.boolean().optional().default(true),
 });

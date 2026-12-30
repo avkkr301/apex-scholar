@@ -4,8 +4,8 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { jsonNoStore, requireAdmin } from "@/lib/auth-guards";
 
 const schema = z.object({
-  title: z.string().trim().min(3, "Enter a short title.").max(120),
-  message: z.string().trim().min(5, "Enter announcement message.").max(500),
+  title: z.string().trim().min(3, "Enter a short title."),
+  message: z.string().trim().min(5, "Enter announcement message."),
   href: z.string().trim().max(200).optional().default("/dashboard"),
   targetCourseId: z.string().uuid().optional().nullable(),
 });

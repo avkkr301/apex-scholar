@@ -6,9 +6,9 @@ import type { CourseResource } from "@/lib/types";
 
 const createSchema = z.object({
   kind: z.enum(["REPLAY", "NOTES"]),
-  title: z.string().trim().min(2, "Enter a title.").max(140),
-  url: z.string().trim().url("Enter a valid https:// URL.").max(1000),
-  notes: z.string().trim().max(500).optional().default(""),
+  title: z.string().trim().min(2, "Enter a title."),
+  url: z.string().trim().url("Enter a valid https:// URL.").max(2000),
+  notes: z.string().trim().optional().default(""),
   isFreePreview: z.boolean().optional().default(false),
   liveClassId: z.string().uuid().optional().nullable(),
 });

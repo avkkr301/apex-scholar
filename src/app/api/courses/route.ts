@@ -24,9 +24,9 @@ function parseCourseDate(raw?: string | null): string | null {
 }
 
 const createCourseSchema = z.object({
-  title: z.string().trim().min(3, "Course title is required.").max(140),
-  code: z.string().trim().max(24).optional().default(""),
-  subject: z.string().trim().min(2).max(80).default("General Studies"),
+  title: z.string().trim().min(3, "Course title is required."),
+  code: z.string().trim().max(40).optional().default(""),
+  subject: z.string().trim().min(2).default("General Studies"),
   description: z.string().trim().optional().default(""),
   announcement: z.string().trim().optional().default(""),
   teacherId: z.string().uuid().optional().nullable(),

@@ -27,8 +27,8 @@ function normalizeDailyTime(raw: string): string {
 }
 
 const patchCourseSchema = z.object({
-  title: z.string().trim().min(3).max(140).optional(),
-  subject: z.string().trim().min(2).max(80).optional(),
+  title: z.string().trim().min(3).optional(),
+  subject: z.string().trim().min(2).optional(),
   description: z.string().trim().optional().nullable(),
   announcement: z.string().trim().optional().nullable(),
   teacherId: z.string().uuid().optional().nullable(),
