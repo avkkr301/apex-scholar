@@ -34,6 +34,7 @@ import { formatDateTime, formatINR } from "@/lib/format";
 import { compressScreenshot } from "@/lib/image-compress";
 import { DAY_SHORT_LABELS, formatTime12h } from "@/lib/live-class-format";
 import { EndClassConfirmModal } from "@/components/live/EndClassConfirmModal";
+import { ConfirmDialog, type ConfirmDialogState } from "@/components/ConfirmDialog";
 import { CourseResourcesModal } from "@/components/live/CourseResourcesModal";
 import { AdminBroadcastCard } from "@/components/admin/AdminBroadcastCard";
 import { AdminCourseAnalyticsPanel } from "@/components/admin/AdminCourseAnalyticsPanel";
@@ -107,6 +108,7 @@ export function AdminLiveClassesTab() {
   const [workspaceCourse, setWorkspaceCourse] = useState<Course | null>(null);
   const [endTarget, setEndTarget] = useState<LiveClass | null>(null);
   const [endingClass, setEndingClass] = useState(false);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [courseForm, setCourseForm] = useState({
     title: "",
     code: "",
@@ -406,18 +408,28 @@ export function AdminLiveClassesTab() {
     }
   };
 
-  const deleteCourse = async (course: Course) => {
-    if (!window.confirm(`Delete course "${course.title}" and its announcements?`)) return;
-    setBusyId(course.id);
-    try {
-      const res = await fetch(`/api/courses/${course.id}`, { method: "DELETE" });
-      if (res.ok) {
-        setCourses((prev) => prev.filter((c) => c.id !== course.id));
-        setToast({ type: "ok", text: `Deleted course "${course.title}".` });
-      }
-    } finally {
-      setBusyId(null);
-    }
+  const deleteCourse = (course: Course) => {
+    setConfirmDialog({
+      title: "Delete Course & Announcements?",
+      message: `Are you sure you want to permanently delete "${course.title}" (${course.code}) and all of its announcements? This action cannot be undone.`,
+      confirmLabel: "Delete Course",
+      tone: "danger",
+      onConfirm: async () => {
+        setBusyId(course.id);
+        try {
+          const res = await fetch(`/api/courses/${course.id}`, { method: "DELETE" });
+          if (res.ok) {
+            setCourses((prev) => prev.filter((c) => c.id !== course.id));
+            setToast({ type: "ok", text: `Deleted course "${course.title}".` });
+          } else {
+            const j = await res.json().catch(() => ({}));
+            setToast({ type: "err", text: j.error ?? "Failed to delete course." });
+          }
+        } finally {
+          setBusyId(null);
+        }
+      },
+    });
   };
 
   const submitAnnouncement = async (e: React.FormEvent) => {
@@ -523,19 +535,29 @@ export function AdminLiveClassesTab() {
     }
   };
 
-  const deleteTeacher = async (t: AdminTeacherRow) => {
-    if (!window.confirm(`Delete teacher account "${t.name}" (${t.email})?`)) return;
-    setBusyId(t.id);
-    try {
-      const res = await fetch(`/api/admin/teachers/${t.id}`, { method: "DELETE" });
-      if (res.ok) {
-        setTeachers((prev) => prev.filter((r) => r.id !== t.id));
-        await loadData(true);
-        setToast({ type: "ok", text: `Deleted teacher ${t.name}.` });
-      }
-    } finally {
-      setBusyId(null);
-    }
+  const deleteTeacher = (t: AdminTeacherRow) => {
+    setConfirmDialog({
+      title: "Delete Teacher Account?",
+      message: `Permanently delete faculty account "${t.name}" (${t.email})? They will immediately lose access to the Teacher Portal.`,
+      confirmLabel: "Delete Teacher",
+      tone: "danger",
+      onConfirm: async () => {
+        setBusyId(t.id);
+        try {
+          const res = await fetch(`/api/admin/teachers/${t.id}`, { method: "DELETE" });
+          if (res.ok) {
+            setTeachers((prev) => prev.filter((r) => r.id !== t.id));
+            void loadData(true);
+            setToast({ type: "ok", text: `Deleted teacher ${t.name}.` });
+          } else {
+            const j = await res.json().catch(() => ({}));
+            setToast({ type: "err", text: j.error ?? "Failed to delete teacher." });
+          }
+        } finally {
+          setBusyId(null);
+        }
+      },
+    });
   };
 
   const handleCreateClass = async (e: React.FormEvent) => {
@@ -629,18 +651,29 @@ export function AdminLiveClassesTab() {
     }
   };
 
-  const deleteClass = async (cls: LiveClass) => {
-    if (!window.confirm(`Delete class "${cls.title}"?`)) return;
-    setBusyId(cls.id);
-    try {
-      const res = await fetch(`/api/live-classes/${cls.id}`, { method: "DELETE" });
-      if (res.ok) {
-        setClasses((prev) => prev.filter((c) => c.id !== cls.id));
-        await loadData(true);
-      }
-    } finally {
-      setBusyId(null);
-    }
+  const deleteClass = (cls: LiveClass) => {
+    setConfirmDialog({
+      title: "Delete Live Class?",
+      message: `Are you sure you want to permanently delete "${cls.title}" (${cls.roomCode})? Attendance records for this session will also be removed.`,
+      confirmLabel: "Delete Live Class",
+      tone: "danger",
+      onConfirm: async () => {
+        setBusyId(cls.id);
+        try {
+          const res = await fetch(`/api/live-classes/${cls.id}`, { method: "DELETE" });
+          if (res.ok) {
+            setClasses((prev) => prev.filter((c) => c.id !== cls.id));
+            setToast({ type: "ok", text: `Deleted "${cls.title}".` });
+            void loadData(true);
+          } else {
+            const j = await res.json().catch(() => ({}));
+            setToast({ type: "err", text: j.error ?? "Failed to delete live class." });
+          }
+        } finally {
+          setBusyId(null);
+        }
+      },
+    });
   };
 
   const copyLink = (id: string) => {
@@ -806,23 +839,35 @@ export function AdminLiveClassesTab() {
                     <button
                       type="button"
                       disabled={busyId === req.id}
-                      onClick={async () => {
-                        const note = window.prompt("Optional rejection reason for teacher:", "") ?? "";
-                        setBusyId(req.id);
-                        try {
-                          const res = await fetch(`/api/admin/schedule-requests/${req.id}`, {
-                            method: "PATCH",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ status: "REJECTED", adminNote: note }),
-                          });
-                          if (res.ok) {
-                            setToast({ type: "ok", text: `Rejected schedule change for "${req.courseTitle}".` });
-                            await loadData(true);
-                          }
-                        } finally {
-                          setBusyId(null);
-                        }
-                      }}
+                      onClick={() =>
+                        setConfirmDialog({
+                          title: "Reject Schedule Change?",
+                          message: `Decline the requested timing change for "${req.courseTitle}" by ${req.teacherName}.`,
+                          confirmLabel: "Reject Request",
+                          tone: "warning",
+                          inputLabel: "Optional Note for Teacher",
+                          inputPlaceholder: "e.g., Students prefer the current 7:00 PM IST slot.",
+                          onConfirm: async (note) => {
+                            setBusyId(req.id);
+                            try {
+                              const res = await fetch(`/api/admin/schedule-requests/${req.id}`, {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ status: "REJECTED", adminNote: note }),
+                              });
+                              if (res.ok) {
+                                setToast({
+                                  type: "ok",
+                                  text: `Rejected schedule change for "${req.courseTitle}".`,
+                                });
+                                void loadData(true);
+                              }
+                            } finally {
+                              setBusyId(null);
+                            }
+                          },
+                        })
+                      }
                       className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
                     >
                       Reject
@@ -2229,6 +2274,12 @@ export function AdminLiveClassesTab() {
             setEndTarget(null);
           }
         }}
+      />
+
+      {/* Professional Confirmation Dialog (replaces browser alert/confirm/prompt) */}
+      <ConfirmDialog
+        dialog={confirmDialog}
+        onClose={() => setConfirmDialog(null)}
       />
 
       {/* Course Syllabus, Homework & Q&A Workspace */}

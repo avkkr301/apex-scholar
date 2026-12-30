@@ -37,6 +37,7 @@ import {
   getNextDailyOccurrenceMs,
 } from "@/components/teacher/NextClassCountdown";
 import { EndClassConfirmModal } from "@/components/live/EndClassConfirmModal";
+import { ConfirmDialog, type ConfirmDialogState } from "@/components/ConfirmDialog";
 import { CourseResourcesModal } from "@/components/live/CourseResourcesModal";
 import { CourseCurriculumModal } from "@/components/live/CourseCurriculumModal";
 import { AttendanceMatrixCard } from "@/components/teacher/AttendanceMatrixCard";
@@ -115,6 +116,7 @@ export default function TeacherPortalPage() {
     onConfirm: () => Promise<void>;
   } | null>(null);
   const [endingClass, setEndingClass] = useState(false);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
   // Create class modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -465,16 +467,23 @@ export default function TeacherPortalPage() {
     }
   };
 
-  const deleteAnnouncement = async (courseId: string, annId: string) => {
-    if (!window.confirm("Remove this announcement?")) return;
-    const res = await fetch(
-      `/api/courses/${courseId}/announcements?announcementId=${encodeURIComponent(annId)}`,
-      { method: "DELETE" }
-    );
-    if (res.ok) {
-      setToast({ type: "ok", text: "Announcement removed." });
-      await loadAll(true);
-    }
+  const deleteAnnouncement = (courseId: string, annId: string) => {
+    setConfirmDialog({
+      title: "Remove Announcement?",
+      message: "This announcement will be permanently deleted from the course feed and hidden from students.",
+      confirmLabel: "Remove Announcement",
+      tone: "danger",
+      onConfirm: async () => {
+        const res = await fetch(
+          `/api/courses/${courseId}/announcements?announcementId=${encodeURIComponent(annId)}`,
+          { method: "DELETE" }
+        );
+        if (res.ok) {
+          setToast({ type: "ok", text: "Announcement removed." });
+          void loadAll(true);
+        }
+      },
+    });
   };
 
   const openEditTiming = (c: Course) => {
@@ -598,18 +607,28 @@ export default function TeacherPortalPage() {
     }
   };
 
-  const deleteClass = async (cls: LiveClass) => {
-    if (!window.confirm(`Delete live class "${cls.title}"?`)) return;
-    setBusyId(cls.id);
-    try {
-      const res = await fetch(`/api/live-classes/${cls.id}`, { method: "DELETE" });
-      if (res.ok) {
-        setClasses((prev) => prev.filter((c) => c.id !== cls.id));
-        setToast({ type: "ok", text: "Class deleted." });
-      }
-    } finally {
-      setBusyId(null);
-    }
+  const deleteClass = (cls: LiveClass) => {
+    setConfirmDialog({
+      title: "Delete Live Class?",
+      message: `Are you sure you want to permanently delete "${cls.title}" (${cls.roomCode})? Attendance records for this session will also be removed.`,
+      confirmLabel: "Delete Live Class",
+      tone: "danger",
+      onConfirm: async () => {
+        setBusyId(cls.id);
+        try {
+          const res = await fetch(`/api/live-classes/${cls.id}`, { method: "DELETE" });
+          if (res.ok) {
+            setClasses((prev) => prev.filter((c) => c.id !== cls.id));
+            setToast({ type: "ok", text: `Deleted "${cls.title}".` });
+          } else {
+            const j = await res.json().catch(() => ({}));
+            setToast({ type: "err", text: j.error ?? "Failed to delete live class." });
+          }
+        } finally {
+          setBusyId(null);
+        }
+      },
+    });
   };
 
   const openAttendance = async (cls: LiveClass) => {
@@ -2039,6 +2058,12 @@ export default function TeacherPortalPage() {
         onConfirm={() => {
           endTarget?.onConfirm();
         }}
+      />
+
+      {/* Professional Confirmation Dialog (replaces browser alert/confirm) */}
+      <ConfirmDialog
+        dialog={confirmDialog}
+        onClose={() => setConfirmDialog(null)}
       />
 
       {/* Course Syllabus, Homework & Q&A Workspace */}
