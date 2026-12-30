@@ -17,7 +17,7 @@ interface NavbarProps {
 
 let cachedNavUser: { value: NavbarUser | null; expiresAt: number } | null = null;
 let inflightNavUser: Promise<NavbarUser | null> | null = null;
-const NAV_USER_TTL_MS = 15_000;
+const NAV_USER_TTL_MS = 60_000;
 
 export function clearAuthCache() {
   cachedNavUser = null;

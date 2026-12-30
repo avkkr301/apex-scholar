@@ -64,7 +64,17 @@ const DEFAULT_SETTINGS: SiteSettings = {
   updatedAt: new Date().toISOString(),
 };
 
+let _settingsCache: { value: SiteSettings; expiresAt: number } | null = null;
+const SETTINGS_CACHE_TTL_MS = 30_000;
+
+export function clearSettingsCache(): void {
+  _settingsCache = null;
+}
+
 export async function getSettings(): Promise<SiteSettings> {
+  if (_settingsCache && _settingsCache.expiresAt > Date.now()) {
+    return _settingsCache.value;
+  }
   const sb = getSupabaseAdmin();
   const { data, error } = await sb
     .from("site_settings")
@@ -72,7 +82,9 @@ export async function getSettings(): Promise<SiteSettings> {
     .eq("id", 1)
     .maybeSingle();
   if (error) throw new Error(error.message);
-  return data ? mapSettings(data) : DEFAULT_SETTINGS;
+  const value = data ? mapSettings(data) : DEFAULT_SETTINGS;
+  _settingsCache = { value, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
+  return value;
 }
 
 export async function updateSettings(patch: Partial<SiteSettings>): Promise<SiteSettings> {
@@ -140,7 +152,9 @@ export async function updateSettings(patch: Partial<SiteSettings>): Promise<Site
     error = retry.error;
   }
   if (error) throw new Error(error.message);
-  return mapSettings(data);
+  const mapped = mapSettings(data);
+  _settingsCache = { value: mapped, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
+  return mapped;
 }
 
 export async function getUserById(id: string): Promise<SafeUser | null> {

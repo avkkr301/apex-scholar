@@ -25,7 +25,7 @@ import {
   Zap,
 } from "lucide-react";
 import { getSupabaseAdmin } from "@/lib/supabase";
-import { mapCourse, syncDailyCourseClasses } from "@/lib/live-classes";
+import { mapCourse } from "@/lib/live-classes";
 import { DAY_SHORT_LABELS, formatTime12h } from "@/lib/live-class-format";
 import type { Course, LiveClassStatus } from "@/lib/types";
 import {
@@ -44,6 +44,9 @@ import { LeaderboardPreviewSection } from "@/components/LeaderboardPreviewSectio
 import { CourseCountdownBanner } from "@/components/CourseCountdownBanner";
 import { CourseSpotlightCarousel } from "@/components/CourseSpotlightCarousel";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 const PROMO_FILTER_RE =
   /\b(prize|prizes|cash|win|winner|winners|reward|rewards|jackpot|lottery|pool|scholarship\s+cash)\b|₹\s*\d/i;
 
@@ -54,90 +57,98 @@ function sanitizeLandingText(raw: string | undefined, fallback: string): string 
   return trimmed;
 }
 
-async function LandingContent() {
-  await connection();
-  const [settings, allExams, allSampleLeaderboards] = await Promise.all([
-    getSettings(),
-    listExams(),
-    listSampleLeaderboards(),
-  ]);
-
-  // Fetch ALL public visible upcoming/active online courses (gracefully skips if table not migrated yet)
-  let publicCourses: Course[] = [];
+async function fetchPublicCoursesForLanding(): Promise<Course[]> {
   try {
     const sb = getSupabaseAdmin();
-    await syncDailyCourseClasses(sb);
     let cRes = await sb
       .from("courses")
-      .select("*")
-      .neq("visible_to_students", false)
+      .select("id, code, title, subject, description, announcement, teacher_id, daily_auto_start_enabled, daily_start_time, duration_minutes, active_days, max_students, fee, banner_image_url, start_date, registration_start_date, registration_end_date, status, visible_to_students, created_at, updated_at")
+      .or("visible_to_students.is.true,visible_to_students.is.null")
       .in("status", ["UPCOMING", "ACTIVE"])
       .order("start_date", { ascending: true, nullsFirst: false })
       .order("created_at", { ascending: false })
       .limit(24);
 
-    // Safe fallback if optional start_date column isn't migrated yet
     if (cRes.error && /start_date/i.test(cRes.error.message ?? "")) {
       cRes = await sb
         .from("courses")
         .select("*")
-        .neq("visible_to_students", false)
+        .or("visible_to_students.is.true,visible_to_students.is.null")
         .in("status", ["UPCOMING", "ACTIVE"])
         .order("created_at", { ascending: false })
         .limit(24);
     }
 
-    const cRows = cRes.data;
-    const cErr = cRes.error;
-
-    if (!cErr && cRows && cRows.length > 0) {
-      const rows = cRows as Record<string, unknown>[];
-      const tIds = Array.from(
-        new Set(rows.map((r) => (r.teacher_id ? String(r.teacher_id) : "")).filter(Boolean))
-      );
-      const tMap = new Map<string, { name: string; subjectSpecialty?: string; qualification?: string }>();
-      if (tIds.length > 0) {
-        const { data: tRows } = await sb
-          .from("profiles")
-          .select("id, name, subject_specialty, qualification")
-          .in("id", tIds);
-        for (const t of tRows ?? []) {
-          tMap.set(String(t.id), {
-            name: String(t.name ?? "Faculty"),
-            subjectSpecialty: t.subject_specialty ? String(t.subject_specialty) : undefined,
-            qualification: t.qualification ? String(t.qualification) : undefined,
-          });
-        }
-      }
-      const cIds = rows.map((r) => String(r.id));
-      const activeMap = new Map<string, { id: string; status: LiveClassStatus }>();
-      if (cIds.length > 0) {
-        const { data: liveRows } = await sb
-          .from("live_classes")
-          .select("id, course_id, status")
-          .in("course_id", cIds)
-          .eq("status", "LIVE");
-        for (const lr of liveRows ?? []) {
-          if (lr.course_id) {
-            activeMap.set(String(lr.course_id), { id: String(lr.id), status: "LIVE" });
-          }
-        }
-      }
-      publicCourses = rows
-        .map((r) => mapCourse(r, tMap, undefined, activeMap))
-        .sort((a, b) => {
-          const aLive = a.activeLiveClassStatus === "LIVE" ? 0 : 1;
-          const bLive = b.activeLiveClassStatus === "LIVE" ? 0 : 1;
-          if (aLive !== bLive) return aLive - bLive;
-          const aUp = a.status === "UPCOMING" ? 0 : 1;
-          const bUp = b.status === "UPCOMING" ? 0 : 1;
-          if (aUp !== bUp) return aUp - bUp;
-          return 0;
-        });
+    if (cRes.error || !cRes.data || cRes.data.length === 0) {
+      if (cRes.error) console.error("[landing] courses query error:", cRes.error.message);
+      return [];
     }
-  } catch {
-    publicCourses = [];
+
+    const rows = cRes.data as Record<string, unknown>[];
+    const tIds = Array.from(
+      new Set(rows.map((r) => (r.teacher_id ? String(r.teacher_id) : "")).filter(Boolean))
+    );
+    const cIds = rows.map((r) => String(r.id));
+
+    // Fetch teacher profiles & live statuses in PARALLEL (cuts 1 full network RTT!)
+    const [tRes, liveRes] = await Promise.all([
+      tIds.length > 0
+        ? sb
+            .from("profiles")
+            .select("id, name, subject_specialty, qualification")
+            .in("id", tIds)
+        : Promise.resolve({ data: [] as Record<string, unknown>[] }),
+      cIds.length > 0
+        ? sb
+            .from("live_classes")
+            .select("id, course_id, status")
+            .in("course_id", cIds)
+            .eq("status", "LIVE")
+        : Promise.resolve({ data: [] as Record<string, unknown>[] }),
+    ]);
+
+    const tMap = new Map<string, { name: string; subjectSpecialty?: string; qualification?: string }>();
+    for (const t of (tRes.data ?? []) as Record<string, unknown>[]) {
+      tMap.set(String(t.id), {
+        name: String(t.name ?? "Faculty"),
+        subjectSpecialty: t.subject_specialty ? String(t.subject_specialty) : undefined,
+        qualification: t.qualification ? String(t.qualification) : undefined,
+      });
+    }
+
+    const activeMap = new Map<string, { id: string; status: LiveClassStatus }>();
+    for (const lr of (liveRes.data ?? []) as Record<string, unknown>[]) {
+      if (lr.course_id) {
+        activeMap.set(String(lr.course_id), { id: String(lr.id), status: "LIVE" });
+      }
+    }
+
+    return rows
+      .map((r) => mapCourse(r, tMap, undefined, activeMap))
+      .sort((a, b) => {
+        const aLive = a.activeLiveClassStatus === "LIVE" ? 0 : 1;
+        const bLive = b.activeLiveClassStatus === "LIVE" ? 0 : 1;
+        if (aLive !== bLive) return aLive - bLive;
+        const aUp = a.status === "UPCOMING" ? 0 : 1;
+        const bUp = b.status === "UPCOMING" ? 0 : 1;
+        if (aUp !== bUp) return aUp - bUp;
+        return 0;
+      });
+  } catch (err) {
+    console.error("[landing] fetchPublicCourses failed:", err);
+    return [];
   }
+}
+
+async function LandingContent() {
+  await connection();
+  // ALL top-level landing data fetched in ONE single parallel batch (no blocking auto-start writes!)
+  const [settings, allExams, allSampleLeaderboards, publicCourses] = await Promise.all([
+    getSettings(),
+    listExams(),
+    listSampleLeaderboards(),
+    fetchPublicCoursesForLanding(),
+  ]);
 
   const spotlightCourses = publicCourses.map((c) => ({
     id: c.id,
@@ -478,7 +489,7 @@ async function LandingContent() {
             <div>
               <p className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-600">
                 <Video className="h-3.5 w-3.5" />
-                Live Interactive Batches
+                Live Interactive Batches ({publicCourses.length})
               </p>
               <h2 className="mt-1 text-3xl font-extrabold tracking-tight text-[#0B1221] sm:text-4xl">
                 Upcoming Online Live Courses
@@ -529,6 +540,8 @@ async function LandingContent() {
                       <img
                         src={course.bannerImageUrl}
                         alt={course.title}
+                        loading="lazy"
+                        decoding="async"
                         className="relative z-10 h-full w-full object-contain p-2 drop-shadow-md transition duration-300 group-hover:scale-[1.02]"
                       />
                     </div>

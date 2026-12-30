@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { CourseCountdownBanner } from "./CourseCountdownBanner";
 
@@ -19,79 +19,144 @@ export interface SpotlightCourseItem {
 
 export function CourseSpotlightCarousel({
   courses,
-  intervalMs = 5000,
+  intervalMs = 5500,
 }: {
   courses: SpotlightCourseItem[];
   intervalMs?: number;
 }) {
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [tickKey, setTickKey] = useState(0);
+  const touchStartX = useRef<number | null>(null);
 
   const count = courses.length;
-  const safeIndex = count > 0 ? index % count : 0;
+  const safeIndex = count > 0 ? ((index % count) + count) % count : 0;
+
+  const goTo = useCallback(
+    (next: number) => {
+      if (count <= 1) return;
+      setIndex(((next % count) + count) % count);
+      setTickKey((k) => k + 1);
+    },
+    [count]
+  );
+
+  const nextSlide = useCallback(() => goTo(safeIndex + 1), [goTo, safeIndex]);
+  const prevSlide = useCallback(() => goTo(safeIndex - 1), [goTo, safeIndex]);
 
   useEffect(() => {
     if (count <= 1 || paused) return;
     const id = window.setInterval(() => {
       setIndex((cur) => (cur + 1) % count);
+      setTickKey((k) => k + 1);
     }, intervalMs);
     return () => window.clearInterval(id);
-  }, [count, paused, intervalMs]);
+  }, [count, paused, intervalMs, tickKey]);
 
   if (count === 0) return null;
 
-  const current = courses[safeIndex]!;
-
   return (
     <div
-      className="relative"
+      className="relative overflow-hidden bg-[#0F172A]"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
+      onTouchStart={(e) => {
+        touchStartX.current = e.touches[0]?.clientX ?? null;
+        setPaused(true);
+      }}
+      onTouchEnd={(e) => {
+        const startX = touchStartX.current;
+        const endX = e.changedTouches[0]?.clientX ?? null;
+        touchStartX.current = null;
+        setPaused(false);
+        if (startX === null || endX === null) return;
+        const delta = startX - endX;
+        if (Math.abs(delta) > 45) {
+          if (delta > 0) nextSlide();
+          else prevSlide();
+        }
+      }}
+      aria-roledescription="carousel"
+      aria-label="Upcoming live courses spotlight"
     >
-      <div key={current.id} className="transition-opacity duration-300">
-        <CourseCountdownBanner
-          variant="spotlight"
-          courseTitle={current.courseTitle}
-          courseCode={current.courseCode}
-          subject={current.subject}
-          teacherName={current.teacherName}
-          bannerImageUrl={current.bannerImageUrl}
-          startDate={current.startDate}
-          registrationStartDate={current.registrationStartDate}
-          registrationEndDate={current.registrationEndDate}
-          isLive={current.isLive}
-        />
+      {/* Inline keyframes for the smooth auto-advance progress bar */}
+      {count > 1 && (
+        <style>{`
+          @keyframes apexCarouselProgress {
+            from { transform: scaleX(0); }
+            to { transform: scaleX(1); }
+          }
+        `}</style>
+      )}
+
+      {/* Smooth Horizontal Sliding Track */}
+      <div
+        className="flex will-change-transform transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+        style={{ transform: `translate3d(-${safeIndex * 100}%, 0, 0)` }}
+      >
+        {courses.map((course, idx) => (
+          <div
+            key={course.id}
+            className="w-full min-w-full shrink-0"
+            aria-hidden={idx !== safeIndex}
+          >
+            <CourseCountdownBanner
+              variant="spotlight"
+              courseTitle={course.courseTitle}
+              courseCode={course.courseCode}
+              subject={course.subject}
+              teacherName={course.teacherName}
+              bannerImageUrl={course.bannerImageUrl}
+              startDate={course.startDate}
+              registrationStartDate={course.registrationStartDate}
+              registrationEndDate={course.registrationEndDate}
+              isLive={course.isLive}
+            />
+          </div>
+        ))}
       </div>
 
       {count > 1 && (
         <>
-          {/* Prev / Next buttons */}
+          {/* Desktop Floating Arrows */}
           <button
             type="button"
-            onClick={() => setIndex((cur) => (cur - 1 + count) % count)}
+            onClick={prevSlide}
             aria-label="Previous course announcement"
-            className="absolute top-1/2 left-2 z-20 hidden h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-[#0B1221]/80 text-white shadow-md backdrop-blur transition hover:bg-[#2B4EFF] sm:flex"
+            className="absolute top-1/2 left-2.5 z-20 hidden h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-[#060B18]/75 text-white shadow-lg backdrop-blur-md transition duration-200 hover:scale-105 hover:border-amber-400/60 hover:bg-[#2B4EFF] sm:flex"
           >
-            <ChevronLeft className="h-4 w-4" />
+            <ChevronLeft className="h-4.5 w-4.5" />
           </button>
           <button
             type="button"
-            onClick={() => setIndex((cur) => (cur + 1) % count)}
+            onClick={nextSlide}
             aria-label="Next course announcement"
-            className="absolute top-1/2 right-2 z-20 hidden h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-[#0B1221]/80 text-white shadow-md backdrop-blur transition hover:bg-[#2B4EFF] sm:flex"
+            className="absolute top-1/2 right-2.5 z-20 hidden h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-[#060B18]/75 text-white shadow-lg backdrop-blur-md transition duration-200 hover:scale-105 hover:border-amber-400/60 hover:bg-[#2B4EFF] sm:flex"
           >
-            <ChevronRight className="h-4 w-4" />
+            <ChevronRight className="h-4.5 w-4.5" />
           </button>
 
-          {/* Compact bottom carousel bar with dots + mobile controls + slide counter */}
-          <div className="flex items-center justify-center gap-3 border-b border-amber-400/20 bg-[#0B1221] px-4 py-1.5 text-[10px] font-bold text-slate-300">
+          {/* Animated Progress Bar */}
+          <div className="h-[2px] w-full overflow-hidden bg-white/10">
+            <div
+              key={tickKey}
+              className="h-full w-full origin-left bg-gradient-to-r from-amber-400 via-yellow-300 to-[#2B4EFF]"
+              style={{
+                animation: `apexCarouselProgress ${intervalMs}ms linear forwards`,
+                animationPlayState: paused ? "paused" : "running",
+              }}
+            />
+          </div>
+
+          {/* Sleek Controls Strip (Dots + Counter + Mobile Arrows) */}
+          <div className="flex items-center justify-center gap-3 border-b border-amber-400/20 bg-[#0B1221]/95 px-4 py-1.5 text-[10px] font-bold text-slate-300">
             <button
               type="button"
-              onClick={() => setIndex((cur) => (cur - 1 + count) % count)}
+              onClick={prevSlide}
               aria-label="Previous course"
-              className="rounded p-0.5 text-slate-300 hover:bg-white/10 hover:text-white sm:hidden"
+              className="rounded-md p-1 text-slate-300 transition hover:bg-white/10 hover:text-white sm:hidden"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
@@ -101,11 +166,12 @@ export function CourseSpotlightCarousel({
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => setIndex(idx)}
+                  onClick={() => goTo(idx)}
                   aria-label={`Show ${c.courseTitle}`}
-                  className={`h-1.5 rounded-full transition-all ${
+                  aria-current={idx === safeIndex ? "true" : undefined}
+                  className={`h-1.5 rounded-full transition-all duration-300 ease-out ${
                     idx === safeIndex
-                      ? "w-6 bg-amber-400"
+                      ? "w-7 bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.65)]"
                       : "w-1.5 bg-white/30 hover:bg-white/60"
                   }`}
                 />
@@ -118,9 +184,9 @@ export function CourseSpotlightCarousel({
 
             <button
               type="button"
-              onClick={() => setIndex((cur) => (cur + 1) % count)}
+              onClick={nextSlide}
               aria-label="Next course"
-              className="rounded p-0.5 text-slate-300 hover:bg-white/10 hover:text-white sm:hidden"
+              className="rounded-md p-1 text-slate-300 transition hover:bg-white/10 hover:text-white sm:hidden"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>

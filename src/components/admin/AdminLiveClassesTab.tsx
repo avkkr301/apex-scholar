@@ -36,6 +36,8 @@ import { DAY_SHORT_LABELS, formatTime12h } from "@/lib/live-class-format";
 import { EndClassConfirmModal } from "@/components/live/EndClassConfirmModal";
 import { CourseResourcesModal } from "@/components/live/CourseResourcesModal";
 import { AdminBroadcastCard } from "@/components/admin/AdminBroadcastCard";
+import { AdminCourseAnalyticsPanel } from "@/components/admin/AdminCourseAnalyticsPanel";
+import { CourseCurriculumModal } from "@/components/live/CourseCurriculumModal";
 import type { Course, CourseEnrollment, CourseStatus, LiveClass } from "@/lib/types";
 
 export function AdminLiveClassesTab() {
@@ -82,6 +84,7 @@ export function AdminLiveClassesTab() {
   const [courseModalError, setCourseModalError] = useState<string | null>(null);
   const [uploadingBanner, setUploadingBanner] = useState(false);
   const [resourcesCourse, setResourcesCourse] = useState<Course | null>(null);
+  const [workspaceCourse, setWorkspaceCourse] = useState<Course | null>(null);
   const [endTarget, setEndTarget] = useState<LiveClass | null>(null);
   const [endingClass, setEndingClass] = useState(false);
   const [courseForm, setCourseForm] = useState({
@@ -616,6 +619,9 @@ export function AdminLiveClassesTab() {
         </div>
       )}
 
+      {/* Course & Teacher Control Tower + Revenue + Scorecard */}
+      <AdminCourseAnalyticsPanel />
+
       {/* One-Click In-App Announcement Blast */}
       <AdminBroadcastCard courses={courses} />
 
@@ -826,6 +832,14 @@ export function AdminLiveClassesTab() {
                           title="Post course announcement"
                         >
                           <Megaphone className="h-3.5 w-3.5" /> Announce
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setWorkspaceCourse(c)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                          title="Syllabus, homework & Q&A doubts"
+                        >
+                          <BookOpen className="h-3.5 w-3.5" /> LMS
                         </button>
                         <button
                           type="button"
@@ -2050,6 +2064,17 @@ export function AdminLiveClassesTab() {
           }
         }}
       />
+
+      {/* Course Syllabus, Homework & Q&A Workspace */}
+      {workspaceCourse && (
+        <CourseCurriculumModal
+          open={Boolean(workspaceCourse)}
+          courseId={workspaceCourse.id}
+          courseTitle={workspaceCourse.title}
+          canManage={true}
+          onClose={() => setWorkspaceCourse(null)}
+        />
+      )}
 
       {/* Course Replays & Daily PDF Notes Manager */}
       {resourcesCourse && (

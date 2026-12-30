@@ -1734,5 +1734,127 @@ CREATE POLICY "student_broadcasts_admin_all"
 GRANT ALL ON TABLE public.student_broadcasts TO service_role;
 
 -- ============================================================================
+-- COURSE LMS: SYLLABUS TRACKER, HOMEWORK, DOUBT FORUM & CLASS RATINGS
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.course_modules (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  course_id UUID NOT NULL REFERENCES public.courses(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  description TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'UPCOMING' CHECK (status IN ('UPCOMING', 'IN_PROGRESS', 'COMPLETED')),
+  completed_at TIMESTAMPTZ,
+  updated_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_course_modules_course
+  ON public.course_modules (course_id, sort_order ASC, created_at ASC);
+
+ALTER TABLE public.course_modules ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "course_modules_admin_all" ON public.course_modules;
+CREATE POLICY "course_modules_admin_all"
+  ON public.course_modules FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+GRANT ALL ON TABLE public.course_modules TO service_role;
+
+CREATE TABLE IF NOT EXISTS public.course_assignments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  course_id UUID NOT NULL REFERENCES public.courses(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  instructions TEXT,
+  due_date TIMESTAMPTZ,
+  created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_course_assignments_course
+  ON public.course_assignments (course_id, created_at DESC);
+
+ALTER TABLE public.course_assignments ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "course_assignments_admin_all" ON public.course_assignments;
+CREATE POLICY "course_assignments_admin_all"
+  ON public.course_assignments FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+GRANT ALL ON TABLE public.course_assignments TO service_role;
+
+CREATE TABLE IF NOT EXISTS public.assignment_submissions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  assignment_id UUID NOT NULL REFERENCES public.course_assignments(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  submission_url TEXT,
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'SUBMITTED' CHECK (status IN ('SUBMITTED', 'REVIEWED')),
+  teacher_remark TEXT,
+  score NUMERIC(6, 2),
+  submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  reviewed_at TIMESTAMPTZ,
+  UNIQUE (assignment_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_assignment_submissions_assignment
+  ON public.assignment_submissions (assignment_id, submitted_at DESC);
+
+ALTER TABLE public.assignment_submissions ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "assignment_submissions_admin_all" ON public.assignment_submissions;
+CREATE POLICY "assignment_submissions_admin_all"
+  ON public.assignment_submissions FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+GRANT ALL ON TABLE public.assignment_submissions TO service_role;
+
+CREATE TABLE IF NOT EXISTS public.course_doubts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  course_id UUID NOT NULL REFERENCES public.courses(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  author_name TEXT NOT NULL DEFAULT 'Student',
+  author_role TEXT NOT NULL DEFAULT 'student',
+  question TEXT NOT NULL,
+  answer TEXT,
+  answered_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  answered_name TEXT,
+  answered_at TIMESTAMPTZ,
+  pinned BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_course_doubts_course
+  ON public.course_doubts (course_id, pinned DESC, created_at DESC);
+
+ALTER TABLE public.course_doubts ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "course_doubts_admin_all" ON public.course_doubts;
+CREATE POLICY "course_doubts_admin_all"
+  ON public.course_doubts FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+GRANT ALL ON TABLE public.course_doubts TO service_role;
+
+CREATE TABLE IF NOT EXISTS public.live_class_feedback (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  class_id UUID NOT NULL REFERENCES public.live_classes(id) ON DELETE CASCADE,
+  course_id UUID REFERENCES public.courses(id) ON DELETE SET NULL,
+  teacher_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  comment TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (class_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_live_class_feedback_teacher
+  ON public.live_class_feedback (teacher_id, created_at DESC);
+
+ALTER TABLE public.live_class_feedback ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "live_class_feedback_admin_all" ON public.live_class_feedback;
+CREATE POLICY "live_class_feedback_admin_all"
+  ON public.live_class_feedback FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+GRANT ALL ON TABLE public.live_class_feedback TO service_role;
+
+-- ============================================================================
 -- DONE!
 -- ============================================================================

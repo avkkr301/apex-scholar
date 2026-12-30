@@ -11,6 +11,8 @@ import {
   Check,
   Circle,
   Copy,
+  Eye,
+  EyeOff,
   Hand,
   LayoutGrid,
   Loader2,
@@ -44,6 +46,7 @@ import { EndClassConfirmModal } from "./EndClassConfirmModal";
 import { SessionSummaryModal, type SessionSummaryData } from "./SessionSummaryModal";
 import { LiveWhiteboard, type WhiteboardStroke } from "./LiveWhiteboard";
 import { LivePollPanel, type LivePollState } from "./LivePollPanel";
+import { ClassFeedbackModal } from "./ClassFeedbackModal";
 import type { LiveClass, LiveClassStatus, UserRole } from "@/lib/types";
 
 interface ViewerInfo {
@@ -80,6 +83,24 @@ interface ChatMessage {
   isHost: boolean;
   text: string;
   ts: string;
+}
+
+interface RosterStudent {
+  peerId: string;
+  name: string;
+  college: string;
+  micOn: boolean;
+  speaking: boolean;
+  handRaised: boolean;
+}
+
+interface HostStreamsMeta {
+  camStreamId: string | null;
+  screenStreamId: string | null;
+  screenSharing: boolean;
+  spotlightStreamId: string | null;
+  spotlightPeerId: string | null;
+  spotlightName: string | null;
 }
 
 function getIceServers(): RTCIceServer[] {
@@ -287,6 +308,7 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
   const [audioOnlySaver, setAudioOnlySaver] = useState(false);
   const [whiteboardOpen, setWhiteboardOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [activePoll, setActivePoll] = useState<LivePollState | null>(null);
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
@@ -325,6 +347,37 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
   const [screenSharing, setScreenSharing] = useState(false);
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const screenSendersRef = useRef<Map<string, RTCRtpSender>>(new Map());
+  const spotlightSendersRef = useRef<Map<string, RTCRtpSender>>(new Map());
+  const spotlightRelayStreamRef = useRef<MediaStream | null>(null);
+  const [sharedSpeakerPeerId, setSharedSpeakerPeerId] = useState<string | null>(null);
+  const [autoShareSpeaker, setAutoShareSpeaker] = useState(false);
+  const sharedSpeakerPeerIdRef = useRef<string | null>(null);
+  sharedSpeakerPeerIdRef.current = sharedSpeakerPeerId;
+
+  // Student-side dual-stream & privacy-first roster state
+  const hostStreamsMapRef = useRef<Map<string, MediaStream>>(new Map());
+  const [hostStreamsMeta, setHostStreamsMeta] = useState<HostStreamsMeta>({
+    camStreamId: null,
+    screenStreamId: null,
+    screenSharing: false,
+    spotlightStreamId: null,
+    spotlightPeerId: null,
+    spotlightName: null,
+  });
+  const hostStreamsMetaRef = useRef<HostStreamsMeta>(hostStreamsMeta);
+  hostStreamsMetaRef.current = hostStreamsMeta;
+  const [remoteHostCamStream, setRemoteHostCamStream] = useState<MediaStream | null>(null);
+  const [remoteHostScreenStream, setRemoteHostScreenStream] = useState<MediaStream | null>(null);
+  const [remoteSpotlightStream, setRemoteSpotlightStream] = useState<MediaStream | null>(null);
+  const [classRoster, setClassRoster] = useState<RosterStudent[]>([]);
+  const [rosterOpen, setRosterOpen] = useState(true);
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setRosterOpen(false);
+    }
+  }, []);
   const [localSpeaking, setLocalSpeaking] = useState(false);
   const [handRaised, setHandRaised] = useState(false);
 
@@ -810,6 +863,8 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
       pc.close();
       pcsRef.current.delete(remotePeerId);
     }
+    screenSendersRef.current.delete(remotePeerId);
+    spotlightSendersRef.current.delete(remotePeerId);
     pendingIceRef.current.delete(remotePeerId);
     const stopMon = remoteMonitorsRef.current.get(remotePeerId);
     if (stopMon) {
@@ -843,6 +898,32 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
         ls.getTracks().forEach((track) => {
           pc.addTrack(track, ls);
         });
+      }
+
+      // Host dual-stream: if already sharing screen or spotlighting a speaker, attach those too!
+      if (isHost && screenStreamRef.current && screenTrackRef.current) {
+        try {
+          const sender = pc.addTrack(screenTrackRef.current, screenStreamRef.current);
+          screenSendersRef.current.set(remotePeerId, sender);
+        } catch {
+          // ignore
+        }
+      }
+      if (
+        isHost &&
+        spotlightRelayStreamRef.current &&
+        sharedSpeakerPeerIdRef.current &&
+        sharedSpeakerPeerIdRef.current !== remotePeerId
+      ) {
+        const spTrack = spotlightRelayStreamRef.current.getVideoTracks()[0];
+        if (spTrack) {
+          try {
+            const sender = pc.addTrack(spTrack, spotlightRelayStreamRef.current);
+            spotlightSendersRef.current.set(remotePeerId, sender);
+          } catch {
+            // ignore
+          }
+        }
       }
 
       setPeers((prev) => ({
@@ -886,6 +967,20 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
 
       pc.ontrack = (ev) => {
         const remoteStream = ev.streams[0] ?? new MediaStream([ev.track]);
+
+        // Classify incoming HOST streams (Face Cam vs Screen Share vs Optional Speaker Spotlight)
+        if (meta.isHost && ev.track.kind === "video") {
+          hostStreamsMapRef.current.set(remoteStream.id, remoteStream);
+          const m = hostStreamsMetaRef.current;
+          if (m.screenStreamId && remoteStream.id === m.screenStreamId) {
+            setRemoteHostScreenStream(remoteStream);
+          } else if (m.spotlightStreamId && remoteStream.id === m.spotlightStreamId) {
+            setRemoteSpotlightStream(remoteStream);
+          } else {
+            setRemoteHostCamStream(remoteStream);
+          }
+        }
+
         setPeers((prev) => {
           const cur = prev[remotePeerId] ?? {
             peerId: remotePeerId,
@@ -900,9 +995,18 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
             stream: null,
             connectionState: "connected",
           };
+          const keepHostPrimary =
+            meta.isHost &&
+            cur.stream &&
+            (remoteStream.id === hostStreamsMetaRef.current.screenStreamId ||
+              remoteStream.id === hostStreamsMetaRef.current.spotlightStreamId);
           return {
             ...prev,
-            [remotePeerId]: { ...cur, stream: remoteStream, connectionState: "connected" },
+            [remotePeerId]: {
+              ...cur,
+              stream: keepHostPrimary ? cur.stream : remoteStream,
+              connectionState: "connected",
+            },
           };
         });
 
@@ -1027,6 +1131,24 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
           });
           await pc.setLocalDescription(offer);
           broadcast("offer", { toPeerId: fromId, sdp: offer });
+          // Send current host stream IDs so late-joining students classify Screen vs Face Cam immediately!
+          broadcast("host-streams", {
+            camStreamId: localStreamRef.current?.id ?? null,
+            screenStreamId: screenStreamRef.current?.id ?? null,
+            screenSharing: Boolean(screenStreamRef.current),
+            spotlightStreamId:
+              sharedSpeakerPeerIdRef.current && sharedSpeakerPeerIdRef.current !== fromId
+                ? spotlightRelayStreamRef.current?.id ?? null
+                : null,
+            spotlightPeerId:
+              sharedSpeakerPeerIdRef.current && sharedSpeakerPeerIdRef.current !== fromId
+                ? sharedSpeakerPeerIdRef.current
+                : null,
+            spotlightName:
+              sharedSpeakerPeerIdRef.current && sharedSpeakerPeerIdRef.current !== fromId
+                ? hostStreamsMetaRef.current.spotlightName
+                : null,
+          });
         } catch {
           // ignore negotiation glitch
         }
@@ -1054,7 +1176,7 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
         const fromId = String(p.fromPeerId ?? "");
         if (!fromId) return;
         try {
-          if (pcsRef.current.has(fromId)) removePeer(fromId);
+          if (!Boolean(p.renegotiate) && pcsRef.current.has(fromId)) removePeer(fromId);
           const pc = ensurePeerConnection(fromId, {
             userId: String(p.userId ?? ""),
             name: String(p.name ?? "Teacher"),
@@ -1110,6 +1232,44 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
           const list = pendingIceRef.current.get(fromId) ?? [];
           list.push(cand);
           pendingIceRef.current.set(fromId, list);
+        }
+      });
+
+      // Host broadcasts stream classification (cam vs screen vs optional spotlight student cam)
+      channel.on("broadcast", { event: "host-streams" }, ({ payload }) => {
+        if (isHost) return;
+        const p = payload as Record<string, unknown>;
+        const nextMeta: HostStreamsMeta = {
+          camStreamId: p.camStreamId ? String(p.camStreamId) : null,
+          screenStreamId: p.screenStreamId ? String(p.screenStreamId) : null,
+          screenSharing: Boolean(p.screenSharing),
+          spotlightStreamId: p.spotlightStreamId ? String(p.spotlightStreamId) : null,
+          spotlightPeerId: p.spotlightPeerId ? String(p.spotlightPeerId) : null,
+          spotlightName: p.spotlightName ? String(p.spotlightName) : null,
+        };
+        setHostStreamsMeta(nextMeta);
+        // Reclassify any streams that already arrived via ontrack before signaling
+        if (nextMeta.camStreamId && hostStreamsMapRef.current.has(nextMeta.camStreamId)) {
+          setRemoteHostCamStream(hostStreamsMapRef.current.get(nextMeta.camStreamId) ?? null);
+        }
+        if (nextMeta.screenSharing && nextMeta.screenStreamId) {
+          setRemoteHostScreenStream(hostStreamsMapRef.current.get(nextMeta.screenStreamId) ?? null);
+        } else {
+          setRemoteHostScreenStream(null);
+        }
+        if (nextMeta.spotlightStreamId && nextMeta.spotlightPeerId !== peerIdRef.current) {
+          setRemoteSpotlightStream(hostStreamsMapRef.current.get(nextMeta.spotlightStreamId) ?? null);
+        } else {
+          setRemoteSpotlightStream(null);
+        }
+      });
+
+      // Teacher syncs privacy-safe student NAME roster (NO other students' cameras!)
+      channel.on("broadcast", { event: "roster-sync" }, ({ payload }) => {
+        if (isHost) return;
+        const p = payload as Record<string, unknown>;
+        if (Array.isArray(p.roster)) {
+          setClassRoster(p.roster as RosterStudent[]);
         }
       });
 
@@ -1441,6 +1601,7 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
       localMonitorCleanupRef.current?.();
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
       screenTrackRef.current?.stop();
+      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
       if (recorderRef.current && recorderRef.current.state !== "inactive") {
         recorderRef.current.stop();
       }
@@ -1526,44 +1687,184 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
     setCamOn(true);
   };
 
+  // Helper: Renegotiate WebRTC offer for a specific peer or all connected students
+  const renegotiatePeers = useCallback(
+    async (targetPeerIds?: string[]) => {
+      const ids = targetPeerIds ?? Array.from(pcsRef.current.keys());
+      await Promise.all(
+        ids.map(async (pid) => {
+          const pc = pcsRef.current.get(pid);
+          if (!pc || pc.connectionState === "closed") return;
+          try {
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            broadcast("offer", { toPeerId: pid, sdp: offer, renegotiate: true });
+          } catch {
+            // ignore transient state error
+          }
+        })
+      );
+    },
+    [broadcast]
+  );
+
+  const emitHostStreams = useCallback(
+    (overrides?: Partial<HostStreamsMeta>) => {
+      const meta: HostStreamsMeta = {
+        camStreamId: localStreamRef.current?.id ?? null,
+        screenStreamId: screenStreamRef.current?.id ?? null,
+        screenSharing: Boolean(screenStreamRef.current),
+        spotlightStreamId: spotlightRelayStreamRef.current?.id ?? null,
+        spotlightPeerId: sharedSpeakerPeerIdRef.current,
+        spotlightName: hostStreamsMetaRef.current.spotlightName,
+        ...overrides,
+      };
+      hostStreamsMetaRef.current = meta;
+      setHostStreamsMeta(meta);
+      broadcast("host-streams", meta as unknown as Record<string, unknown>);
+    },
+    [broadcast]
+  );
+
+  // Stop sharing any student camera back to the class (restores full privacy immediately!)
+  const stopSharedSpeaker = useCallback(async () => {
+    spotlightSendersRef.current.forEach((sender, pid) => {
+      const pc = pcsRef.current.get(pid);
+      if (pc) {
+        try {
+          pc.removeTrack(sender);
+        } catch {
+          // ignore
+        }
+      }
+    });
+    spotlightSendersRef.current.clear();
+    spotlightRelayStreamRef.current = null;
+    sharedSpeakerPeerIdRef.current = null;
+    setSharedSpeakerPeerId(null);
+    emitHostStreams({ spotlightStreamId: null, spotlightPeerId: null, spotlightName: null });
+    await renegotiatePeers();
+  }, [emitHostStreams, renegotiatePeers]);
+
+  // Teacher optional relay: broadcast ONE selected/speaking student's cam to all other students
+  const shareSpeakerToClass = useCallback(
+    async (student: PeerState | null) => {
+      if (!isHost) return;
+      if (!student || !student.stream || !student.camOn) {
+        await stopSharedSpeaker();
+        return;
+      }
+      const videoTrack = student.stream.getVideoTracks()[0];
+      if (!videoTrack) {
+        await stopSharedSpeaker();
+        return;
+      }
+
+      // Clean out previous relay senders first
+      spotlightSendersRef.current.forEach((sender, pid) => {
+        const pc = pcsRef.current.get(pid);
+        if (pc) {
+          try {
+            pc.removeTrack(sender);
+          } catch {
+            // ignore
+          }
+        }
+      });
+      spotlightSendersRef.current.clear();
+
+      const relayStream = new MediaStream([videoTrack]);
+      spotlightRelayStreamRef.current = relayStream;
+      sharedSpeakerPeerIdRef.current = student.peerId;
+      setSharedSpeakerPeerId(student.peerId);
+
+      const targetIds: string[] = [];
+      pcsRef.current.forEach((pc, pid) => {
+        if (pid === student.peerId || pc.connectionState === "closed") return;
+        try {
+          const sender = pc.addTrack(videoTrack, relayStream);
+          spotlightSendersRef.current.set(pid, sender);
+          targetIds.push(pid);
+        } catch {
+          // ignore
+        }
+      });
+
+      emitHostStreams({
+        spotlightStreamId: relayStream.id,
+        spotlightPeerId: student.peerId,
+        spotlightName: student.name,
+      });
+      await renegotiatePeers(targetIds);
+    },
+    [emitHostStreams, isHost, renegotiatePeers, stopSharedSpeaker]
+  );
+
+  // Dual-Stream Screen Share: keeps Teacher's LIVE FACE CAM running in the student's bottom corner!
   const toggleScreenShare = async () => {
     if (!isHost) return;
     if (screenSharing) {
-      // Stop screen share -> revert to camera track
-      screenTrackRef.current?.stop();
+      screenSendersRef.current.forEach((sender, pid) => {
+        const pc = pcsRef.current.get(pid);
+        if (pc) {
+          try {
+            pc.removeTrack(sender);
+          } catch {
+            // ignore
+          }
+        }
+      });
+      screenSendersRef.current.clear();
+      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current = null;
       screenTrackRef.current = null;
       setScreenSharing(false);
-      const camTrack = localStreamRef.current?.getVideoTracks()[0] ?? null;
-      pcsRef.current.forEach((pc) => {
-        const sender = pc.getSenders().find((s) => s.track?.kind === "video");
-        if (sender && camTrack) sender.replaceTrack(camTrack).catch(() => null);
-      });
+      emitHostStreams({ screenStreamId: null, screenSharing: false });
+      await renegotiatePeers();
       return;
     }
 
     try {
       const displayStream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
+        video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 24 } },
         audio: false,
       });
       const displayTrack = displayStream.getVideoTracks()[0];
       if (!displayTrack) return;
+      screenStreamRef.current = displayStream;
       screenTrackRef.current = displayTrack;
       setScreenSharing(true);
 
-      pcsRef.current.forEach((pc) => {
-        const sender = pc.getSenders().find((s) => s.track?.kind === "video");
-        if (sender) sender.replaceTrack(displayTrack).catch(() => null);
+      pcsRef.current.forEach((pc, pid) => {
+        if (pc.connectionState === "closed") return;
+        try {
+          const sender = pc.addTrack(displayTrack, displayStream);
+          screenSendersRef.current.set(pid, sender);
+        } catch {
+          // ignore
+        }
       });
 
+      emitHostStreams({ screenStreamId: displayStream.id, screenSharing: true });
+      await renegotiatePeers();
+
       displayTrack.onended = () => {
-        setScreenSharing(false);
-        screenTrackRef.current = null;
-        const camTrack = localStreamRef.current?.getVideoTracks()[0] ?? null;
-        pcsRef.current.forEach((pc) => {
-          const sender = pc.getSenders().find((s) => s.track?.kind === "video");
-          if (sender && camTrack) sender.replaceTrack(camTrack).catch(() => null);
+        screenSendersRef.current.forEach((sender, pid) => {
+          const pc = pcsRef.current.get(pid);
+          if (pc) {
+            try {
+              pc.removeTrack(sender);
+            } catch {
+              // ignore
+            }
+          }
         });
+        screenSendersRef.current.clear();
+        screenStreamRef.current = null;
+        screenTrackRef.current = null;
+        setScreenSharing(false);
+        emitHostStreams({ screenStreamId: null, screenSharing: false });
+        renegotiatePeers();
       };
     } catch {
       // User cancelled picker
@@ -1652,7 +1953,7 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
     setTimeout(() => setCopiedLink(false), 2000);
   };
 
-  const leaveRoom = async () => {
+  const finalizeLeave = async () => {
     broadcast("leave", {});
     await fetch(`/api/live-classes/${liveClass.id}/attendance`, {
       method: "POST",
@@ -1663,6 +1964,14 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
     screenTrackRef.current?.stop();
     pcsRef.current.forEach((pc) => pc.close());
     router.push(backHref);
+  };
+
+  const leaveRoom = async () => {
+    if (!isHost) {
+      setFeedbackOpen(true);
+      return;
+    }
+    await finalizeLeave();
   };
 
   // Partition remote peers
@@ -1685,6 +1994,32 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
   );
 
   const spotlightPeer = spotlightPeerId ? peers[spotlightPeerId] ?? null : null;
+
+  // Teacher broadcasts privacy-safe student NAME roster (NO faces) to all students in real time
+  useEffect(() => {
+    if (!isHost || phase !== "room") return;
+    const t = window.setTimeout(() => {
+      const roster: RosterStudent[] = studentPeers.map((sp) => ({
+        peerId: sp.peerId,
+        name: sp.name,
+        college: sp.college,
+        micOn: sp.micOn,
+        speaking: sp.speaking,
+        handRaised: sp.handRaised,
+      }));
+      broadcast("roster-sync", { roster });
+    }, 180);
+    return () => window.clearTimeout(t);
+  }, [isHost, phase, studentPeers, broadcast]);
+
+  // Optional: when Teacher enables Auto-Share Speaker Cam, automatically show whoever is speaking
+  useEffect(() => {
+    if (!isHost || !autoShareSpeaker || phase !== "room") return;
+    const activeSpeaker = studentPeers.find((sp) => sp.speaking && sp.camOn && sp.stream);
+    if (activeSpeaker && activeSpeaker.peerId !== sharedSpeakerPeerIdRef.current) {
+      shareSpeakerToClass(activeSpeaker);
+    }
+  }, [isHost, autoShareSpeaker, phase, studentPeers, shareSpeakerToClass]);
 
   // Responsive adaptive grid for Teacher seeing ALL online students on one screen
   const teacherGridCols = useMemo(() => {
@@ -2044,6 +2379,24 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
 
               <button
                 type="button"
+                onClick={() => {
+                  const next = !autoShareSpeaker;
+                  setAutoShareSpeaker(next);
+                  if (!next) stopSharedSpeaker();
+                }}
+                className={`hidden items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition xl:inline-flex ${
+                  autoShareSpeaker
+                    ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                    : "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
+                }`}
+                title="Automatically show the speaking student's camera to all classmates (optional)"
+              >
+                {autoShareSpeaker ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                {autoShareSpeaker ? "Speaker Cam Shared" : "Private Cams"}
+              </button>
+
+              <button
+                type="button"
                 onClick={copyJoinLink}
                 className="hidden items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-bold text-slate-200 hover:bg-white/10 sm:inline-flex"
               >
@@ -2210,6 +2563,30 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          sharedSpeakerPeerId === spotlightPeer.peerId
+                            ? stopSharedSpeaker()
+                            : shareSpeakerToClass(spotlightPeer)
+                        }
+                        className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-extrabold backdrop-blur transition ${
+                          sharedSpeakerPeerId === spotlightPeer.peerId
+                            ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                            : "bg-black/70 text-emerald-300 hover:bg-black/90"
+                        }`}
+                        title="Optionally broadcast this student's camera to all classmates"
+                      >
+                        {sharedSpeakerPeerId === spotlightPeer.peerId ? (
+                          <>
+                            <EyeOff className="h-3.5 w-3.5" /> Hide from Class
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="h-3.5 w-3.5" /> Show to Class
+                          </>
+                        )}
+                      </button>
                       <button
                         type="button"
                         onClick={() => muteStudent(spotlightPeer.peerId)}
@@ -2442,18 +2819,24 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
               </div>
             )
           ) : (
-            /* ================= STUDENT VIEW: TEACHER BIG STAGE + SELF PIP ================= */
+            /* ================= STUDENT VIEW: FULL-SCREEN SHARE + TEACHER CORNER CAM + PRIVACY ROSTER ================= */
             <div className="relative flex h-full flex-col gap-3">
               <div
-                className={`relative flex-1 min-h-[280px] overflow-hidden rounded-3xl bg-slate-900 ${
+                className={`relative flex-1 min-h-[300px] overflow-hidden rounded-3xl bg-slate-950 ${
                   hostPeer?.speaking
-                    ? "border-4 border-red-500 ring-4 ring-red-500/40"
+                    ? "border-4 border-red-500 ring-4 ring-red-500/35"
                     : "border border-white/15"
                 }`}
               >
-                {hostPeer?.stream ? (
+                {/* MAIN FULL STAGE: Teacher's Computer Screen when sharing, else Teacher's Live Cam */}
+                {hostStreamsMeta.screenSharing && remoteHostScreenStream ? (
                   <StreamVideo
-                    stream={hostPeer.stream}
+                    stream={remoteHostScreenStream}
+                    className="h-full w-full object-contain bg-black"
+                  />
+                ) : (remoteHostCamStream ?? hostPeer?.stream) ? (
+                  <StreamVideo
+                    stream={remoteHostCamStream ?? hostPeer?.stream ?? null}
                     className="h-full w-full object-contain bg-black"
                   />
                 ) : (
@@ -2465,14 +2848,22 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
                     <p className="max-w-sm text-xs text-slate-400">
                       {liveClass.status === "ENDED"
                         ? "This live class has ended."
-                        : "Waiting for the teacher's live video stream... Your camera is connected and ready!"}
+                        : "Waiting for the teacher's live screen or camera..."}
                     </p>
                   </div>
                 )}
 
-                <div className="absolute top-3 left-3 flex items-center gap-2">
-                  <span className="rounded-xl bg-black/70 px-3 py-1.5 text-xs font-extrabold backdrop-blur">
-                    {liveClass.teacherName ?? "Faculty"} (Teacher)
+                {/* Top-Left Live Badge */}
+                <div className="absolute top-3 left-3 flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-xl bg-black/75 px-3 py-1.5 text-xs font-extrabold backdrop-blur">
+                    {hostStreamsMeta.screenSharing && remoteHostScreenStream ? (
+                      <>
+                        <MonitorUp className="h-3.5 w-3.5 text-emerald-400" />
+                        {liveClass.teacherName ?? "Faculty"}&apos;s Screen
+                      </>
+                    ) : (
+                      <>{liveClass.teacherName ?? "Faculty"} (Teacher)</>
+                    )}
                   </span>
                   {hostPeer?.speaking && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-extrabold text-white animate-pulse">
@@ -2481,9 +2872,47 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
                   )}
                 </div>
 
-                {/* Student Self-View PiP (Red border lights up when student speaks!) */}
+                {/* Optional Speaker Student Cam (ONLY visible when Teacher turns ON "Show to Class"!) */}
+                {remoteSpotlightStream && hostStreamsMeta.spotlightName && (
+                  <div className="absolute top-3 right-3 w-36 overflow-hidden rounded-2xl border-4 border-red-500 bg-slate-950 shadow-[0_0_24px_rgba(239,68,68,0.6)] sm:w-48">
+                    <div className="relative aspect-video">
+                      <StreamVideo
+                        stream={remoteSpotlightStream}
+                        muted
+                        className="h-full w-full object-cover"
+                      />
+                      <span className="absolute bottom-1 left-1 right-1 truncate rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-300">
+                        Speaking: {hostStreamsMeta.spotlightName}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Bottom-Left: Teacher LIVE FACE CAM Corner PiP (always visible during screen share!) */}
+                {hostStreamsMeta.screenSharing && remoteHostScreenStream && (remoteHostCamStream ?? hostPeer?.stream) && (
+                  <div
+                    className={`absolute bottom-3 left-3 w-32 overflow-hidden rounded-2xl bg-slate-900 shadow-2xl transition-all sm:w-52 ${
+                      hostPeer?.speaking
+                        ? "border-4 border-red-500 ring-2 ring-red-500/50 shadow-[0_0_22px_rgba(239,68,68,0.6)]"
+                        : "border-2 border-indigo-400/70"
+                    }`}
+                  >
+                    <div className="relative aspect-video">
+                      <StreamVideo
+                        stream={remoteHostCamStream ?? hostPeer?.stream ?? null}
+                        muted
+                        className="h-full w-full object-cover"
+                      />
+                      <span className="absolute bottom-1 left-1 right-1 truncate rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                        {liveClass.teacherName ?? "Teacher"} • Live Cam
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Bottom-Right: Student Self-View PiP */}
                 <div
-                  className={`absolute bottom-3 right-3 w-28 overflow-hidden rounded-2xl bg-slate-950 shadow-2xl sm:w-44 transition-all ${
+                  className={`absolute bottom-3 right-3 w-24 overflow-hidden rounded-2xl bg-slate-950 shadow-2xl transition-all sm:w-36 ${
                     localSpeaking
                       ? "border-4 border-red-500 ring-2 ring-red-500/50 shadow-[0_0_18px_rgba(239,68,68,0.65)]"
                       : "border border-white/25"
@@ -2502,8 +2931,8 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
                         Cam Off
                       </div>
                     )}
-                    <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-bold">
-                      {localSpeaking ? "Speaking..." : "You"}
+                    <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-bold">
+                      {localSpeaking ? "Speaking" : "You"}
                     </span>
                   </div>
                 </div>
@@ -2511,6 +2940,74 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
             </div>
           )}
         </main>
+
+        {/* Student-Only Privacy-First Class Roster Sidebar (NAMES ONLY — Red Border when Mic Active!) */}
+        {!isHost && rosterOpen && !chatOpen && (
+          <aside className="fixed inset-y-14 right-0 z-30 flex w-64 shrink-0 flex-col border-l border-white/10 bg-[#0B1221] shadow-2xl lg:static lg:z-auto lg:shadow-none">
+            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+              <h3 className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-slate-200">
+                <Users className="h-3.5 w-3.5 text-emerald-400" />
+                Classmates ({Math.max(1, classRoster.length)})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRosterOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="border-b border-white/5 px-4 py-2 text-[10px] text-slate-400">
+              Classmate cameras stay private. Active mics glow <strong className="text-red-400">red</strong>.
+            </p>
+            <div className="flex-1 space-y-2 overflow-y-auto p-3">
+              {/* Self entry */}
+              <div
+                className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs transition ${
+                  localSpeaking
+                    ? "border-2 border-red-500 bg-red-500/15 shadow-[0_0_12px_rgba(239,68,68,0.4)]"
+                    : "border border-white/10 bg-white/5"
+                }`}
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-extrabold text-white">{viewer.name} (You)</p>
+                </div>
+                {micOn ? (
+                  <Mic className={`h-3.5 w-3.5 shrink-0 ${localSpeaking ? "text-red-400 animate-pulse" : "text-emerald-400"}`} />
+                ) : (
+                  <MicOff className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                )}
+              </div>
+
+              {classRoster
+                .filter((r) => r.peerId !== peerIdRef.current)
+                .map((r) => (
+                  <div
+                    key={r.peerId}
+                    className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs transition ${
+                      r.speaking || r.micOn
+                        ? r.speaking
+                          ? "border-2 border-red-500 bg-red-500/15 shadow-[0_0_14px_rgba(239,68,68,0.45)]"
+                          : "border border-red-500/50 bg-red-500/5"
+                        : "border border-white/10 bg-white/5"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-bold text-slate-100">{r.name}</p>
+                      {r.handRaised && (
+                        <p className="text-[9px] font-bold text-amber-300">✋ Hand raised</p>
+                      )}
+                    </div>
+                    {r.micOn ? (
+                      <Mic className={`h-3.5 w-3.5 shrink-0 ${r.speaking ? "text-red-400 animate-pulse" : "text-red-300"}`} />
+                    ) : (
+                      <MicOff className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                    )}
+                  </div>
+                ))}
+            </div>
+          </aside>
+        )}
 
         {/* Live Classroom Chat Sidebar */}
         {chatOpen && (
@@ -2721,6 +3218,23 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
           </>
         )}
 
+        {!isHost && (
+          <button
+            type="button"
+            onClick={() => {
+              setChatOpen(false);
+              setRosterOpen((v) => !v);
+            }}
+            className={`flex h-11 items-center gap-1.5 rounded-2xl px-3 text-xs font-bold transition ${
+              rosterOpen && !chatOpen ? "bg-[#2B4EFF] text-white" : "bg-white/10 text-white hover:bg-white/20"
+            }`}
+            title="Show classmates name list"
+          >
+            <Users className="h-4.5 w-4.5" />
+            <span>{Math.max(1, classRoster.length)}</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => {
@@ -2806,6 +3320,14 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
           onClose={() => setPollOpen(false)}
         />
       )}
+
+      {/* Post-Class 1-Tap Student Rating Modal */}
+      <ClassFeedbackModal
+        open={feedbackOpen && !isHost}
+        classId={liveClass.id}
+        classTitle={liveClass.title}
+        onDone={finalizeLeave}
+      />
 
       {/* Teacher Live Announcement Broadcast Modal */}
       {announceOpen && isHost && (

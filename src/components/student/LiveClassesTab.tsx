@@ -28,6 +28,7 @@ import { formatDateTime, formatINR } from "@/lib/format";
 import { compressScreenshot } from "@/lib/image-compress";
 import { DAY_SHORT_LABELS, formatTime12h } from "@/lib/live-class-format";
 import { CourseResourcesModal } from "@/components/live/CourseResourcesModal";
+import { CourseCurriculumModal } from "@/components/live/CourseCurriculumModal";
 import { trackEvent } from "@/lib/analytics";
 import type { Course, CourseEnrollment, LiveClass } from "@/lib/types";
 
@@ -66,6 +67,7 @@ export function LiveClassesTab() {
   const [promoApplying, setPromoApplying] = useState(false);
   const [promoMsg, setPromoMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [resourcesCourse, setResourcesCourse] = useState<Course | null>(null);
+  const [workspaceCourse, setWorkspaceCourse] = useState<Course | null>(null);
   const [notifPermission, setNotifPermission] = useState<string>("default");
 
   useEffect(() => {
@@ -97,7 +99,9 @@ export function LiveClassesTab() {
 
   useEffect(() => {
     loadData(false);
-    const id = window.setInterval(() => loadData(true), 20_000);
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") loadData(true);
+    }, 25_000);
     return () => window.clearInterval(id);
   }, [loadData]);
 
@@ -553,6 +557,13 @@ export function LiveClassesTab() {
                             <>
                               <button
                                 type="button"
+                                onClick={() => setWorkspaceCourse(c)}
+                                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                              >
+                                <BookOpen className="h-3.5 w-3.5" /> Syllabus &amp; Tasks
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => setResourcesCourse(c)}
                                 className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs font-bold text-[#2B4EFF] hover:bg-indigo-100"
                               >
@@ -896,6 +907,17 @@ export function LiveClassesTab() {
           </div>
         </div>
       )}
+      {/* Course Syllabus, Homework & Q&A Workspace */}
+      {workspaceCourse && (
+        <CourseCurriculumModal
+          open={Boolean(workspaceCourse)}
+          courseId={workspaceCourse.id}
+          courseTitle={workspaceCourse.title}
+          canManage={false}
+          onClose={() => setWorkspaceCourse(null)}
+        />
+      )}
+
       {/* Course Recorded Replays & Daily PDF Notes Modal */}
       {resourcesCourse && (
         <CourseResourcesModal

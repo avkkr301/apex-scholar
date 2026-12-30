@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Award,
+  BarChart3,
   BookOpen,
   Calendar,
   CheckCircle2,
@@ -119,7 +120,7 @@ interface DashboardData {
   walletTableReady?: boolean;
 }
 
-type TabId = "overview" | "exams" | "applied" | "live-classes" | "history" | "wallet" | "profile";
+type TabId = "overview" | "exams" | "applied" | "live-classes" | "stats" | "history" | "wallet" | "profile";
 
 type ExamCatalogFilter = "ALL" | "OPEN" | "LIVE" | "UPCOMING" | "APPLIED" | "COMPLETED";
 type AppliedFilter = "ALL" | "APPROVED" | "ACTION_NEEDED" | "PENDING_APPROVAL" | "REJECTED";
@@ -164,7 +165,7 @@ function StudentDashboardContent() {
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>(
     initialTabParam &&
-      ["overview", "exams", "applied", "live-classes", "history", "wallet", "profile"].includes(initialTabParam)
+      ["overview", "exams", "applied", "live-classes", "stats", "history", "wallet", "profile"].includes(initialTabParam)
       ? initialTabParam
       : "overview"
   );
@@ -767,6 +768,11 @@ function StudentDashboardContent() {
       icon: Video,
     },
     {
+      id: "stats",
+      label: "Stats & Reports",
+      icon: BarChart3,
+    },
+    {
       id: "history",
       label: "History & Scorecards",
       icon: History,
@@ -1131,9 +1137,6 @@ function StudentDashboardContent() {
                     tone="blue"
                   />
                 </section>
-
-                {/* 12-Week Unified Study Consistency Heatmap (Daily Quiz + Live Classes) */}
-                <ConsistencyHeatmap />
 
                 {/* Live exam launch alert */}
                 {liveReadyExams.length > 0 && (
@@ -2345,6 +2348,68 @@ function StudentDashboardContent() {
 
             {/* ============ TAB: LIVE CLASSES ============ */}
             {activeTab === "live-classes" && <LiveClassesTab />}
+
+            {/* ============ TAB: STATS & ALL REPORTS ============ */}
+            {activeTab === "stats" && (
+              <div className="space-y-6">
+                <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-3 py-1 text-[11px] font-extrabold text-[#2B4EFF]">
+                        <BarChart3 className="h-3.5 w-3.5" /> Performance Analytics
+                      </span>
+                      <h2 className="mt-2 text-xl font-extrabold text-[#0B1221]">
+                        My Stats &amp; Complete Reports
+                      </h2>
+                      <p className="mt-1 text-xs text-slate-500">
+                        Current month study consistency, live exam score trends, accuracy breakdown, and day-by-day Daily 50-Q SSC Quiz reports.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigateTab("history")}
+                      className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                    >
+                      View Scorecards &amp; Certificates →
+                    </button>
+                  </div>
+
+                  <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <StatCard
+                      label="Exams Completed"
+                      value={completedAttemptsCount}
+                      tone="slate"
+                    />
+                    <StatCard
+                      label="Best Rank"
+                      value={bestRank !== null ? `#${bestRank}` : "—"}
+                      tone="amber"
+                    />
+                    <StatCard
+                      label="Avg Accuracy"
+                      value={avgAccuracy !== null ? `${avgAccuracy}%` : "—"}
+                      tone="blue"
+                    />
+                    <StatCard
+                      label="Qualified Exams"
+                      value={qualifiedCount}
+                      tone="emerald"
+                    />
+                  </div>
+                </section>
+
+                {/* Current Month Calendar Heatmap (Daily Quiz + Live Class Attendance) */}
+                <ConsistencyHeatmap />
+
+                {/* Exam Score / Accuracy / Speed Trend Chart */}
+                {data.results.length > 0 && (
+                  <ProgressChart results={data.results} />
+                )}
+
+                {/* Complete Daily 50-Q SSC CGL Quiz & Live Exam Comparison Report */}
+                <DailyQuizReportCard liveResults={data.results} />
+              </div>
+            )}
 
             {/* ============ TAB: MY WALLET & REDEEM ============ */}
             {activeTab === "wallet" && (

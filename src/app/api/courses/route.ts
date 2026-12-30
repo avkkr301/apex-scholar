@@ -266,7 +266,7 @@ export async function POST(req: Request) {
     if (insErr || !data) throw new Error(insErr?.message ?? "Failed to create course.");
 
     // Immediately trigger auto-start check if schedule is already in today's window
-    await syncDailyCourseClasses(sb);
+    await syncDailyCourseClasses(sb, { force: true });
 
     return jsonNoStore(
       {

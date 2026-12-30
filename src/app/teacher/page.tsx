@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  BarChart3,
   BookOpen,
   Calendar,
   Camera,
@@ -37,6 +38,8 @@ import {
 } from "@/components/teacher/NextClassCountdown";
 import { EndClassConfirmModal } from "@/components/live/EndClassConfirmModal";
 import { CourseResourcesModal } from "@/components/live/CourseResourcesModal";
+import { CourseCurriculumModal } from "@/components/live/CourseCurriculumModal";
+import { AttendanceMatrixCard } from "@/components/teacher/AttendanceMatrixCard";
 import type { TeacherStudentRow } from "@/app/api/teacher/students/route";
 import { formatDateOnly, formatDateTime } from "@/lib/format";
 import { DAY_SHORT_LABELS, formatTime12h } from "@/lib/live-class-format";
@@ -47,7 +50,7 @@ import type {
   SafeUser,
 } from "@/lib/types";
 
-type TeacherTab = "courses" | "students" | "classes" | "profile";
+type TeacherTab = "courses" | "students" | "attendance" | "classes" | "profile";
 
 function formatShortDate(iso?: string | null): string {
   if (!iso) return "TBA";
@@ -99,6 +102,7 @@ export default function TeacherPortalPage() {
   });
   const [savingCourseEdit, setSavingCourseEdit] = useState(false);
   const [resourcesCourse, setResourcesCourse] = useState<Course | null>(null);
+  const [workspaceCourse, setWorkspaceCourse] = useState<Course | null>(null);
   const [endTarget, setEndTarget] = useState<{
     title: string;
     roomCode?: string;
@@ -724,6 +728,11 @@ export default function TeacherPortalPage() {
               icon: Users,
             },
             {
+              id: "attendance" as TeacherTab,
+              label: "Attendance Matrix",
+              icon: BarChart3,
+            },
+            {
               id: "classes" as TeacherTab,
               label: `Live Classes (${classes.length})`,
               icon: Video,
@@ -1127,6 +1136,14 @@ export default function TeacherPortalPage() {
                           )}
                           <button
                             type="button"
+                            onClick={() => setWorkspaceCourse(c)}
+                            className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                            title="Syllabus tracker, homework & doubt Q&A"
+                          >
+                            <BookOpen className="h-3.5 w-3.5" /> LMS Workspace
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => setResourcesCourse(c)}
                             className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5 text-xs font-bold text-[#2B4EFF] hover:bg-indigo-100"
                             title="Manage recorded replays & PDF notes"
@@ -1267,6 +1284,13 @@ export default function TeacherPortalPage() {
                 </table>
               </div>
             )}
+          </div>
+        )}
+
+        {/* ================= TAB: ATTENDANCE MATRIX & REPLAY NUDGE ================= */}
+        {tab === "attendance" && (
+          <div className="space-y-5">
+            <AttendanceMatrixCard courses={courses} />
           </div>
         )}
 
@@ -1898,6 +1922,17 @@ export default function TeacherPortalPage() {
           endTarget?.onConfirm();
         }}
       />
+
+      {/* Course Syllabus, Homework & Q&A Workspace */}
+      {workspaceCourse && (
+        <CourseCurriculumModal
+          open={Boolean(workspaceCourse)}
+          courseId={workspaceCourse.id}
+          courseTitle={workspaceCourse.title}
+          canManage={true}
+          onClose={() => setWorkspaceCourse(null)}
+        />
+      )}
 
       {/* Course Replays & Daily PDF Notes Manager */}
       {resourcesCourse && (

@@ -248,88 +248,135 @@ export const DAY_SHORT_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"
  *   it will NOT auto-restart again today!
  * - Also marks auto_started classes ENDED once their daily window passes.
  */
-export async function syncDailyCourseClasses(sb: SupabaseClient): Promise<{
+let _lastSyncAt = 0;
+let _syncInFlight: Promise<{ started: number; ended: number }> | null = null;
+const SYNC_COOLDOWN_MS = 60_000; // At most once per minute per warm server instance
+
+export async function syncDailyCourseClasses(
+  sb: SupabaseClient,
+  opts?: { force?: boolean }
+): Promise<{
   started: number;
   ended: number;
 }> {
-  let started = 0;
-  let ended = 0;
-
-  try {
-    const { data: courses, error: cErr } = await sb
-      .from("courses")
-      .select("*")
-      .eq("status", "ACTIVE")
-      .eq("daily_auto_start_enabled", true);
-
-    if (cErr || !courses || courses.length === 0) return { started, ended };
-
-    const { dateKey, dayOfWeek, minutesSinceMidnight } = getIstClock();
-    const nowIso = new Date().toISOString();
-
-    for (const c of courses) {
-      const courseId = String(c.id);
-      const teacherId = c.teacher_id ? String(c.teacher_id) : null;
-      if (!teacherId) continue;
-
-      const activeDays: number[] = Array.isArray(c.active_days)
-        ? c.active_days.map((d: unknown) => Number(d))
-        : [1, 2, 3, 4, 5, 6];
-      if (!activeDays.includes(dayOfWeek)) continue;
-
-      const timeStr = String(c.daily_start_time ?? "19:00");
-      const tm = /^(\d{1,2}):(\d{2})/.exec(timeStr);
-      if (!tm) continue;
-      const startMins = Number(tm[1]) * 60 + Number(tm[2]);
-      const duration = Math.max(10, Math.min(360, Number(c.duration_minutes ?? 60)));
-      const endMins = startMins + duration;
-
-      // Check if an auto-started session already exists for today
-      const { data: existingToday } = await sb
-        .from("live_classes")
-        .select("id, status, manually_ended")
-        .eq("course_id", courseId)
-        .eq("session_date", dateKey)
-        .eq("auto_started", true)
-        .maybeSingle();
-
-      if (minutesSinceMidnight >= startMins && minutesSinceMidnight < endMins) {
-        if (!existingToday) {
-          const scheduledAtIso = new Date(`${dateKey}T${String(tm[1]).padStart(2, "0")}:${tm[2]}:00+05:30`).toISOString();
-          const { error: insErr } = await sb.from("live_classes").insert({
-            title: `${String(c.title)} — Live Class (${dateKey})`,
-            subject: String(c.subject ?? "General Studies"),
-            description: c.announcement ? String(c.announcement) : c.description ? String(c.description) : null,
-            room_code: generateRoomCode(),
-            course_id: courseId,
-            session_date: dateKey,
-            auto_started: true,
-            manually_ended: false,
-            teacher_id: teacherId,
-            scheduled_at: scheduledAtIso,
-            duration_minutes: duration,
-            max_students: Number(c.max_students ?? 50),
-            status: "LIVE",
-            started_at: nowIso,
-            created_by: c.created_by ?? null,
-          });
-          if (!insErr) started += 1;
-        }
-      } else if (
-        minutesSinceMidnight >= endMins &&
-        existingToday &&
-        existingToday.status === "LIVE"
-      ) {
-        const { error: updErr } = await sb
-          .from("live_classes")
-          .update({ status: "ENDED", ended_at: nowIso, updated_at: nowIso })
-          .eq("id", existingToday.id);
-        if (!updErr) ended += 1;
-      }
-    }
-  } catch {
-    // Graceful no-op if schema isn't migrated yet
+  const now = Date.now();
+  if (!opts?.force && _lastSyncAt > 0 && now - _lastSyncAt < SYNC_COOLDOWN_MS) {
+    return { started: 0, ended: 0 };
+  }
+  if (_syncInFlight && !opts?.force) {
+    return _syncInFlight;
   }
 
-  return { started, ended };
+  const run = async () => {
+    let started = 0;
+    let ended = 0;
+
+    try {
+      const { data: courses, error: cErr } = await sb
+        .from("courses")
+        .select("id, title, subject, description, announcement, teacher_id, active_days, daily_start_time, duration_minutes, max_students, created_by")
+        .eq("status", "ACTIVE")
+        .eq("daily_auto_start_enabled", true);
+
+      if (cErr || !courses || courses.length === 0) return { started, ended };
+
+      const { dateKey, dayOfWeek, minutesSinceMidnight } = getIstClock();
+      const nowIso = new Date().toISOString();
+
+      // Batch fetch today's auto-started sessions in ONE query instead of N+1!
+      const courseIds = courses.map((c) => String(c.id));
+      const { data: existingRows } = await sb
+        .from("live_classes")
+        .select("id, course_id, status, manually_ended")
+        .in("course_id", courseIds)
+        .eq("session_date", dateKey)
+        .eq("auto_started", true);
+
+      const existingByCourse = new Map<string, { id: string; status: string; manually_ended: boolean }>();
+      for (const r of existingRows ?? []) {
+        if (r.course_id) {
+          existingByCourse.set(String(r.course_id), {
+            id: String(r.id),
+            status: String(r.status),
+            manually_ended: Boolean(r.manually_ended),
+          });
+        }
+      }
+
+      const ops: Promise<void>[] = [];
+      for (const c of courses) {
+        const courseId = String(c.id);
+        const teacherId = c.teacher_id ? String(c.teacher_id) : null;
+        if (!teacherId) continue;
+
+        const activeDays: number[] = Array.isArray(c.active_days)
+          ? c.active_days.map((d: unknown) => Number(d))
+          : [1, 2, 3, 4, 5, 6];
+        if (!activeDays.includes(dayOfWeek)) continue;
+
+        const timeStr = String(c.daily_start_time ?? "19:00");
+        const tm = /^(\d{1,2}):(\d{2})/.exec(timeStr);
+        if (!tm) continue;
+        const startMins = Number(tm[1]) * 60 + Number(tm[2]);
+        const duration = Math.max(10, Math.min(360, Number(c.duration_minutes ?? 60)));
+        const endMins = startMins + duration;
+        const existingToday = existingByCourse.get(courseId);
+
+        if (minutesSinceMidnight >= startMins && minutesSinceMidnight < endMins) {
+          if (!existingToday) {
+            const scheduledAtIso = new Date(`${dateKey}T${String(tm[1]).padStart(2, "0")}:${tm[2]}:00+05:30`).toISOString();
+            ops.push(
+              Promise.resolve(
+                sb.from("live_classes").insert({
+                  title: `${String(c.title)} — Live Class (${dateKey})`,
+                  subject: String(c.subject ?? "General Studies"),
+                  description: c.announcement ? String(c.announcement) : c.description ? String(c.description) : null,
+                  room_code: generateRoomCode(),
+                  course_id: courseId,
+                  session_date: dateKey,
+                  auto_started: true,
+                  manually_ended: false,
+                  teacher_id: teacherId,
+                  scheduled_at: scheduledAtIso,
+                  duration_minutes: duration,
+                  max_students: Number(c.max_students ?? 50),
+                  status: "LIVE",
+                  started_at: nowIso,
+                  created_by: c.created_by ?? null,
+                })
+              ).then(({ error: insErr }) => {
+                if (!insErr) started += 1;
+              })
+            );
+          }
+        } else if (
+          minutesSinceMidnight >= endMins &&
+          existingToday &&
+          existingToday.status === "LIVE"
+        ) {
+          ops.push(
+            Promise.resolve(
+              sb
+                .from("live_classes")
+                .update({ status: "ENDED", ended_at: nowIso, updated_at: nowIso })
+                .eq("id", existingToday.id)
+            ).then(({ error: updErr }) => {
+              if (!updErr) ended += 1;
+            })
+          );
+        }
+      }
+      if (ops.length > 0) await Promise.all(ops);
+    } catch {
+      // Graceful no-op if schema isn't migrated yet
+    } finally {
+      _lastSyncAt = Date.now();
+      _syncInFlight = null;
+    }
+
+    return { started, ended };
+  };
+
+  _syncInFlight = run();
+  return _syncInFlight;
 }
