@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
 import { SEO_CONFIG, getConfiguredSiteUrl, getMetadataBase } from "@/lib/seo";
+import { PwaRegister } from "@/components/PwaRegister";
 import "./globals.css";
 
 const plusJakarta = Plus_Jakarta_Sans({
@@ -99,6 +100,7 @@ export default function RootLayout({
           `}
         </Script>
         {children}
+        <PwaRegister />
       </body>
     </html>
   );

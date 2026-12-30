@@ -1707,5 +1707,32 @@ CREATE POLICY "referrals_admin_all"
 GRANT ALL ON TABLE public.referrals TO service_role;
 
 -- ============================================================================
+-- FREE DEMO PREVIEW RESOURCES & ADMIN IN-APP ANNOUNCEMENT BLASTS
+-- ============================================================================
+ALTER TABLE public.course_resources
+  ADD COLUMN IF NOT EXISTS is_free_preview BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS public.student_broadcasts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  href TEXT NOT NULL DEFAULT '/dashboard',
+  target_course_id UUID REFERENCES public.courses(id) ON DELETE CASCADE,
+  created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_student_broadcasts_created
+  ON public.student_broadcasts (created_at DESC);
+
+ALTER TABLE public.student_broadcasts ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "student_broadcasts_admin_all" ON public.student_broadcasts;
+CREATE POLICY "student_broadcasts_admin_all"
+  ON public.student_broadcasts FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+GRANT ALL ON TABLE public.student_broadcasts TO service_role;
+
+-- ============================================================================
 -- DONE!
 -- ============================================================================

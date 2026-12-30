@@ -45,6 +45,8 @@ import { RetryWrongQuiz } from "@/components/student/RetryWrongQuiz";
 import { WalletTab } from "@/components/student/WalletTab";
 import { DailyQuizReportCard } from "@/components/student/DailyQuizReportCard";
 import { LiveClassesTab } from "@/components/student/LiveClassesTab";
+import { ConsistencyHeatmap } from "@/components/student/ConsistencyHeatmap";
+import { trackEvent } from "@/lib/analytics";
 import { getMissingProfileFields } from "@/lib/profile";
 import {
   formatCompactINR,
@@ -392,6 +394,11 @@ function StudentDashboardContent() {
         const regNo = json.registration?.regNo ?? "CONFIRMED";
         const examTitle = json.exam?.title ?? "your exam";
         const autoApproved = Boolean(json.autoApproved);
+        trackEvent("exam_enroll", {
+          exam_id: examId,
+          auto_approved: autoApproved,
+          has_promo: Boolean(promoCode),
+        });
 
         const refreshed = await fetchDashboardData();
         if (refreshed) {
@@ -1124,6 +1131,9 @@ function StudentDashboardContent() {
                     tone="blue"
                   />
                 </section>
+
+                {/* 12-Week Unified Study Consistency Heatmap (Daily Quiz + Live Classes) */}
+                <ConsistencyHeatmap />
 
                 {/* Live exam launch alert */}
                 {liveReadyExams.length > 0 && (

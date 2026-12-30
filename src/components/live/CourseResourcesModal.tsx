@@ -31,6 +31,7 @@ export function CourseResourcesModal({
   const [title, setTitle] = useState("");
   const [url, setUrl] = useState("");
   const [notes, setNotes] = useState("");
+  const [isFreePreview, setIsFreePreview] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -63,13 +64,14 @@ export function CourseResourcesModal({
       const res = await fetch(`/api/courses/${courseId}/resources`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind, title, url, notes }),
+        body: JSON.stringify({ kind, title, url, notes, isFreePreview }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error ?? "Failed to add resource.");
       setTitle("");
       setUrl("");
       setNotes("");
+      setIsFreePreview(false);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to save.");
@@ -151,7 +153,7 @@ export function CourseResourcesModal({
                 placeholder="https://youtube.com/... or https://drive.google.com/..."
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-[#2B4EFF]"
               />
-              <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                 <input
                   type="text"
                   value={notes}
@@ -159,6 +161,15 @@ export function CourseResourcesModal({
                   placeholder="Optional short note or homework instruction..."
                   className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-[#2B4EFF]"
                 />
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-bold text-emerald-800 whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    checked={isFreePreview}
+                    onChange={(e) => setIsFreePreview(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-emerald-600"
+                  />
+                  Free Demo
+                </label>
                 <button
                   type="submit"
                   disabled={saving}
@@ -230,7 +241,14 @@ export function CourseResourcesModal({
                       )}
                     </div>
                     <div className="min-w-0">
-                      <p className="truncate text-xs font-extrabold text-[#0B1221]">{r.title}</p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="truncate text-xs font-extrabold text-[#0B1221]">{r.title}</p>
+                        {r.isFreePreview && (
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[9px] font-extrabold uppercase text-emerald-800">
+                            Free Demo
+                          </span>
+                        )}
+                      </div>
                       {r.notes && (
                         <p className="mt-0.5 text-[11px] text-slate-600">{r.notes}</p>
                       )}

@@ -17,6 +17,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { Navbar, clearAuthCache, fetchCurrentUser } from "@/components/Navbar";
+import { trackEvent } from "@/lib/analytics";
 
 function SignupContent() {
   const router = useRouter();
@@ -91,6 +92,7 @@ function SignupContent() {
       }
 
       clearAuthCache();
+      trackEvent("sign_up", { has_referral: Boolean(refCode) });
       const target = redirectExamId
         ? `/dashboard?tab=exams&apply=${encodeURIComponent(redirectExamId)}`
         : "/dashboard";

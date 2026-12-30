@@ -7,7 +7,7 @@ import { jsonNoStore, requireAuth, requireTeacher } from "@/lib/auth-guards";
 const patchClassSchema = z.object({
   title: z.string().trim().min(3).max(140).optional(),
   subject: z.string().trim().min(2).max(80).optional(),
-  description: z.string().trim().max(2000).optional(),
+  description: z.string().trim().optional(),
   courseId: z.string().uuid().optional().nullable(),
   teacherId: z.string().uuid().optional(),
   scheduledAt: z.string().optional(),

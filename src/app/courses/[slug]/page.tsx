@@ -8,8 +8,11 @@ import {
   ArrowRight,
   Calendar,
   Clock,
+  ExternalLink,
+  FileText,
   GraduationCap,
   Megaphone,
+  PlayCircle,
   Radio,
   ShieldCheck,
   Video,
@@ -119,6 +122,28 @@ async function CourseDetailContent({ slug }: { slug: string }) {
   const safeAnn = sanitizeText(course.announcement);
   const safeDesc = sanitizeText(course.description);
 
+  // Load any Free Demo Preview videos/notes marked by teacher/admin
+  let freePreviews: Array<{ id: string; kind: string; title: string; url: string; notes: string | null }> = [];
+  try {
+    const sb = getSupabaseAdmin();
+    const { data: prevRows } = await sb
+      .from("course_resources")
+      .select("id, kind, title, url, notes")
+      .eq("course_id", course.id)
+      .eq("is_free_preview", true)
+      .order("created_at", { ascending: false })
+      .limit(6);
+    freePreviews = (prevRows ?? []).map((r) => ({
+      id: String(r.id),
+      kind: String(r.kind ?? "REPLAY"),
+      title: String(r.title ?? "Free Demo"),
+      url: String(r.url ?? ""),
+      notes: r.notes ? String(r.notes) : null,
+    }));
+  } catch {
+    freePreviews = [];
+  }
+
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-10 sm:px-6 lg:px-8">
       <Link
@@ -227,6 +252,35 @@ async function CourseDetailContent({ slug }: { slug: string }) {
               <p className="whitespace-pre-line text-xs font-semibold leading-relaxed text-amber-900">
                 {safeAnn}
               </p>
+            </div>
+          )}
+
+          {freePreviews.length > 0 && (
+            <div className="space-y-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4">
+              <h2 className="text-xs font-extrabold uppercase tracking-wide text-emerald-900">
+                Free Demo Previews (Try Before Enrolling)
+              </h2>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {freePreviews.map((fp) => (
+                  <a
+                    key={fp.id}
+                    href={fp.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-white px-3.5 py-2.5 text-xs font-bold text-[#0B1221] shadow-sm transition hover:border-emerald-400"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      {fp.kind === "NOTES" ? (
+                        <FileText className="h-4 w-4 shrink-0 text-[#2B4EFF]" />
+                      ) : (
+                        <PlayCircle className="h-4 w-4 shrink-0 text-red-600" />
+                      )}
+                      <span className="truncate">{fp.title}</span>
+                    </span>
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                  </a>
+                ))}
+              </div>
             </div>
           )}
 

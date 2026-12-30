@@ -9,6 +9,7 @@ const createSchema = z.object({
   title: z.string().trim().min(2, "Enter a title.").max(140),
   url: z.string().trim().url("Enter a valid https:// URL.").max(1000),
   notes: z.string().trim().max(500).optional().default(""),
+  isFreePreview: z.boolean().optional().default(false),
   liveClassId: z.string().uuid().optional().nullable(),
 });
 
@@ -27,6 +28,7 @@ function mapResource(r: Record<string, unknown>): CourseResource {
     title: String(r.title ?? ""),
     url: String(r.url ?? ""),
     notes: r.notes ? String(r.notes) : null,
+    isFreePreview: Boolean(r.is_free_preview),
     createdBy: r.created_by ? String(r.created_by) : null,
     createdAt: String(r.created_at ?? new Date().toISOString()),
   };
@@ -139,6 +141,7 @@ export async function POST(
         title: d.title,
         url: d.url,
         notes: d.notes || null,
+        is_free_preview: Boolean(d.isFreePreview),
         created_by: session.userId,
       })
       .select("*")

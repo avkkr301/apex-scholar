@@ -6,8 +6,10 @@ import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowLeft,
+  BarChart3,
   Camera,
   Check,
+  Circle,
   Copy,
   Hand,
   LayoutGrid,
@@ -41,6 +43,7 @@ import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import { EndClassConfirmModal } from "./EndClassConfirmModal";
 import { SessionSummaryModal, type SessionSummaryData } from "./SessionSummaryModal";
 import { LiveWhiteboard, type WhiteboardStroke } from "./LiveWhiteboard";
+import { LivePollPanel, type LivePollState } from "./LivePollPanel";
 import type { LiveClass, LiveClassStatus, UserRole } from "@/lib/types";
 
 interface ViewerInfo {
@@ -283,6 +286,13 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
   const [kickedNotice, setKickedNotice] = useState<string | null>(null);
   const [audioOnlySaver, setAudioOnlySaver] = useState(false);
   const [whiteboardOpen, setWhiteboardOpen] = useState(false);
+  const [pollOpen, setPollOpen] = useState(false);
+  const [activePoll, setActivePoll] = useState<LivePollState | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [recSeconds, setRecSeconds] = useState(0);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const recStreamRef = useRef<MediaStream | null>(null);
   const wbStrokeHandlerRef = useRef<((s: WhiteboardStroke) => void) | null>(null);
   const wbClearHandlerRef = useRef<(() => void) | null>(null);
   const iceServersRef = useRef<RTCIceServer[]>(getIceServers());
@@ -1243,6 +1253,30 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
         wbClearHandlerRef.current?.();
       });
 
+      // In-Class Live Poll real-time sync
+      channel.on("broadcast", { event: "poll-start" }, ({ payload }) => {
+        const p = payload as Record<string, unknown>;
+        if (p.poll) {
+          setActivePoll(p.poll as LivePollState);
+          setPollOpen(true);
+        }
+      });
+      channel.on("broadcast", { event: "poll-vote" }, ({ payload }) => {
+        const p = payload as Record<string, unknown>;
+        const pollId = String(p.pollId ?? "");
+        const voterId = String(p.fromPeerId ?? "");
+        const opt = String(p.option ?? "") as "A" | "B" | "C" | "D";
+        if (!pollId || !voterId || !["A", "B", "C", "D"].includes(opt)) return;
+        setActivePoll((prev) =>
+          prev && prev.id === pollId
+            ? { ...prev, votes: { ...prev.votes, [voterId]: opt } }
+            : prev
+        );
+      });
+      channel.on("broadcast", { event: "poll-end" }, () => {
+        setActivePoll((prev) => (prev ? { ...prev, active: false } : prev));
+      });
+
       channel.subscribe((status) => {
         if (status === "SUBSCRIBED") {
           setConnStatus("connected");
@@ -1274,6 +1308,67 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
       setMediaError("Failed to connect to live classroom. Please check your internet and retry.");
     } finally {
       setJoining(false);
+    }
+  };
+
+  // Recording duration timer
+  useEffect(() => {
+    if (!recording) {
+      setRecSeconds(0);
+      return;
+    }
+    const id = window.setInterval(() => setRecSeconds((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [recording]);
+
+  // 1-Click Local Class Recording (zero server storage cost — downloads .webm straight to host laptop!)
+  const toggleRecording = async () => {
+    if (!isHost) return;
+    if (recording && recorderRef.current) {
+      recorderRef.current.stop();
+      return;
+    }
+    try {
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: true,
+      });
+      const tracks = [...displayStream.getVideoTracks()];
+      const localMic = localStreamRef.current?.getAudioTracks()[0];
+      if (localMic) tracks.push(localMic.clone());
+      else tracks.push(...displayStream.getAudioTracks());
+
+      const mixed = new MediaStream(tracks);
+      recStreamRef.current = displayStream;
+      recChunksRef.current = [];
+      const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
+        ? "video/webm;codecs=vp9,opus"
+        : "video/webm";
+      const rec = new MediaRecorder(mixed, { mimeType });
+      recorderRef.current = rec;
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recChunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        const blob = new Blob(recChunksRef.current, { type: "video/webm" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${liveClass.roomCode || "class"}-${Date.now()}.webm`;
+        a.click();
+        URL.revokeObjectURL(url);
+        recStreamRef.current?.getTracks().forEach((t) => t.stop());
+        recStreamRef.current = null;
+        recorderRef.current = null;
+        setRecording(false);
+      };
+      displayStream.getVideoTracks()[0]?.addEventListener("ended", () => {
+        if (rec.state !== "inactive") rec.stop();
+      });
+      rec.start(1000);
+      setRecording(true);
+    } catch {
+      // User cancelled screen capture picker
     }
   };
 
@@ -1346,6 +1441,10 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
       localMonitorCleanupRef.current?.();
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
       screenTrackRef.current?.stop();
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        recorderRef.current.stop();
+      }
+      recStreamRef.current?.getTracks().forEach((t) => t.stop());
     };
     window.addEventListener("beforeunload", cleanup);
     return () => {
@@ -2543,6 +2642,38 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
               <Megaphone className="h-5 w-5" />
               <span className="hidden sm:inline">Announce</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setPollOpen((v) => !v)}
+              className={`flex h-11 items-center gap-1.5 rounded-2xl px-3.5 text-xs font-bold transition ${
+                pollOpen || activePoll?.active
+                  ? "bg-indigo-600 text-white"
+                  : "bg-white/10 text-white hover:bg-white/20"
+              }`}
+              title="Launch Live Poll (A/B/C/D)"
+            >
+              <BarChart3 className="h-5 w-5" />
+              <span className="hidden md:inline">Poll</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleRecording}
+              className={`flex h-11 items-center gap-1.5 rounded-2xl px-3.5 text-xs font-bold transition ${
+                recording
+                  ? "bg-red-600 text-white animate-pulse"
+                  : "bg-white/10 text-white hover:bg-white/20"
+              }`}
+              title="Record class locally to your computer (.webm)"
+            >
+              <Circle className={`h-4 w-4 ${recording ? "fill-white" : "fill-red-500 text-red-500"}`} />
+              <span className="hidden md:inline tabular-nums">
+                {recording
+                  ? `REC ${String(Math.floor(recSeconds / 60)).padStart(2, "0")}:${String(
+                      recSeconds % 60
+                    ).padStart(2, "0")}`
+                  : "Record"}
+              </span>
+            </button>
           </>
         ) : (
           <>
@@ -2642,6 +2773,39 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
         onClose={() => setSummaryOpen(false)}
         onExitRoom={leaveRoom}
       />
+
+      {/* In-Class Live Poll Panel (A/B/C/D) */}
+      {pollOpen && (
+        <LivePollPanel
+          isHost={isHost}
+          poll={activePoll}
+          myPeerId={peerIdRef.current}
+          onStartPoll={(question, options) => {
+            const newPoll: LivePollState = {
+              id: `poll-${Date.now()}`,
+              question,
+              options,
+              votes: {},
+              active: true,
+            };
+            setActivePoll(newPoll);
+            broadcast("poll-start", { poll: newPoll });
+          }}
+          onVote={(pollId, option) => {
+            setActivePoll((prev) =>
+              prev && prev.id === pollId
+                ? { ...prev, votes: { ...prev.votes, [peerIdRef.current]: option } }
+                : prev
+            );
+            broadcast("poll-vote", { pollId, option });
+          }}
+          onEndPoll={() => {
+            setActivePoll((prev) => (prev ? { ...prev, active: false } : prev));
+            broadcast("poll-end", {});
+          }}
+          onClose={() => setPollOpen(false)}
+        />
+      )}
 
       {/* Teacher Live Announcement Broadcast Modal */}
       {announceOpen && isHost && (

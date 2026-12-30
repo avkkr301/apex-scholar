@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { listExams } from "@/lib/repo";
 import { ALL_INDIA_LOCATIONS } from "@/lib/india-locations";
+import { EXAM_TOPICS } from "@/lib/exam-topics";
 import { getConfiguredSiteUrl } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +14,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const staticPages: MetadataRoute.Sitemap = [
     { url: `${baseUrl}/`, lastModified, changeFrequency: "daily", priority: 1 },
     { url: `${baseUrl}/locations`, lastModified, changeFrequency: "weekly", priority: 0.95 },
+    { url: `${baseUrl}/mock-test`, lastModified, changeFrequency: "weekly", priority: 0.95 },
     { url: `${baseUrl}/exams`, lastModified, changeFrequency: "daily", priority: 0.95 },
     { url: `${baseUrl}/daily-quiz`, lastModified, changeFrequency: "daily", priority: 0.9 },
     { url: `${baseUrl}/live/check`, lastModified, changeFrequency: "monthly", priority: 0.7 },
@@ -76,10 +78,18 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: loc.type === "state" ? 0.85 : 0.78,
   }));
 
+  const topicEntries: MetadataRoute.Sitemap = EXAM_TOPICS.map((t) => ({
+    url: `${baseUrl}/mock-test/${encodeURIComponent(t.slug)}`,
+    lastModified,
+    changeFrequency: "weekly",
+    priority: 0.88,
+  }));
+
   return [
     ...staticPages,
     ...examEntries,
     ...courseEntries,
+    ...topicEntries,
     ...classLocationEntries,
     ...testLocationEntries,
   ];

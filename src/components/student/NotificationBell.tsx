@@ -8,6 +8,7 @@ import {
   Bell,
   CheckCheck,
   CheckCircle2,
+  Megaphone,
   MessageSquareText,
   Wallet,
 } from "lucide-react";
@@ -22,7 +23,8 @@ interface StudentNotification {
     | "reply"
     | "wallet_credit"
     | "withdrawal_approved"
-    | "withdrawal_rejected";
+    | "withdrawal_rejected"
+    | "broadcast";
   title: string;
   body: string;
   href: string;
@@ -142,6 +144,8 @@ export function NotificationBell({
         return <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />;
       case "withdrawal_rejected":
         return <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />;
+      case "broadcast":
+        return <Megaphone className="h-4 w-4 shrink-0 text-amber-600" />;
     }
   };
 

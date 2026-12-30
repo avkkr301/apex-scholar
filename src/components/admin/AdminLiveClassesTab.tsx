@@ -35,6 +35,7 @@ import { compressScreenshot } from "@/lib/image-compress";
 import { DAY_SHORT_LABELS, formatTime12h } from "@/lib/live-class-format";
 import { EndClassConfirmModal } from "@/components/live/EndClassConfirmModal";
 import { CourseResourcesModal } from "@/components/live/CourseResourcesModal";
+import { AdminBroadcastCard } from "@/components/admin/AdminBroadcastCard";
 import type { Course, CourseEnrollment, CourseStatus, LiveClass } from "@/lib/types";
 
 export function AdminLiveClassesTab() {
@@ -614,6 +615,9 @@ export function AdminLiveClassesTab() {
           Please run the latest <strong>Courses, Daily Auto-Start &amp; Announcements</strong> SQL migration in Supabase SQL Editor to enable full course-based classrooms.
         </div>
       )}
+
+      {/* One-Click In-App Announcement Blast */}
+      <AdminBroadcastCard courses={courses} />
 
       {/* Header Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">

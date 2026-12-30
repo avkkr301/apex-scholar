@@ -24,6 +24,7 @@ import {
   type DailyQuizSection,
 } from "@/lib/daily-quiz";
 import type { OptionKey } from "@/lib/types";
+import { trackEvent } from "@/lib/analytics";
 
 interface DailyLeaderboardEntry {
   id: string;
@@ -171,6 +172,11 @@ export function DailyQuizClient({
     setPhase("result");
 
     const stats = computeStats(finalAnswers);
+    trackEvent("daily_quiz_complete", {
+      score: stats.score,
+      total: questions.length,
+      accuracy: stats.accuracy,
+    });
 
     setStreak((prev) => {
       let nextCurrent = prev.current;

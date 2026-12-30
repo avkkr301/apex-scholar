@@ -467,6 +467,7 @@ export interface CourseResource {
   title: string;
   url: string;
   notes?: string | null;
+  isFreePreview?: boolean;
   createdBy?: string | null;
   createdAt: string;
 }

@@ -17,6 +17,7 @@ export interface SiteFooterProps {
 
 const PLATFORM_LINKS = [
   { href: "/exams", label: "All Exams & Syllabus" },
+  { href: "/mock-test", label: "Mock Test Hub (SSC / RRB)" },
   { href: "/locations", label: "All-India Cities & States" },
   { href: "/daily-quiz", label: "Daily 50-Q SSC Quiz" },
   { href: "/practice", label: "Free Practice Mock" },

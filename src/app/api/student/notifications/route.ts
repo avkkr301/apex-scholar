@@ -5,6 +5,7 @@ import {
   listResults,
 } from "@/lib/repo";
 import { getUserWalletSummary } from "@/lib/wallet";
+import { getSupabaseAdmin } from "@/lib/supabase";
 import { requireAuth, jsonNoStore } from "@/lib/auth-guards";
 
 export interface StudentNotification {
@@ -16,7 +17,8 @@ export interface StudentNotification {
     | "reply"
     | "wallet_credit"
     | "withdrawal_approved"
-    | "withdrawal_rejected";
+    | "withdrawal_rejected"
+    | "broadcast";
   title: string;
   body: string;
   href: string;
@@ -139,6 +141,38 @@ export async function GET() {
           });
         }
       }
+    }
+
+    // Admin in-app announcement blasts (platform-wide OR enrolled course)
+    try {
+      const sb = getSupabaseAdmin();
+      const { data: enrRows } = await sb
+        .from("course_enrollments")
+        .select("course_id")
+        .eq("user_id", session.userId)
+        .eq("status", "APPROVED");
+      const enrolledCourseIds = new Set((enrRows ?? []).map((e) => String(e.course_id)));
+
+      const { data: blasts } = await sb
+        .from("student_broadcasts")
+        .select("id, title, message, href, target_course_id, created_at")
+        .order("created_at", { ascending: false })
+        .limit(10);
+
+      for (const b of blasts ?? []) {
+        const target = b.target_course_id ? String(b.target_course_id) : null;
+        if (target && !enrolledCourseIds.has(target)) continue;
+        items.push({
+          id: `broadcast-${String(b.id)}`,
+          type: "broadcast",
+          title: String(b.title ?? "Announcement"),
+          body: String(b.message ?? ""),
+          href: String(b.href ?? "/dashboard"),
+          timestamp: String(b.created_at ?? new Date().toISOString()),
+        });
+      }
+    } catch {
+      // non-fatal if student_broadcasts migration hasn't run yet
     }
 
     items.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());

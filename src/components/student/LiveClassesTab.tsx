@@ -28,6 +28,7 @@ import { formatDateTime, formatINR } from "@/lib/format";
 import { compressScreenshot } from "@/lib/image-compress";
 import { DAY_SHORT_LABELS, formatTime12h } from "@/lib/live-class-format";
 import { CourseResourcesModal } from "@/components/live/CourseResourcesModal";
+import { trackEvent } from "@/lib/analytics";
 import type { Course, CourseEnrollment, LiveClass } from "@/lib/types";
 
 interface PaymentData {
@@ -132,6 +133,7 @@ export function LiveClassesTab() {
       const walletBalance = Number(json.walletAvailableBalance ?? 0);
 
       if (enrollment.status === "APPROVED") {
+        trackEvent("course_enroll", { course_code: course.code, status: "approved" });
         setCheckout(null);
         setToast({
           type: "ok",
