@@ -49,14 +49,15 @@ export async function PATCH(
       return NextResponse.json({ error: "Registration not found" }, { status: 404 });
     }
 
+    let referralCredited = false;
     if (parsed.data.status === "APPROVED") {
-      await creditReferralBonusIfEligible({
+      referralCredited = await creditReferralBonusIfEligible({
         refereeId: registration.userId,
         reason: `Exam Registration ${registration.regNo}`,
       });
     }
 
-    return jsonNoStore({ registration, refundedAmount });
+    return jsonNoStore({ registration, refundedAmount, referralCredited });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to update registration." },

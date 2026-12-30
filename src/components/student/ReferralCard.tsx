@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Gift, Loader2, Users } from "lucide-react";
 import { formatINR } from "@/lib/format";
 
@@ -12,6 +12,7 @@ interface ReferralData {
   totalReferred: number;
   totalCredited: number;
   totalEarned: number;
+  newlyCredited?: number;
   referrals: Array<{
     id: string;
     friendName: string;
@@ -21,16 +22,25 @@ interface ReferralData {
   }>;
 }
 
-export function ReferralCard() {
+export function ReferralCard({ onBonusCredited }: { onBonusCredited?: () => void }) {
   const [data, setData] = useState<ReferralData | null>(null);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
+  const onBonusCreditedRef = useRef(onBonusCredited);
+  useEffect(() => {
+    onBonusCreditedRef.current = onBonusCredited;
+  }, [onBonusCredited]);
 
   useEffect(() => {
     fetch("/api/student/referrals", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((json) => {
-        if (json?.referralCode) setData(json as ReferralData);
+        if (json?.referralCode) {
+          setData(json as ReferralData);
+          if ((json.newlyCredited ?? 0) > 0) {
+            onBonusCreditedRef.current?.();
+          }
+        }
       })
       .finally(() => setLoading(false));
   }, []);
@@ -63,7 +73,7 @@ export function ReferralCard() {
             Invite friends &amp; get {formatINR(data.bonusPerReferral)} per approved enrollment
           </h4>
           <p className="mt-0.5 text-xs text-slate-600">
-            Share your personal link — bonus credits directly to your wallet automatically.
+            Auto-credits directly to your wallet as soon as your referred friend joins an exam or course approved by admin.
           </p>
         </div>
 
@@ -95,13 +105,19 @@ export function ReferralCard() {
         </button>
       </div>
 
+      {!data.tableReady && (
+        <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+          Referral tracking table is pending setup by admin. Your code is saved and ready once enabled.
+        </p>
+      )}
+
       {data.referrals.length > 0 && (
         <div className="mt-4 border-t border-slate-200/70 pt-3">
           <p className="mb-2 flex items-center gap-1.5 text-[11px] font-extrabold text-slate-600">
             <Users className="h-3.5 w-3.5" /> Your Invited Friends
           </p>
           <div className="flex flex-wrap gap-2">
-            {data.referrals.slice(0, 6).map((r) => (
+            {data.referrals.slice(0, 12).map((r) => (
               <span
                 key={r.id}
                 className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold ${
@@ -110,7 +126,10 @@ export function ReferralCard() {
                     : "bg-slate-100 text-slate-700"
                 }`}
               >
-                {r.friendName} • {r.status === "CREDITED" ? `+${formatINR(r.bonusAmount)}` : "Pending"}
+                {r.friendName} •{" "}
+                {r.status === "CREDITED"
+                  ? `+${formatINR(r.bonusAmount)} Credited`
+                  : "Pending Approval"}
               </span>
             ))}
           </div>

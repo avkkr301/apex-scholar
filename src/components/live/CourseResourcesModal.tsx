@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ExternalLink, FileText, Loader2, PlayCircle, Plus, Trash2, X } from "lucide-react";
+import { Bookmark, ExternalLink, FileText, Loader2, PlayCircle, Plus, Trash2, X } from "lucide-react";
 import { formatDateTime } from "@/lib/format";
 import type { CourseResource, CourseResourceKind } from "@/lib/types";
 
@@ -11,6 +11,18 @@ interface CourseResourcesModalProps {
   courseTitle: string;
   canManage: boolean;
   onClose: () => void;
+}
+
+const BOOKMARKS_KEY = "apex_revision_bookmarks_v1";
+
+interface SavedBookmarkItem {
+  id: string;
+  courseId: string;
+  courseTitle: string;
+  kind: CourseResourceKind;
+  title: string;
+  url: string;
+  savedAt: string;
 }
 
 export function CourseResourcesModal({
@@ -25,6 +37,45 @@ export function CourseResourcesModal({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<"ALL" | CourseResourceKind>("ALL");
+  const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!open) return;
+    try {
+      const raw = localStorage.getItem(BOOKMARKS_KEY);
+      const list = raw ? (JSON.parse(raw) as SavedBookmarkItem[]) : [];
+      setSavedIds(new Set(list.map((b) => b.id)));
+    } catch {
+      setSavedIds(new Set());
+    }
+  }, [open]);
+
+  const toggleBookmark = (r: CourseResource) => {
+    try {
+      const raw = localStorage.getItem(BOOKMARKS_KEY);
+      const list: SavedBookmarkItem[] = raw ? (JSON.parse(raw) as SavedBookmarkItem[]) : [];
+      const exists = list.some((b) => b.id === r.id);
+      const next = exists
+        ? list.filter((b) => b.id !== r.id)
+        : [
+            {
+              id: r.id,
+              courseId,
+              courseTitle,
+              kind: r.kind,
+              title: r.title,
+              url: r.url,
+              savedAt: new Date().toISOString(),
+            },
+            ...list.slice(0, 49),
+          ];
+      localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(next));
+      setSavedIds(new Set(next.map((b) => b.id)));
+      window.dispatchEvent(new Event("apex-bookmarks-updated"));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
 
   // Teacher/Admin add form
   const [kind, setKind] = useState<CourseResourceKind>("REPLAY");
@@ -258,6 +309,21 @@ export function CourseResourcesModal({
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleBookmark(r)}
+                      className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                        savedIds.has(r.id)
+                          ? "border-amber-300 bg-amber-100 text-amber-900"
+                          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                      }`}
+                      title={savedIds.has(r.id) ? "Saved for Revision" : "Save for Revision"}
+                    >
+                      <Bookmark
+                        className={`h-3.5 w-3.5 ${savedIds.has(r.id) ? "fill-amber-600 text-amber-600" : ""}`}
+                      />
+                      <span className="hidden sm:inline">{savedIds.has(r.id) ? "Saved" : "Save"}</span>
+                    </button>
                     <a
                       href={r.url}
                       target="_blank"

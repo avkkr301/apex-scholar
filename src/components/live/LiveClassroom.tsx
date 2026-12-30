@@ -22,13 +22,16 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  Minimize2,
   MonitorUp,
+  Move,
   PenTool,
   PhoneOff,
   Radio,
   RefreshCw,
   Send,
   ShieldCheck,
+  Smile,
   Square,
   SwitchCamera,
   Unlock,
@@ -84,6 +87,24 @@ interface ChatMessage {
   text: string;
   ts: string;
 }
+
+interface FloatingReaction {
+  id: string;
+  emoji: string;
+  senderName: string;
+  leftPct: number;
+}
+
+type PipCorner = "bottom-left" | "top-left" | "bottom-right" | "top-right" | "hidden";
+
+const TEACHER_CHAT_SNIPPETS = [
+  "Please solve Q1–Q5 in your notebook.",
+  "Drop your doubts in chat — I'll review them shortly.",
+  "Formula: Speed = Distance / Time",
+  "Next live class tomorrow at the same time IST.",
+];
+
+const REACTION_EMOJIS = ["👍", "👏", "❓", "🔥"] as const;
 
 interface RosterStudent {
   peerId: string;
@@ -400,6 +421,49 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
   const [unreadChat, setUnreadChat] = useState(0);
   const chatOpenRef = useRef(false);
   chatOpenRef.current = chatOpen;
+
+  // Classroom UX upgrades: reactions, hand-raise queue, mute-on-join, PiP corner, fullscreen, reconnect
+  const [reactions, setReactions] = useState<FloatingReaction[]>([]);
+  const [handQueue, setHandQueue] = useState<Array<{ peerId: string; name: string; ts: number }>>([]);
+  const [muteOnJoin, setMuteOnJoin] = useState(false);
+  const muteOnJoinRef = useRef(false);
+  muteOnJoinRef.current = muteOnJoin;
+  const [teacherPipCorner, setTeacherPipCorner] = useState<PipCorner>("bottom-left");
+  const [reconnecting, setReconnecting] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const hadConnectedOnceRef = useRef(false);
+
+  // Track fullscreen state changes cleanly
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFs);
+    return () => document.removeEventListener("fullscreenchange", onFs);
+  }, []);
+
+  const toggleStageFullscreen = useCallback(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => null);
+    } else {
+      el.requestFullscreen().catch(() => null);
+    }
+  }, []);
+
+  const cycleTeacherPip = useCallback(() => {
+    const order: PipCorner[] = ["bottom-left", "top-left", "top-right", "bottom-right", "hidden"];
+    setTeacherPipCorner((cur) => order[(order.indexOf(cur) + 1) % order.length]!);
+  }, []);
+
+  const spawnReaction = useCallback((emoji: string, senderName: string) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const leftPct = 12 + Math.floor(Math.random() * 72);
+    setReactions((prev) => [...prev.slice(-14), { id, emoji, senderName, leftPct }]);
+    window.setTimeout(() => {
+      setReactions((prev) => prev.filter((r) => r.id !== id));
+    }, 3200);
+  }, []);
 
   // Keep latest local media state in refs for signaling callbacks
   const micOnRef = useRef(micOn);
@@ -878,6 +942,7 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
       return next;
     });
     setSpotlightPeerId((cur) => (cur === remotePeerId ? null : cur));
+    setHandQueue((prev) => prev.filter((h) => h.peerId !== remotePeerId));
   }, []);
 
   // Create/get RTCPeerConnection for a remote peer
@@ -1131,6 +1196,10 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
           });
           await pc.setLocalDescription(offer);
           broadcast("offer", { toPeerId: fromId, sdp: offer });
+          // Enforce room default "Mute Students on Join"
+          if (muteOnJoinRef.current) {
+            broadcast("teacher-mute", { toPeerId: fromId });
+          }
           // Send current host stream IDs so late-joining students classify Screen vs Face Cam immediately!
           broadcast("host-streams", {
             camStreamId: localStreamRef.current?.id ?? null,
@@ -1278,6 +1347,17 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
         const p = payload as Record<string, unknown>;
         const fromId = String(p.fromPeerId ?? "");
         if (!fromId || fromId === peerIdRef.current) return;
+        if (p.handRaised !== undefined) {
+          const raised = Boolean(p.handRaised);
+          const studentName = String(p.name ?? "Student");
+          setHandQueue((prev) => {
+            if (raised) {
+              if (prev.some((h) => h.peerId === fromId)) return prev;
+              return [...prev, { peerId: fromId, name: studentName, ts: Date.now() }];
+            }
+            return prev.filter((h) => h.peerId !== fromId);
+          });
+        }
         setPeers((prev) => {
           const cur = prev[fromId];
           if (!cur) return prev;
@@ -1292,6 +1372,22 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
             },
           };
         });
+      });
+
+      // Floating Emoji Reactions (👍 👏 ❓ 🔥)
+      channel.on("broadcast", { event: "reaction" }, ({ payload }) => {
+        const p = payload as Record<string, unknown>;
+        const emoji = String(p.emoji ?? "");
+        if (!REACTION_EMOJIS.includes(emoji as (typeof REACTION_EMOJIS)[number])) return;
+        spawnReaction(emoji, String(p.name ?? "Student"));
+      });
+
+      // Room settings sync (Mute on Join)
+      channel.on("broadcast", { event: "room-settings" }, ({ payload }) => {
+        const p = payload as Record<string, unknown>;
+        if (p.muteOnJoin !== undefined) {
+          setMuteOnJoin(Boolean(p.muteOnJoin));
+        }
       });
 
       // Teacher force-mute command for student(s)
@@ -1440,6 +1536,8 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
       channel.subscribe((status) => {
         if (status === "SUBSCRIBED") {
           setConnStatus("connected");
+          setReconnecting(false);
+          hadConnectedOnceRef.current = true;
           if (isHost) {
             broadcast("host-ready", {});
           } else {
@@ -1447,13 +1545,25 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
               micOn: micOnRef.current,
               camOn: camOnRef.current,
               speaking: false,
-              handRaised: false,
+              handRaised: handRef.current,
             });
           }
         } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
           setConnStatus("error");
+          if (hadConnectedOnceRef.current) setReconnecting(true);
         }
       });
+
+      // Load persistent session chat history (gracefully returns [] if table not migrated)
+      fetch(`/api/live-classes/${liveClass.id}/chat`, { cache: "no-store" })
+        .then(async (r) => {
+          if (!r.ok) return;
+          const j = await r.json().catch(() => ({}));
+          if (Array.isArray(j.messages) && j.messages.length > 0) {
+            setMessages(j.messages as ChatMessage[]);
+          }
+        })
+        .catch(() => null);
 
       setPhase("room");
 
@@ -1928,23 +2038,84 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
     }
   };
 
+  const sendChatText = useCallback(
+    (rawText: string) => {
+      const text = rawText.trim();
+      if (!text) return;
+      setMessages((prev) => [
+        ...prev.slice(-149),
+        {
+          id: `${Date.now()}-me`,
+          senderName: `${viewer.name} (You)`,
+          isHost,
+          text,
+          ts: new Date().toLocaleTimeString("en-IN", {
+            hour: "numeric",
+            minute: "2-digit",
+            timeZone: "Asia/Kolkata",
+          }),
+        },
+      ]);
+      broadcast("chat", { text });
+      // Persist to DB asynchronously (non-blocking)
+      fetch(`/api/live-classes/${liveClass.id}/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      }).catch(() => null);
+    },
+    [broadcast, isHost, liveClass.id, viewer.name]
+  );
+
   const sendChat = (e: React.FormEvent) => {
     e.preventDefault();
     const text = chatInput.trim();
     if (!text) return;
     setChatInput("");
-    setMessages((prev) => [
-      ...prev.slice(-99),
-      {
-        id: `${Date.now()}-me`,
-        senderName: `${viewer.name} (You)`,
-        isHost,
-        text,
-        ts: new Date().toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }),
-      },
-    ]);
-    broadcast("chat", { text });
+    sendChatText(text);
   };
+
+  const sendReaction = (emoji: (typeof REACTION_EMOJIS)[number]) => {
+    spawnReaction(emoji, viewer.name);
+    broadcast("reaction", { emoji });
+  };
+
+  const callNextHand = () => {
+    if (!isHost || handQueue.length === 0) return;
+    const next = handQueue[0]!;
+    setHandQueue((prev) => prev.slice(1));
+    setSpotlightPeerId(next.peerId);
+    setPeers((prev) => {
+      const cur = prev[next.peerId];
+      if (!cur) return prev;
+      return { ...prev, [next.peerId]: { ...cur, handRaised: false } };
+    });
+    sendChatText(`Calling on ${next.name} — please go ahead and speak!`);
+  };
+
+  // Teacher keyboard shortcuts (M mic, V cam, S share screen, W board, P poll, R record)
+  useEffect(() => {
+    if (!isHost || phase !== "room") return;
+    const onShortcut = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select") return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "m") toggleMic();
+      else if (key === "v") toggleCam();
+      else if (key === "s") toggleScreenShare();
+      else if (key === "w") {
+        setWhiteboardOpen((cur) => {
+          const next = !cur;
+          broadcast("whiteboard-toggle", { open: next });
+          return next;
+        });
+      } else if (key === "p") setPollOpen((cur) => !cur);
+      else if (key === "r") toggleRecording();
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  });
 
   const copyJoinLink = () => {
     const url = `${window.location.origin}/live/${liveClass.id}`;
@@ -2297,7 +2468,13 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
             {isHost ? `${studentPeers.length} online` : hostPeer ? "Live" : "Waiting"}
           </span>
 
-          {connStatus === "connecting" && (
+          {reconnecting && (
+            <span className="inline-flex items-center gap-1 rounded-xl border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[10px] font-extrabold text-amber-200">
+              <Loader2 className="h-3 w-3 animate-spin" /> Reconnecting...
+            </span>
+          )}
+
+          {connStatus === "connecting" && !reconnecting && (
             <span className="hidden items-center gap-1 text-[11px] font-semibold text-amber-300 sm:inline-flex">
               <Loader2 className="h-3 w-3 animate-spin" /> Syncing
             </span>
@@ -2414,6 +2591,24 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
                 {compactGrid ? "Standard" : "Wall"}
               </button>
 
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !muteOnJoin;
+                  setMuteOnJoin(next);
+                  broadcast("room-settings", { muteOnJoin: next });
+                }}
+                className={`hidden items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition xl:inline-flex ${
+                  muteOnJoin
+                    ? "border-amber-400/60 bg-amber-500/20 text-amber-200"
+                    : "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
+                }`}
+                title="Automatically mute new students when they enter the room"
+              >
+                <MicOff className="h-3 w-3" />
+                {muteOnJoin ? "Mute on Join: ON" : "Mute on Join"}
+              </button>
+
               {studentPeers.length > 0 && (
                 <button
                   type="button"
@@ -2491,9 +2686,64 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
         </div>
       )}
 
+      {/* Teacher Numbered Hand-Raise Queue Strip */}
+      {isHost && handQueue.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/30 bg-amber-500/15 px-4 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1 font-extrabold text-amber-300">
+              <Hand className="h-3.5 w-3.5" /> Hand Queue ({handQueue.length}):
+            </span>
+            {handQueue.slice(0, 4).map((item, idx) => (
+              <button
+                key={item.peerId}
+                type="button"
+                onClick={() => setSpotlightPeerId(item.peerId)}
+                className="rounded-full border border-amber-300/40 bg-amber-400/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-100 hover:bg-amber-400/30"
+              >
+                {idx + 1}. {item.name}
+              </button>
+            ))}
+            {handQueue.length > 4 && (
+              <span className="text-[11px] font-bold text-amber-200/80">
+                +{handQueue.length - 4} more
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={callNextHand}
+            className="shrink-0 rounded-xl bg-amber-400 px-3 py-1 text-[11px] font-extrabold text-[#0B1221] hover:bg-amber-300"
+          >
+            Call Next →
+          </button>
+        </div>
+      )}
+
       {/* Main Content Stage + Optional Chat Drawer */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <main className="relative min-w-0 flex-1 overflow-y-auto p-3 sm:p-4">
+          {/* Floating Emoji Reactions Overlay */}
+          {reactions.length > 0 && (
+            <div className="pointer-events-none absolute inset-0 z-40 overflow-hidden">
+              <style>{`@keyframes apexFloatUp { 0% { transform: translateY(0) scale(0.85); opacity: 0; } 12% { opacity: 1; transform: translateY(-20px) scale(1.1); } 100% { transform: translateY(-260px) scale(1); opacity: 0; } }`}</style>
+              {reactions.map((r) => (
+                <div
+                  key={r.id}
+                  style={{
+                    left: `${r.leftPct}%`,
+                    bottom: "24px",
+                    animation: "apexFloatUp 3.1s ease-out forwards",
+                  }}
+                  className="absolute flex flex-col items-center gap-0.5"
+                >
+                  <span className="text-3xl drop-shadow-lg">{r.emoji}</span>
+                  <span className="rounded-full bg-black/70 px-2 py-0.5 text-[9px] font-bold text-white backdrop-blur">
+                    {r.senderName}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
           {whiteboardOpen ? (
             <div className="flex h-full flex-col gap-3">
               <div className="min-h-[320px] flex-1">
@@ -2822,6 +3072,7 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
             /* ================= STUDENT VIEW: FULL-SCREEN SHARE + TEACHER CORNER CAM + PRIVACY ROSTER ================= */
             <div className="relative flex h-full flex-col gap-3">
               <div
+                ref={stageRef}
                 className={`relative flex-1 min-h-[300px] overflow-hidden rounded-3xl bg-slate-950 ${
                   hostPeer?.speaking
                     ? "border-4 border-red-500 ring-4 ring-red-500/35"
@@ -2853,7 +3104,7 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
                   </div>
                 )}
 
-                {/* Top-Left Live Badge */}
+                {/* Top-Left Live Badge + Top-Right Fullscreen Button */}
                 <div className="absolute top-3 left-3 flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1.5 rounded-xl bg-black/75 px-3 py-1.5 text-xs font-extrabold backdrop-blur">
                     {hostStreamsMeta.screenSharing && remoteHostScreenStream ? (
@@ -2872,9 +3123,23 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
                   )}
                 </div>
 
+                <button
+                  type="button"
+                  onClick={toggleStageFullscreen}
+                  className="absolute top-3 right-3 z-20 inline-flex items-center gap-1 rounded-xl bg-black/75 px-2.5 py-1.5 text-[11px] font-extrabold text-white backdrop-blur transition hover:bg-black/95"
+                  title={isFullscreen ? "Exit Fullscreen" : "Fullscreen Stage"}
+                >
+                  {isFullscreen ? (
+                    <Minimize2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  )}
+                  <span className="hidden sm:inline">{isFullscreen ? "Exit" : "Fullscreen"}</span>
+                </button>
+
                 {/* Optional Speaker Student Cam (ONLY visible when Teacher turns ON "Show to Class"!) */}
                 {remoteSpotlightStream && hostStreamsMeta.spotlightName && (
-                  <div className="absolute top-3 right-3 w-36 overflow-hidden rounded-2xl border-4 border-red-500 bg-slate-950 shadow-[0_0_24px_rgba(239,68,68,0.6)] sm:w-48">
+                  <div className="absolute top-12 right-3 w-36 overflow-hidden rounded-2xl border-4 border-red-500 bg-slate-950 shadow-[0_0_24px_rgba(239,68,68,0.6)] sm:w-48">
                     <div className="relative aspect-video">
                       <StreamVideo
                         stream={remoteSpotlightStream}
@@ -2888,26 +3153,53 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
                   </div>
                 )}
 
-                {/* Bottom-Left: Teacher LIVE FACE CAM Corner PiP (always visible during screen share!) */}
+                {/* Corner-Cycling / Minimizable Teacher LIVE FACE CAM PiP during screen share */}
                 {hostStreamsMeta.screenSharing && remoteHostScreenStream && (remoteHostCamStream ?? hostPeer?.stream) && (
-                  <div
-                    className={`absolute bottom-3 left-3 w-32 overflow-hidden rounded-2xl bg-slate-900 shadow-2xl transition-all sm:w-52 ${
-                      hostPeer?.speaking
-                        ? "border-4 border-red-500 ring-2 ring-red-500/50 shadow-[0_0_22px_rgba(239,68,68,0.6)]"
-                        : "border-2 border-indigo-400/70"
-                    }`}
-                  >
-                    <div className="relative aspect-video">
-                      <StreamVideo
-                        stream={remoteHostCamStream ?? hostPeer?.stream ?? null}
-                        muted
-                        className="h-full w-full object-cover"
-                      />
-                      <span className="absolute bottom-1 left-1 right-1 truncate rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
-                        {liveClass.teacherName ?? "Teacher"} • Live Cam
-                      </span>
+                  teacherPipCorner === "hidden" ? (
+                    <button
+                      type="button"
+                      onClick={cycleTeacherPip}
+                      className="absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/60 bg-black/80 px-3 py-1.5 text-[11px] font-extrabold text-white backdrop-blur hover:bg-black"
+                    >
+                      <Video className="h-3.5 w-3.5 text-emerald-400" />
+                      Show Teacher Cam
+                    </button>
+                  ) : (
+                    <div
+                      className={`group absolute z-20 w-32 overflow-hidden rounded-2xl bg-slate-900 shadow-2xl transition-all sm:w-52 ${
+                        teacherPipCorner === "bottom-left"
+                          ? "bottom-3 left-3"
+                          : teacherPipCorner === "top-left"
+                            ? "top-12 left-3"
+                            : teacherPipCorner === "top-right"
+                              ? "top-12 right-3"
+                              : "bottom-20 right-3 sm:bottom-28"
+                      } ${
+                        hostPeer?.speaking
+                          ? "border-4 border-red-500 ring-2 ring-red-500/50 shadow-[0_0_22px_rgba(239,68,68,0.6)]"
+                          : "border-2 border-indigo-400/70"
+                      }`}
+                    >
+                      <div className="relative aspect-video">
+                        <StreamVideo
+                          stream={remoteHostCamStream ?? hostPeer?.stream ?? null}
+                          muted
+                          className="h-full w-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={cycleTeacherPip}
+                          className="absolute top-1 right-1 inline-flex items-center gap-1 rounded-lg bg-black/80 px-1.5 py-0.5 text-[9px] font-extrabold text-white hover:bg-black"
+                          title="Move Teacher Cam corner (or hide)"
+                        >
+                          <Move className="h-2.5 w-2.5" /> Move
+                        </button>
+                        <span className="absolute bottom-1 left-1 right-1 truncate rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                          {liveClass.teacherName ?? "Teacher"} • Live Cam
+                        </span>
+                      </div>
                     </div>
-                  </div>
+                  )
                 )}
 
                 {/* Bottom-Right: Student Self-View PiP */}
@@ -3052,6 +3344,22 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
               )}
             </div>
 
+            {isHost && (
+              <div className="flex flex-wrap gap-1.5 border-t border-white/10 bg-white/[0.03] px-3 pt-2 pb-1">
+                {TEACHER_CHAT_SNIPPETS.map((snippet, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => sendChatText(snippet)}
+                    className="max-w-full truncate rounded-lg border border-indigo-400/30 bg-indigo-500/15 px-2 py-1 text-[10px] font-bold text-indigo-200 hover:bg-indigo-500/30"
+                    title={`Send: ${snippet}`}
+                  >
+                    {snippet.length > 28 ? `${snippet.slice(0, 28)}…` : snippet}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <form
               onSubmit={sendChat}
               className="flex items-center gap-2 border-t border-white/10 p-3"
@@ -3186,6 +3494,28 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
             >
               <Hand className="h-5 w-5" />
               <span className="hidden sm:inline">{handRaised ? "Hand Up" : "Raise Hand"}</span>
+            </button>
+            <div className="hidden items-center gap-0.5 rounded-2xl border border-white/10 bg-white/5 p-1 sm:flex">
+              {REACTION_EMOJIS.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => sendReaction(emoji)}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl text-base transition hover:scale-110 hover:bg-white/15"
+                  title={`React ${emoji}`}
+                  aria-label={`Send reaction ${emoji}`}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => sendReaction("👍")}
+              className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/10 text-white hover:bg-white/20 sm:hidden"
+              title="Send 👍 reaction"
+            >
+              <Smile className="h-5 w-5" />
             </button>
             <button
               type="button"

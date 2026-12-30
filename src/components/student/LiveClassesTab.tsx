@@ -6,19 +6,24 @@ import {
   AlertTriangle,
   Award,
   Bell,
+  Bookmark,
   BookOpen,
   Calendar,
+  CalendarPlus,
   Camera,
   CheckCircle2,
   Clock,
+  ExternalLink,
   FileText,
   GraduationCap,
+  Info,
   Loader2,
   Lock,
   Megaphone,
   Radio,
   RefreshCw,
   Tag,
+  Trash2,
   Upload,
   Video,
   Wallet,
@@ -27,10 +32,36 @@ import {
 import { formatDateTime, formatINR } from "@/lib/format";
 import { compressScreenshot } from "@/lib/image-compress";
 import { DAY_SHORT_LABELS, formatTime12h } from "@/lib/live-class-format";
+import { buildGoogleCalendarUrl, downloadCourseIcs } from "@/lib/calendar";
+import { CourseCountdownBanner } from "@/components/CourseCountdownBanner";
 import { CourseResourcesModal } from "@/components/live/CourseResourcesModal";
 import { CourseCurriculumModal } from "@/components/live/CourseCurriculumModal";
 import { trackEvent } from "@/lib/analytics";
 import type { Course, CourseEnrollment, LiveClass } from "@/lib/types";
+
+interface SavedBookmarkItem {
+  id: string;
+  courseId: string;
+  courseTitle: string;
+  kind: "REPLAY" | "NOTES";
+  title: string;
+  url: string;
+  savedAt: string;
+}
+
+const BOOKMARKS_KEY = "apex_revision_bookmarks_v1";
+
+function formatShortDateIst(iso?: string | null): string {
+  if (!iso) return "TBA";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "TBA";
+  return d.toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Asia/Kolkata",
+  });
+}
 
 interface PaymentData {
   upiPayeeName: string;
@@ -68,7 +99,45 @@ export function LiveClassesTab() {
   const [promoMsg, setPromoMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [resourcesCourse, setResourcesCourse] = useState<Course | null>(null);
   const [workspaceCourse, setWorkspaceCourse] = useState<Course | null>(null);
+  const [detailsCourse, setDetailsCourse] = useState<Course | null>(null);
+  const [bookmarks, setBookmarks] = useState<SavedBookmarkItem[]>([]);
   const [notifPermission, setNotifPermission] = useState<string>("default");
+
+  const loadBookmarks = useCallback(() => {
+    try {
+      const raw = localStorage.getItem(BOOKMARKS_KEY);
+      if (!raw) {
+        setBookmarks([]);
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      setBookmarks(Array.isArray(parsed) ? (parsed as SavedBookmarkItem[]) : []);
+    } catch {
+      setBookmarks([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadBookmarks();
+    const onUpdated = () => loadBookmarks();
+    window.addEventListener("apex-bookmarks-updated", onUpdated);
+    window.addEventListener("storage", onUpdated);
+    return () => {
+      window.removeEventListener("apex-bookmarks-updated", onUpdated);
+      window.removeEventListener("storage", onUpdated);
+    };
+  }, [loadBookmarks]);
+
+  const removeBookmark = (id: string) => {
+    try {
+      const next = bookmarks.filter((b) => b.id !== id);
+      localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(next));
+      setBookmarks(next);
+      window.dispatchEvent(new Event("apex-bookmarks-updated"));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   useEffect(() => {
     if (typeof window !== "undefined" && "Notification" in window) {
@@ -212,17 +281,15 @@ export function LiveClassesTab() {
       setModalError("Please check the box confirming you completed the UPI payment.");
       return;
     }
-    if (!file) {
-      setModalError("Please attach your UPI payment screenshot.");
-      return;
-    }
     setSubmitting(true);
     setModalError(null);
     try {
       const fd = new FormData();
       fd.append("paymentConfirmed", "true");
       fd.append("utrNumber", utr.trim());
-      fd.append("screenshot", file);
+      if (file) {
+        fd.append("screenshot", file);
+      }
 
       const res = await fetch(
         `/api/courses/enrollments/${checkout.enrollment.id}/proof`,
@@ -242,7 +309,9 @@ export function LiveClassesTab() {
       setCheckout(null);
       setToast({
         type: "ok",
-        text: `Payment proof uploaded for "${checkout.course.title}"! Admin will verify shortly.`,
+        text: file
+          ? `Payment proof uploaded for "${checkout.course.title}"! Admin will verify shortly.`
+          : `Payment confirmation submitted for "${checkout.course.title}"! Admin will verify shortly.`,
       });
       await loadData(true);
     } catch (err) {
@@ -455,6 +524,19 @@ export function LiveClassesTab() {
                   const isRejected = enr?.status === "REJECTED";
                   const isAwaiting = enr?.status === "AWAITING_SCREENSHOT";
                   const isLive = c.activeLiveClassStatus === "LIVE" && c.activeLiveClassId;
+                  const activeDayLabels = c.activeDays?.length
+                    ? c.activeDays.map((d) => DAY_SHORT_LABELS[d]).join(", ")
+                    : "Flexible";
+                  const calendarDetails = `${c.subject}\nFaculty: ${c.teacherName || "Assigned Soon"}\nJoin from Student Dashboard: ${
+                    typeof window !== "undefined" ? window.location.origin : "https://apex-scholar.structurecrm.me"
+                  }/dashboard?tab=live-classes`;
+                  const gcalUrl = buildGoogleCalendarUrl({
+                    title: `${c.title} (${c.code})`,
+                    details: calendarDetails,
+                    startIso: c.startDate ?? c.registrationStartDate,
+                    durationMinutes: c.durationMinutes,
+                    dailyStartTime: c.dailyAutoStartEnabled ? c.dailyStartTime : undefined,
+                  });
 
                   return (
                     <div
@@ -468,7 +550,7 @@ export function LiveClassesTab() {
                       }`}
                     >
                       {c.bannerImageUrl && (
-                        <div className="relative aspect-[16/9] w-full shrink-0 overflow-hidden bg-[#0B1221] md:aspect-auto md:min-h-[220px] md:w-72 lg:w-[340px]">
+                        <div className="relative aspect-[16/9] w-full shrink-0 overflow-hidden bg-[#0B1221] md:aspect-auto md:min-h-[240px] md:w-72 lg:w-[340px]">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={c.bannerImageUrl}
@@ -485,21 +567,27 @@ export function LiveClassesTab() {
                         </div>
                       )}
                       <div className="flex min-w-0 flex-1 flex-col justify-between gap-4 p-5">
-                        <div className="space-y-2.5">
+                        <div className="space-y-3">
+                          {/* Top Badges + Duration */}
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="rounded bg-indigo-50 px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#2B4EFF]">
                                 {c.code}
                               </span>
                               <span
-                                className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
                                   isFree
-                                    ? "bg-emerald-100 text-emerald-700"
-                                    : "bg-amber-100 text-amber-900"
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : "border border-amber-200 bg-amber-100 text-amber-950"
                                 }`}
                               >
-                                {isFree ? "FREE" : `Fee: ${formatINR(c.fee)}`}
+                                {isFree ? "FREE BATCH" : `Fee: ${formatINR(c.fee)}`}
                               </span>
+                              {c.status && (
+                                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-slate-700">
+                                  {c.status}
+                                </span>
+                              )}
                               {isApproved && (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-extrabold text-white">
                                   <CheckCircle2 className="h-3 w-3" /> ENROLLED
@@ -516,22 +604,86 @@ export function LiveClassesTab() {
                                 </span>
                               )}
                             </div>
-                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-700">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-900">
                               <Clock className="h-3 w-3" />
-                              {c.dailyAutoStartEnabled
-                                ? `Daily ${formatTime12h(c.dailyStartTime)} IST`
-                                : `${c.durationMinutes} min`}
+                              {c.durationMinutes} min / session
                             </span>
                           </div>
 
-                          <div>
-                            <h4 className="text-lg font-extrabold text-[#0B1221]">{c.title}</h4>
-                            <p className="mt-0.5 text-xs font-semibold text-slate-500">
-                              {c.subject} • Faculty: {c.teacherName || "Assigned Soon"}
-                              {c.dailyAutoStartEnabled
-                                ? ` • ${c.activeDays.map((d) => DAY_SHORT_LABELS[d]).join(", ")}`
-                                : ""}
+                          {/* Title + Faculty + Live Countdown */}
+                          <div className="flex flex-col gap-2.5 xl:flex-row xl:items-start xl:justify-between">
+                            <div className="min-w-0">
+                              <h4 className="text-lg font-extrabold leading-snug text-[#0B1221]">
+                                {c.title}
+                              </h4>
+                              <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-semibold text-slate-500">
+                                <span className="inline-flex items-center gap-1 text-slate-700">
+                                  <GraduationCap className="h-3.5 w-3.5 text-[#2B4EFF]" />
+                                  {c.teacherName || "Faculty Assigned Soon"}
+                                </span>
+                                <span>•</span>
+                                <span className="truncate max-w-md">{c.subject}</span>
+                              </p>
+                            </div>
+                            <div className="shrink-0">
+                              <CourseCountdownBanner
+                                variant="card"
+                                startDate={c.startDate}
+                                registrationStartDate={c.registrationStartDate}
+                                registrationEndDate={c.registrationEndDate}
+                                isLive={Boolean(isLive)}
+                              />
+                            </div>
+                          </div>
+
+                          {/* Brief Description Preview */}
+                          {c.description && (
+                            <p className="line-clamp-2 text-xs leading-relaxed text-slate-600">
+                              {c.description}
                             </p>
+                          )}
+
+                          {/* Key Dates, Timings & Price Strip */}
+                          <div className="grid grid-cols-2 gap-2.5 rounded-2xl border border-slate-200/80 bg-slate-50/90 p-3 sm:grid-cols-4">
+                            <div>
+                              <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                                Reg. Start
+                              </p>
+                              <p className="mt-0.5 text-xs font-extrabold text-[#0B1221]">
+                                {formatShortDateIst(c.registrationStartDate)}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700">
+                                Reg. End
+                              </p>
+                              <p className="mt-0.5 text-xs font-extrabold text-amber-900">
+                                {formatShortDateIst(c.registrationEndDate)}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
+                                Course Starts
+                              </p>
+                              <p className="mt-0.5 text-xs font-extrabold text-emerald-800">
+                                {formatShortDateIst(c.startDate)}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#2B4EFF]">
+                                Live Class Timing
+                              </p>
+                              <p className="mt-0.5 text-xs font-extrabold text-[#0B1221]">
+                                {c.dailyAutoStartEnabled
+                                  ? `${formatTime12h(c.dailyStartTime)} IST`
+                                  : "Scheduled"}
+                              </p>
+                              {c.dailyAutoStartEnabled && (
+                                <p className="truncate text-[10px] font-semibold text-slate-500">
+                                  {activeDayLabels}
+                                </p>
+                              )}
+                            </div>
                           </div>
 
                           {c.announcement && (
@@ -552,84 +704,160 @@ export function LiveClassesTab() {
                         </div>
 
                         {/* Bottom Aligned Action Row */}
-                        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">
-                          {isApproved && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => setWorkspaceCourse(c)}
-                                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
-                              >
-                                <BookOpen className="h-3.5 w-3.5" /> Syllabus &amp; Tasks
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setResourcesCourse(c)}
-                                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs font-bold text-[#2B4EFF] hover:bg-indigo-100"
-                              >
-                                <FileText className="h-3.5 w-3.5" /> Replays &amp; Notes
-                              </button>
-                              <Link
-                                href={`/courses/${c.id}/certificate`}
-                                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
-                              >
-                                <Award className="h-3.5 w-3.5" /> Certificate
-                              </Link>
-                            </>
-                          )}
-                          {isApproved ? (
-                            isLive ? (
-                              <Link
-                                href={`/live/${c.activeLiveClassId}`}
-                                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-red-700 sm:w-auto"
-                              >
-                                <Video className="h-3.5 w-3.5" /> Join LIVE Session Now
-                              </Link>
-                            ) : (
-                              <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800 sm:w-auto">
-                                <CheckCircle2 className="h-3.5 w-3.5" /> Enrolled — Live class opens at scheduled time
-                              </span>
-                            )
-                          ) : isPending ? (
-                            <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-bold text-[#2B4EFF] sm:w-auto">
-                              <Clock className="h-3.5 w-3.5" /> Under admin verification ({enr?.enrollmentNo})
-                            </span>
-                          ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               type="button"
-                              disabled={busyCourseId === c.id}
-                              onClick={() => startEnrollment(c)}
-                              className={`inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-extrabold text-white transition disabled:opacity-60 sm:w-auto ${
-                                isRejected || isAwaiting
-                                  ? "bg-amber-600 hover:bg-amber-700"
-                                  : isFree
-                                    ? "bg-emerald-600 hover:bg-emerald-700"
-                                    : "bg-[#2B4EFF] hover:bg-[#1E38CC]"
-                              }`}
+                              onClick={() => setDetailsCourse(c)}
+                              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
                             >
-                              {busyCourseId === c.id ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : isRejected ? (
-                                <Upload className="h-3.5 w-3.5" />
-                              ) : isFree ? (
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                              ) : (
-                                <Wallet className="h-3.5 w-3.5" />
-                              )}
-                              {isRejected
-                                ? "Re-upload Proof / Pay with Wallet"
-                                : isAwaiting
-                                  ? `Complete Payment (${formatINR(enr?.feeAmount ?? c.fee)})`
-                                  : isFree
-                                    ? "Enroll Free (Instant Access)"
-                                    : `Enroll Now (${formatINR(c.fee)})`}
+                              <Info className="h-3.5 w-3.5 text-[#2B4EFF]" /> Full Details
                             </button>
-                          )}
+                            <a
+                              href={gcalUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                              title="Add daily live class schedule to Google Calendar"
+                            >
+                              <CalendarPlus className="h-3.5 w-3.5 text-emerald-600" />
+                              <span className="hidden sm:inline">Add to Calendar</span>
+                            </a>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            {isApproved && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setWorkspaceCourse(c)}
+                                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                                >
+                                  <BookOpen className="h-3.5 w-3.5" /> Syllabus &amp; Tasks
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setResourcesCourse(c)}
+                                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs font-bold text-[#2B4EFF] hover:bg-indigo-100"
+                                >
+                                  <FileText className="h-3.5 w-3.5" /> Replays &amp; Notes
+                                </button>
+                                <Link
+                                  href={`/courses/${c.id}/certificate`}
+                                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                                >
+                                  <Award className="h-3.5 w-3.5" /> Certificate
+                                </Link>
+                              </>
+                            )}
+                            {isApproved ? (
+                              isLive ? (
+                                <Link
+                                  href={`/live/${c.activeLiveClassId}`}
+                                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-red-700 sm:w-auto"
+                                >
+                                  <Video className="h-3.5 w-3.5" /> Join LIVE Session Now
+                                </Link>
+                              ) : (
+                                <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800 sm:w-auto">
+                                  <CheckCircle2 className="h-3.5 w-3.5" /> Enrolled — Opens at scheduled time
+                                </span>
+                              )
+                            ) : isPending ? (
+                              <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-bold text-[#2B4EFF] sm:w-auto">
+                                <Clock className="h-3.5 w-3.5" /> Under admin verification ({enr?.enrollmentNo})
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busyCourseId === c.id}
+                                onClick={() => startEnrollment(c)}
+                                className={`inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-extrabold text-white transition disabled:opacity-60 sm:w-auto ${
+                                  isRejected || isAwaiting
+                                    ? "bg-amber-600 hover:bg-amber-700"
+                                    : isFree
+                                      ? "bg-emerald-600 hover:bg-emerald-700"
+                                      : "bg-[#2B4EFF] hover:bg-[#1E38CC]"
+                                }`}
+                              >
+                                {busyCourseId === c.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : isRejected ? (
+                                  <Upload className="h-3.5 w-3.5" />
+                                ) : isFree ? (
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Wallet className="h-3.5 w-3.5" />
+                                )}
+                                {isRejected
+                                  ? "Re-upload Proof / Pay with Wallet"
+                                  : isAwaiting
+                                    ? `Complete Payment (${formatINR(enr?.feeAmount ?? c.fee)})`
+                                    : isFree
+                                      ? "Enroll Free (Instant Access)"
+                                      : `Enroll Now (${formatINR(c.fee)})`}
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>
                   );
                 })}
+              </div>
+            </section>
+          )}
+
+          {/* SAVED FOR REVISION BOOKMARKS */}
+          {bookmarks.length > 0 && (
+            <section className="space-y-3 rounded-3xl border border-indigo-200/80 bg-indigo-50/40 p-5">
+              <h3 className="flex items-center gap-2 text-sm font-extrabold text-[#0B1221]">
+                <Bookmark className="h-4 w-4 fill-[#2B4EFF] text-[#2B4EFF]" /> Saved for Revision ({bookmarks.length})
+              </h3>
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {bookmarks.map((b) => (
+                  <div
+                    key={b.id}
+                    className="flex items-center justify-between gap-2 rounded-2xl border border-indigo-100 bg-white px-3.5 py-2.5 shadow-sm"
+                  >
+                    <div className="min-w-0">
+                      <span
+                        className={`inline-block rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
+                          b.kind === "REPLAY"
+                            ? "bg-red-100 text-red-700"
+                            : "bg-indigo-100 text-[#2B4EFF]"
+                        }`}
+                      >
+                        {b.kind}
+                      </span>
+                      <p className="mt-0.5 truncate text-xs font-extrabold text-[#0B1221]">
+                        {b.title}
+                      </p>
+                      <p className="truncate text-[10px] font-semibold text-slate-500">
+                        {b.courseTitle}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <a
+                        href={b.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="rounded-lg bg-[#2B4EFF] p-1.5 text-white hover:bg-[#1E38CC]"
+                        title="Open saved item"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => removeBookmark(b.id)}
+                        className="rounded-lg border border-slate-200 p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        title="Remove bookmark"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </section>
           )}
@@ -859,7 +1087,8 @@ export function LiveClassesTab() {
 
                 <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">
-                    Upload Payment Screenshot *
+                    Upload Payment Screenshot{" "}
+                    <span className="font-normal text-slate-400">(Optional)</span>
                   </label>
                   <input
                     type="file"
@@ -900,13 +1129,229 @@ export function LiveClassesTab() {
                   ) : (
                     <Upload className="h-4 w-4" />
                   )}
-                  {submitting ? "Uploading Proof..." : "Submit Payment Proof"}
+                  {submitting
+                    ? "Submitting..."
+                    : file
+                      ? "Submit Payment Proof"
+                      : "Submit Payment Confirmation"}
                 </button>
               </form>
             )}
           </div>
         </div>
       )}
+      {/* Full Course Details Modal */}
+      {detailsCourse && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1221]/80 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setDetailsCourse(null)}
+        >
+          <div
+            className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-6 py-4">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded bg-indigo-50 px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#2B4EFF]">
+                    {detailsCourse.code}
+                  </span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                      (detailsCourse.fee ?? 0) <= 0
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-amber-100 text-amber-950"
+                    }`}
+                  >
+                    {(detailsCourse.fee ?? 0) <= 0 ? "FREE BATCH" : `Fee: ${formatINR(detailsCourse.fee)}`}
+                  </span>
+                </div>
+                <h3 className="mt-1.5 text-lg font-extrabold text-[#0B1221]">
+                  {detailsCourse.title}
+                </h3>
+                <p className="text-xs font-semibold text-slate-500">
+                  {detailsCourse.subject} • Faculty: {detailsCourse.teacherName || "Assigned Soon"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailsCourse(null)}
+                className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-6">
+              {detailsCourse.bannerImageUrl && (
+                <div className="relative aspect-[16/9] w-full overflow-hidden rounded-2xl bg-[#0B1221]">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={detailsCourse.bannerImageUrl}
+                    alt=""
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-xl"
+                  />
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={detailsCourse.bannerImageUrl}
+                    alt={detailsCourse.title}
+                    className="relative z-10 h-full w-full object-contain p-2"
+                  />
+                </div>
+              )}
+
+              <CourseCountdownBanner
+                variant="card"
+                startDate={detailsCourse.startDate}
+                registrationStartDate={detailsCourse.registrationStartDate}
+                registrationEndDate={detailsCourse.registrationEndDate}
+                isLive={detailsCourse.activeLiveClassStatus === "LIVE"}
+              />
+
+              <div className="grid grid-cols-2 gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-3">
+                <div>
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Reg. Start Date
+                  </p>
+                  <p className="mt-0.5 text-xs font-extrabold text-[#0B1221]">
+                    {detailsCourse.registrationStartDate ? formatDateTime(detailsCourse.registrationStartDate) : "Open"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700">
+                    Reg. End Date
+                  </p>
+                  <p className="mt-0.5 text-xs font-extrabold text-amber-900">
+                    {detailsCourse.registrationEndDate ? formatDateTime(detailsCourse.registrationEndDate) : "TBA"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
+                    Course Starts
+                  </p>
+                  <p className="mt-0.5 text-xs font-extrabold text-emerald-800">
+                    {detailsCourse.startDate ? formatDateTime(detailsCourse.startDate) : "TBA"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#2B4EFF]">
+                    Course Fee
+                  </p>
+                  <p className="mt-0.5 text-xs font-extrabold text-[#0B1221]">
+                    {(detailsCourse.fee ?? 0) <= 0 ? "FREE" : formatINR(detailsCourse.fee)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Session Duration
+                  </p>
+                  <p className="mt-0.5 text-xs font-extrabold text-[#0B1221]">
+                    {detailsCourse.durationMinutes} Minutes
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Live Schedule (IST)
+                  </p>
+                  <p className="mt-0.5 text-xs font-extrabold text-[#0B1221]">
+                    {detailsCourse.dailyAutoStartEnabled
+                      ? `${formatTime12h(detailsCourse.dailyStartTime)} • ${detailsCourse.activeDays.map((d) => DAY_SHORT_LABELS[d]).join(", ")}`
+                      : "Scheduled by faculty"}
+                  </p>
+                </div>
+              </div>
+
+              {detailsCourse.announcement && (
+                <div className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs font-semibold text-amber-900 whitespace-pre-line">
+                  <Megaphone className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <span>{detailsCourse.announcement}</span>
+                </div>
+              )}
+
+              {detailsCourse.description && (
+                <div>
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                    About This Batch &amp; Syllabus
+                  </h4>
+                  <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-slate-700">
+                    {detailsCourse.description}
+                  </p>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-2">
+                <a
+                  href={buildGoogleCalendarUrl({
+                    title: `${detailsCourse.title} (${detailsCourse.code})`,
+                    details: `${detailsCourse.subject} • Faculty: ${detailsCourse.teacherName || "Assigned Soon"}`,
+                    startIso: detailsCourse.startDate ?? detailsCourse.registrationStartDate,
+                    durationMinutes: detailsCourse.durationMinutes,
+                    dailyStartTime: detailsCourse.dailyAutoStartEnabled ? detailsCourse.dailyStartTime : undefined,
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-extrabold text-emerald-800 hover:bg-emerald-100"
+                >
+                  <CalendarPlus className="h-3.5 w-3.5" /> Add to Google Calendar
+                </a>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadCourseIcs({
+                      code: detailsCourse.code,
+                      title: `${detailsCourse.title} (${detailsCourse.code})`,
+                      details: `${detailsCourse.subject} • Faculty: ${detailsCourse.teacherName || "Assigned Soon"}`,
+                      startIso: detailsCourse.startDate ?? detailsCourse.registrationStartDate,
+                      durationMinutes: detailsCourse.durationMinutes,
+                      dailyStartTime: detailsCourse.dailyAutoStartEnabled ? detailsCourse.dailyStartTime : undefined,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  <Calendar className="h-3.5 w-3.5" /> Download .ics
+                </button>
+                <Link
+                  href={`/courses/${detailsCourse.code.toLowerCase()}`}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-[#2B4EFF] hover:bg-indigo-100"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> Course Share Page
+                </Link>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-6 py-3.5">
+              <button
+                type="button"
+                onClick={() => setDetailsCourse(null)}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100"
+              >
+                Close
+              </button>
+              {detailsCourse.myEnrollment?.status !== "APPROVED" &&
+                detailsCourse.myEnrollment?.status !== "PENDING_APPROVAL" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = detailsCourse;
+                      setDetailsCourse(null);
+                      startEnrollment(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B4EFF] px-5 py-2 text-xs font-extrabold text-white hover:bg-[#1E38CC]"
+                  >
+                    <Wallet className="h-3.5 w-3.5" />
+                    {(detailsCourse.fee ?? 0) <= 0
+                      ? "Enroll Free Now"
+                      : `Enroll Now (${formatINR(detailsCourse.fee)})`}
+                  </button>
+                )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Course Syllabus, Homework & Q&A Workspace */}
       {workspaceCourse && (
         <CourseCurriculumModal

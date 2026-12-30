@@ -290,25 +290,23 @@ export function WalletTab({
       setProofError("Please tick the checkbox confirming you completed the UPI payment.");
       return;
     }
-    if (!proofFile) {
-      setProofError("Please upload your UPI payment screenshot.");
-      return;
-    }
 
     setUploadingProof(true);
     try {
-      const { file: optimizedFile } =
-        proofFile.size > 500 * 1024
-          ? await compressScreenshot(proofFile, 1400, 0.82, 500 * 1024)
-          : { file: proofFile };
-      if (optimizedFile.size > 4 * 1024 * 1024) {
-        setProofError("Screenshot is still over 4 MB after compression. Please crop or choose a smaller image.");
-        return;
-      }
       const fd = new FormData();
       fd.append("paymentConfirmed", "true");
       if (proofUtr.trim()) fd.append("utrNumber", proofUtr.trim());
-      fd.append("screenshot", optimizedFile);
+      if (proofFile) {
+        const { file: optimizedFile } =
+          proofFile.size > 500 * 1024
+            ? await compressScreenshot(proofFile, 1400, 0.82, 500 * 1024)
+            : { file: proofFile };
+        if (optimizedFile.size > 4 * 1024 * 1024) {
+          setProofError("Screenshot is still over 4 MB after compression. Please crop or choose a smaller image.");
+          return;
+        }
+        fd.append("screenshot", optimizedFile);
+      }
 
       const res = await fetch(`/api/student/wallet/topup/${proofModal.id}/proof`, {
         method: "POST",
@@ -1022,7 +1020,7 @@ export function WalletTab({
       </section>
 
       {/* Student Referral Link & Wallet Credit Card */}
-      <ReferralCard />
+      <ReferralCard onBonusCredited={() => loadWallet(true, true)} />
 
       {/* TOP-UP QR & SCREENSHOT UPLOAD MODAL */}
       {proofModal && (
@@ -1106,7 +1104,8 @@ export function WalletTab({
 
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">
-                  Upload Payment Screenshot *
+                  Upload Payment Screenshot{" "}
+                  <span className="font-normal text-slate-400">(Optional)</span>
                 </label>
                 <input
                   type="file"

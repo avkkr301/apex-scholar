@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
-import { DEFAULT_REFERRAL_BONUS_INR, ensureUserReferralCode } from "@/lib/referrals";
+import {
+  DEFAULT_REFERRAL_BONUS_INR,
+  ensureUserReferralCode,
+  reconcilePendingReferralsForReferrer,
+} from "@/lib/referrals";
 import { getConfiguredSiteUrl } from "@/lib/seo";
 import { jsonNoStore, requireAuth } from "@/lib/auth-guards";
 
@@ -13,6 +17,9 @@ export async function GET() {
     const referralCode = await ensureUserReferralCode(session.userId, session.name);
     const siteUrl = getConfiguredSiteUrl() || "https://apex-scholar.structurecrm.me";
     const shareUrl = `${siteUrl}/signup?ref=${encodeURIComponent(referralCode)}`;
+
+    // Auto-credit any pending referral whose friend already has an approved exam or course
+    const newlyCredited = await reconcilePendingReferralsForReferrer(session.userId);
 
     const { data: rows, error: qErr } = await sb
       .from("referrals")
@@ -72,6 +79,7 @@ export async function GET() {
       totalReferred: referrals.length,
       totalCredited,
       totalEarned,
+      newlyCredited,
       referrals,
     });
   } catch (err) {

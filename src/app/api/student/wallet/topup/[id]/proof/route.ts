@@ -61,46 +61,49 @@ export async function POST(
     }
 
     const file = formData.get("screenshot");
-    if (!(file instanceof File) || file.size === 0) {
-      return NextResponse.json(
-        { error: "Please attach your UPI payment screenshot." },
-        { status: 400 }
-      );
-    }
-    if (file.size > 4 * 1024 * 1024) {
-      return NextResponse.json(
-        { error: "Screenshot must be under 4 MB. Please crop or pick a smaller image." },
-        { status: 413 }
-      );
-    }
+    const hasFile = file instanceof File && file.size > 0;
+    let ext: string | undefined;
+    let contentType = "image/jpeg";
 
-    const rawExt = file.name.split(".").pop()?.toLowerCase() ?? "";
-    const resolvedFromExt = EXT_TO_MIME[rawExt];
-    const ext = ALLOWED_TYPES[file.type] ?? resolvedFromExt?.ext;
-    const contentType = ALLOWED_TYPES[file.type]
-      ? file.type
-      : resolvedFromExt?.mime ?? "image/jpeg";
-    if (!ext) {
-      return NextResponse.json(
-        { error: "Upload a PNG, JPG, WEBP, or GIF image." },
-        { status: 400 }
-      );
+    if (hasFile) {
+      if (file.size > 4 * 1024 * 1024) {
+        return NextResponse.json(
+          { error: "Screenshot must be under 4 MB. Please crop or pick a smaller image." },
+          { status: 413 }
+        );
+      }
+
+      const rawExt = file.name.split(".").pop()?.toLowerCase() ?? "";
+      const resolvedFromExt = EXT_TO_MIME[rawExt];
+      ext = ALLOWED_TYPES[file.type] ?? resolvedFromExt?.ext;
+      contentType = ALLOWED_TYPES[file.type]
+        ? file.type
+        : resolvedFromExt?.mime ?? "image/jpeg";
+      if (!ext) {
+        return NextResponse.json(
+          { error: "Upload a PNG, JPG, WEBP, or GIF image." },
+          { status: 400 }
+        );
+      }
     }
 
     const utrNumber = String(formData.get("utrNumber") ?? "").trim().slice(0, 80);
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const storagePath = await uploadScreenshot(
-      session.userId,
-      existing.requestNo,
-      bytes,
-      contentType,
-      ext
-    );
+    let storagePath: string | null = null;
+    if (hasFile && ext) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      storagePath = await uploadScreenshot(
+        session.userId,
+        existing.requestNo,
+        bytes,
+        contentType,
+        ext
+      );
+    }
 
     const request = await updateTopupPaymentProof(id, {
       utrNumber: utrNumber || undefined,
       screenshotPath: storagePath,
-      screenshotOriginalName: file.name.slice(0, 120),
+      screenshotOriginalName: hasFile ? file.name.slice(0, 120) : null,
     });
     const summary = await getUserWalletSummary(session.userId);
 

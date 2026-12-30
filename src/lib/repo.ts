@@ -978,8 +978,8 @@ export async function updateRegistrationPayment(
   id: string,
   input: {
     utrNumber?: string;
-    screenshotPath: string;
-    screenshotOriginalName: string;
+    screenshotPath?: string | null;
+    screenshotOriginalName?: string | null;
   }
 ): Promise<Registration> {
   const sb = getSupabaseAdmin();
@@ -991,23 +991,26 @@ export async function updateRegistrationPayment(
   const oldPath = prev?.screenshot_path ? String(prev.screenshot_path) : null;
 
   const now = new Date().toISOString();
+  const patch: Record<string, unknown> = {
+    payment_confirmed: true,
+    utr_number: input.utrNumber || null,
+    status: "PENDING_APPROVAL",
+    rejection_reason: null,
+    updated_at: now,
+  };
+  if (input.screenshotPath) {
+    patch.screenshot_path = input.screenshotPath;
+    patch.screenshot_original_name = input.screenshotOriginalName ?? null;
+    patch.screenshot_uploaded_at = now;
+  }
   const { data, error } = await sb
     .from("registrations")
-    .update({
-      payment_confirmed: true,
-      utr_number: input.utrNumber || null,
-      screenshot_path: input.screenshotPath,
-      screenshot_original_name: input.screenshotOriginalName,
-      screenshot_uploaded_at: now,
-      status: "PENDING_APPROVAL",
-      rejection_reason: null,
-      updated_at: now,
-    })
+    .update(patch)
     .eq("id", id)
     .select("*")
     .single();
   if (error) throw new Error(error.message);
-  if (oldPath && oldPath !== input.screenshotPath) {
+  if (input.screenshotPath && oldPath && oldPath !== input.screenshotPath) {
     await deleteScreenshot(oldPath);
   }
   return mapRegistration(data);

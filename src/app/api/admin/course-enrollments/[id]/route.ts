@@ -98,8 +98,9 @@ export async function PATCH(
       });
     }
 
+    let referralCredited = false;
     if (d.status === "APPROVED") {
-      await creditReferralBonusIfEligible({
+      referralCredited = await creditReferralBonusIfEligible({
         refereeId: String(existing.user_id),
         reason: `Course Enrollment ${String(existing.enrollment_no)}`,
       });
@@ -107,6 +108,7 @@ export async function PATCH(
 
     return jsonNoStore({
       ok: true,
+      referralCredited,
       enrollment: mapCourseEnrollment(updated as Record<string, unknown>),
     });
   } catch (err) {

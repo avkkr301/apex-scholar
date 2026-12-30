@@ -307,17 +307,15 @@ export function UpiPaymentPanel({
       setError("Please tick the box to confirm you have completed the UPI payment.");
       return;
     }
-    if (!file) {
-      setError("Please upload your payment screenshot.");
-      return;
-    }
 
     setSubmitting(true);
     try {
       const fd = new FormData();
       fd.append("confirmed", "true");
       fd.append("utrNumber", utrNumber.trim());
-      fd.append("screenshot", file);
+      if (file) {
+        fd.append("screenshot", file);
+      }
       if (lookupCredentials) {
         fd.append("regNo", lookupCredentials.regNo);
         fd.append("contact", lookupCredentials.contact);
@@ -734,16 +732,17 @@ export function UpiPaymentPanel({
               />
             </div>
 
-            {/* Screenshot Dropzone — Unlocked clearly after confirmation */}
+            {/* Screenshot Dropzone — Optional */}
             <div>
               <label className="mb-1.5 block text-xs font-bold text-slate-700">
-                Payment Screenshot <span className="text-rose-500">*</span>
+                Upload Payment Screenshot{" "}
+                <span className="font-normal text-slate-400">(Optional)</span>
               </label>
               {!confirmed ? (
-                <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center">
-                  <ShieldCheck className="mx-auto h-7 w-7 text-slate-300" />
-                  <p className="mt-2 text-xs font-semibold text-slate-500">
-                    Tick the payment confirmation checkbox above to reveal screenshot upload.
+                <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center">
+                  <ShieldCheck className="mx-auto h-6 w-6 text-slate-300" />
+                  <p className="mt-1.5 text-xs font-semibold text-slate-500">
+                    Tick the payment confirmation checkbox above to submit (screenshot is optional).
                   </p>
                 </div>
               ) : (
@@ -796,18 +795,20 @@ export function UpiPaymentPanel({
           <div className="space-y-2.5">
             <button
               type="submit"
-              disabled={submitting || !confirmed || !file}
+              disabled={submitting || !confirmed}
               className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#2B4EFF] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#1E38CC] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {submitting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Uploading Screenshot...
+                  Submitting Confirmation...
                 </>
               ) : (
                 <>
                   <Upload className="h-4 w-4" />
-                  Submit Payment Proof for Admin Approval
+                  {file
+                    ? "Submit Payment Proof for Admin Approval"
+                    : "Submit Payment Confirmation for Admin Approval"}
                 </>
               )}
             </button>

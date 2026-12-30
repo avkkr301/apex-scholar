@@ -67,59 +67,63 @@ export async function POST(
     }
 
     const file = formData.get("screenshot");
-    if (!(file instanceof File) || file.size === 0) {
-      return NextResponse.json(
-        { error: "Please attach your UPI payment screenshot." },
-        { status: 400 }
-      );
-    }
-    if (file.size > 4 * 1024 * 1024) {
-      return NextResponse.json(
-        { error: "Screenshot must be under 4 MB." },
-        { status: 413 }
-      );
-    }
+    const hasFile = file instanceof File && file.size > 0;
+    let ext: string | undefined;
+    let contentType = "image/jpeg";
 
-    const rawExt = file.name.split(".").pop()?.toLowerCase() ?? "";
-    const fromExt = EXT_TO_MIME[rawExt];
-    const ext = ALLOWED_TYPES[file.type] ?? fromExt?.ext;
-    const contentType = ALLOWED_TYPES[file.type]
-      ? file.type
-      : fromExt?.mime ?? "image/jpeg";
-    if (!ext) {
-      return NextResponse.json(
-        { error: "Upload a PNG, JPG, WEBP, or GIF image." },
-        { status: 400 }
-      );
+    if (hasFile) {
+      if (file.size > 4 * 1024 * 1024) {
+        return NextResponse.json(
+          { error: "Screenshot must be under 4 MB." },
+          { status: 413 }
+        );
+      }
+
+      const rawExt = file.name.split(".").pop()?.toLowerCase() ?? "";
+      const fromExt = EXT_TO_MIME[rawExt];
+      ext = ALLOWED_TYPES[file.type] ?? fromExt?.ext;
+      contentType = ALLOWED_TYPES[file.type]
+        ? file.type
+        : fromExt?.mime ?? "image/jpeg";
+      if (!ext) {
+        return NextResponse.json(
+          { error: "Upload a PNG, JPG, WEBP, or GIF image." },
+          { status: 400 }
+        );
+      }
     }
 
     const utrNumber = String(formData.get("utrNumber") ?? "").trim().slice(0, 80);
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const storagePath = await uploadScreenshot(
-      session.userId,
-      String(existing.enrollment_no),
-      bytes,
-      contentType,
-      ext
-    );
+    const patch: Record<string, unknown> = {
+      status: "PENDING_APPROVAL",
+      payment_confirmed: true,
+      utr_number: utrNumber || null,
+      rejection_reason: null,
+      updated_at: new Date().toISOString(),
+    };
 
-    // Auto-delete previous screenshot if student is re-uploading
-    if (existing.screenshot_path) {
-      await cleanupEnrollmentScreenshot(String(existing.screenshot_path));
+    if (hasFile && ext) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const storagePath = await uploadScreenshot(
+        session.userId,
+        String(existing.enrollment_no),
+        bytes,
+        contentType,
+        ext
+      );
+
+      // Auto-delete previous screenshot if student is re-uploading
+      if (existing.screenshot_path) {
+        await cleanupEnrollmentScreenshot(String(existing.screenshot_path));
+      }
+      patch.screenshot_path = storagePath;
+      patch.screenshot_original_name = file.name.slice(0, 120);
+      patch.screenshot_uploaded_at = new Date().toISOString();
     }
 
     const { data: updated, error: updErr } = await sb
       .from("course_enrollments")
-      .update({
-        status: "PENDING_APPROVAL",
-        payment_confirmed: true,
-        utr_number: utrNumber || null,
-        screenshot_path: storagePath,
-        screenshot_original_name: file.name.slice(0, 120),
-        screenshot_uploaded_at: new Date().toISOString(),
-        rejection_reason: null,
-        updated_at: new Date().toISOString(),
-      })
+      .update(patch)
       .eq("id", enrollmentId)
       .select("*")
       .single();

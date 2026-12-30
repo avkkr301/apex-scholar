@@ -1856,5 +1856,29 @@ CREATE POLICY "live_class_feedback_admin_all"
 GRANT ALL ON TABLE public.live_class_feedback TO service_role;
 
 -- ============================================================================
+-- PERSISTENT LIVE CLASS CHAT (SURVIVES REFRESHES & LATE JOINS)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.live_class_chat (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  class_id UUID NOT NULL REFERENCES public.live_classes(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  sender_name TEXT NOT NULL DEFAULT 'Participant',
+  is_host BOOLEAN NOT NULL DEFAULT FALSE,
+  message TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_live_class_chat_class
+  ON public.live_class_chat (class_id, created_at ASC);
+
+ALTER TABLE public.live_class_chat ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "live_class_chat_admin_all" ON public.live_class_chat;
+CREATE POLICY "live_class_chat_admin_all"
+  ON public.live_class_chat FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+GRANT ALL ON TABLE public.live_class_chat TO service_role;
+
+-- ============================================================================
 -- DONE!
 -- ============================================================================

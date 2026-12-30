@@ -54,31 +54,30 @@ export async function POST(
       );
     }
 
-    if (!(file instanceof File) || file.size === 0) {
-      return NextResponse.json(
-        { error: "Please attach your payment screenshot image (PNG, JPG, or WEBP)." },
-        { status: 400 }
-      );
-    }
+    const hasFile = file instanceof File && file.size > 0;
+    let ext: string | undefined;
+    let contentType = "image/jpeg";
 
-    const rawExt = file.name.split(".").pop()?.toLowerCase() ?? "";
-    const resolvedFromExt = EXT_TO_MIME[rawExt];
-    const ext = ALLOWED_TYPES[file.type] ?? resolvedFromExt?.ext;
-    const contentType = ALLOWED_TYPES[file.type]
-      ? file.type
-      : resolvedFromExt?.mime ?? "image/jpeg";
-    if (!ext) {
-      return NextResponse.json(
-        { error: "Only PNG, JPG, WEBP, or GIF screenshot images are allowed." },
-        { status: 400 }
-      );
-    }
+    if (hasFile) {
+      const rawExt = file.name.split(".").pop()?.toLowerCase() ?? "";
+      const resolvedFromExt = EXT_TO_MIME[rawExt];
+      ext = ALLOWED_TYPES[file.type] ?? resolvedFromExt?.ext;
+      contentType = ALLOWED_TYPES[file.type]
+        ? file.type
+        : resolvedFromExt?.mime ?? "image/jpeg";
+      if (!ext) {
+        return NextResponse.json(
+          { error: "Only PNG, JPG, WEBP, or GIF screenshot images are allowed." },
+          { status: 400 }
+        );
+      }
 
-    if (file.size > MAX_BYTES) {
-      return NextResponse.json(
-        { error: "Screenshot size must be under 4 MB. Please crop or pick a smaller image." },
-        { status: 413 }
-      );
+      if (file.size > MAX_BYTES) {
+        return NextResponse.json(
+          { error: "Screenshot size must be under 4 MB. Please crop or pick a smaller image." },
+          { status: 413 }
+        );
+      }
     }
 
     const reg = await getRegistrationById(id);
@@ -113,26 +112,30 @@ export async function POST(
       );
     }
 
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const storagePath = await uploadScreenshot(
-      reg.userId,
-      reg.regNo,
-      bytes,
-      contentType,
-      ext
-    );
+    let storagePath: string | null = null;
+    if (hasFile && ext) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      storagePath = await uploadScreenshot(
+        reg.userId,
+        reg.regNo,
+        bytes,
+        contentType,
+        ext
+      );
+    }
 
     const updated = await updateRegistrationPayment(reg.id, {
       utrNumber: utrNumber || reg.utrNumber,
       screenshotPath: storagePath,
-      screenshotOriginalName: file.name.slice(0, 120),
+      screenshotOriginalName: hasFile ? file.name.slice(0, 120) : null,
     });
 
     return jsonNoStore({
       ok: true,
       registration: updated,
-      message:
-        "Payment screenshot submitted! Admin will review and approve your registration shortly.",
+      message: hasFile
+        ? "Payment screenshot submitted! Admin will review and approve your registration shortly."
+        : "Payment confirmation submitted! Admin will verify and approve your registration shortly.",
     });
   } catch (err) {
     return NextResponse.json(

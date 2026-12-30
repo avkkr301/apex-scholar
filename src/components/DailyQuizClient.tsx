@@ -25,6 +25,7 @@ import {
 } from "@/lib/daily-quiz";
 import type { OptionKey } from "@/lib/types";
 import { trackEvent } from "@/lib/analytics";
+import { FocusReaderBar, useFocusReader } from "@/components/FocusReaderBar";
 
 interface DailyLeaderboardEntry {
   id: string;
@@ -81,6 +82,7 @@ export function DailyQuizClient({
   const [phase, setPhase] = useState<"intro" | "playing" | "result">("intro");
   const [qIdx, setQIdx] = useState(0);
   const [sectionFilter, setSectionFilter] = useState<"ALL" | DailyQuizSection>("ALL");
+  const { prefs: readerPrefs, update: updateReaderPrefs, containerClass: readerContainerClass, fontSizeClass: readerFontClass } = useFocusReader();
   const [solutionFilter, setSolutionFilter] = useState<"ALL" | "WRONG" | "SKIPPED" | DailyQuizSection>("ALL");
   const [answers, setAnswers] = useState<Record<string, OptionKey>>({});
   const [marked, setMarked] = useState<Set<string>>(new Set());
@@ -475,29 +477,32 @@ export function DailyQuizClient({
               })}
             </div>
 
-            <div className="space-y-5 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className={`space-y-5 rounded-3xl border p-5 shadow-sm transition-colors sm:p-7 ${readerContainerClass || "border-slate-200 bg-white"}`}>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/60 pb-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-extrabold text-[#2B4EFF]">
                     {currentQ.topic}
                   </span>
-                  <span className="text-xs font-bold text-slate-500">
+                  <span className={`text-xs font-bold ${readerPrefs.theme === "dark" ? "text-slate-300" : "text-slate-500"}`}>
                     Q{qIdx + 1} of {questions.length} • {answeredCount} answered
                   </span>
                 </div>
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-mono text-sm font-extrabold tabular-nums ${
-                    timeLeft <= 120
-                      ? "bg-rose-100 text-rose-700 animate-pulse"
-                      : "bg-slate-900 text-white"
-                  }`}
-                >
-                  <Clock className="h-3.5 w-3.5" />
-                  {formatClock(timeLeft)}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <FocusReaderBar prefs={readerPrefs} onChange={updateReaderPrefs} compact />
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-mono text-sm font-extrabold tabular-nums ${
+                      timeLeft <= 120
+                        ? "bg-rose-100 text-rose-700 animate-pulse"
+                        : "bg-slate-900 text-white"
+                    }`}
+                  >
+                    <Clock className="h-3.5 w-3.5" />
+                    {formatClock(timeLeft)}
+                  </span>
+                </div>
               </div>
 
-              <h3 className="text-base font-extrabold leading-relaxed text-[#0B1221] sm:text-lg">
+              <h3 className={`font-extrabold leading-relaxed ${readerFontClass || "text-base sm:text-lg"} ${readerPrefs.theme === "dark" ? "text-white" : ""}`}>
                 <span className="mr-2 font-mono text-sm text-[#2B4EFF]">Q{qIdx + 1}.</span>
                 {currentQ.text}
               </h3>

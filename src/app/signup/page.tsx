@@ -23,7 +23,22 @@ function SignupContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectExamId = searchParams.get("examId") ?? "";
-  const refCode = (searchParams.get("ref") ?? "").trim().toUpperCase();
+  const urlRefCode = (searchParams.get("ref") ?? "").trim().toUpperCase();
+  const [refCode, setRefCode] = useState(urlRefCode);
+
+  useEffect(() => {
+    try {
+      if (urlRefCode) {
+        sessionStorage.setItem("apex_ref_code", urlRefCode);
+        setRefCode(urlRefCode);
+      } else {
+        const saved = (sessionStorage.getItem("apex_ref_code") ?? "").trim().toUpperCase();
+        if (saved) setRefCode(saved);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [urlRefCode]);
 
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -92,6 +107,11 @@ function SignupContent() {
       }
 
       clearAuthCache();
+      try {
+        sessionStorage.removeItem("apex_ref_code");
+      } catch {
+        // ignore
+      }
       trackEvent("sign_up", { has_referral: Boolean(refCode) });
       const target = redirectExamId
         ? `/dashboard?tab=exams&apply=${encodeURIComponent(redirectExamId)}`
@@ -184,6 +204,27 @@ function SignupContent() {
               <p className="mt-1 text-xs text-slate-500">
                 Enter your name, email, mobile number, and create a password to get started.
               </p>
+              {refCode && (
+                <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800">
+                  <span>
+                    Referral code <span className="font-mono">{refCode}</span> applied!
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRefCode("");
+                      try {
+                        sessionStorage.removeItem("apex_ref_code");
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className="text-[11px] font-semibold text-emerald-700 underline hover:text-emerald-900"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4">
