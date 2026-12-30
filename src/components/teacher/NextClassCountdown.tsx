@@ -124,7 +124,7 @@ export function NextClassCountdown({
   if (!targetMs || !parts) {
     return (
       <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600">
-        <Clock className="h-3.5 w-3.5" /> Ready to Launch Anytime
+        <Clock className="h-3.5 w-3.5" /> Opens 30m before start
       </span>
     );
   }

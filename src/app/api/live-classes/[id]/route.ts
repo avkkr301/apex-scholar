@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { isMissingLiveClassesTable, mapLiveClass } from "@/lib/live-classes";
+import { getSessionJoinWindow } from "@/lib/live-class-format";
 import { jsonNoStore, requireAuth, requireTeacher } from "@/lib/auth-guards";
 
 const patchClassSchema = z.object({
@@ -121,6 +122,19 @@ export async function GET(
 
     const canHost = session.role === "admin" || session.userId === teacherId;
 
+    // Resource protection: both students & non-admin teachers may only enter a SCHEDULED room
+    // within 30 minutes of its scheduled start time (LIVE rooms stay open anytime).
+    const roomStatus = String(row.status ?? "SCHEDULED");
+    if (session.role !== "admin" && roomStatus === "SCHEDULED") {
+      const win = getSessionJoinWindow(String(row.scheduled_at ?? ""), roomStatus);
+      if (!win.canLaunch) {
+        return NextResponse.json(
+          { error: win.reason, opensAtMs: win.opensAtMs, opensAtLabel: win.opensAtLabel },
+          { status: 403 }
+        );
+      }
+    }
+
     return jsonNoStore({
       liveClass: mapLiveClass(row, teacherMap, courseMap),
       viewer: {
@@ -160,7 +174,7 @@ export async function PATCH(
     const sb = getSupabaseAdmin();
     const { data: existing } = await sb
       .from("live_classes")
-      .select("id, teacher_id, status")
+      .select("id, teacher_id, status, scheduled_at")
       .eq("id", id)
       .maybeSingle();
 
@@ -194,6 +208,19 @@ export async function PATCH(
       if (!Number.isNaN(dt.getTime())) patch.scheduled_at = dt.toISOString();
     }
     if (d.status !== undefined) {
+      if (
+        d.status === "LIVE" &&
+        existing.status !== "LIVE" &&
+        session.role !== "admin"
+      ) {
+        const win = getSessionJoinWindow(
+          String(existing.scheduled_at ?? ""),
+          String(existing.status ?? "SCHEDULED")
+        );
+        if (!win.canLaunch) {
+          return NextResponse.json({ error: win.reason }, { status: 403 });
+        }
+      }
       patch.status = d.status;
       if (d.status === "LIVE" && existing.status !== "LIVE") {
         patch.started_at = new Date().toISOString();

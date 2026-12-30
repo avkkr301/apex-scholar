@@ -6,6 +6,7 @@ import {
   isMissingCoursesTable,
   mapLiveClass,
 } from "@/lib/live-classes";
+import { getCourseLaunchWindow } from "@/lib/live-class-format";
 import { jsonNoStore, requireTeacher } from "@/lib/auth-guards";
 
 /**
@@ -63,6 +64,24 @@ export async function POST(
         reused: true,
         liveClass: mapLiveClass(liveNow as Record<string, unknown>),
       });
+    }
+
+    // Strictly enforce 30-minute pre-class launch window for teachers (saves WebRTC resources)
+    if (session.role !== "admin") {
+      const win = getCourseLaunchWindow({
+        startDate: course.start_date ? String(course.start_date) : null,
+        dailyAutoStartEnabled: Boolean(course.daily_auto_start_enabled),
+        dailyStartTime: course.daily_start_time ? String(course.daily_start_time) : null,
+        durationMinutes: Number(course.duration_minutes ?? 60),
+        activeDays: Array.isArray(course.active_days) ? (course.active_days as number[]) : [],
+        activeLiveClassStatus: null,
+      });
+      if (!win.canLaunch) {
+        return NextResponse.json(
+          { error: win.reason, opensAtMs: win.opensAtMs, opensAtLabel: win.opensAtLabel },
+          { status: 403 }
+        );
+      }
     }
 
     const { dateKey } = getIstClock();

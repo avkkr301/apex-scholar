@@ -7,6 +7,7 @@ import {
   mapLiveClass,
   syncDailyCourseClasses,
 } from "@/lib/live-classes";
+import { getCourseLaunchWindow, getSessionJoinWindow } from "@/lib/live-class-format";
 import { jsonNoStore, requireAuth, requireTeacher } from "@/lib/auth-guards";
 
 const createClassSchema = z.object({
@@ -144,10 +145,11 @@ export async function POST(req: Request) {
     const sb = getSupabaseAdmin();
 
     // Ensure non-admin teachers can only attach live classes to their own assigned courses
+    // AND enforce the 30-min pre-class launch window when going LIVE immediately
     if (session.role !== "admin" && d.courseId) {
       const { data: crs } = await sb
         .from("courses")
-        .select("id, teacher_id")
+        .select("id, teacher_id, start_date, daily_auto_start_enabled, daily_start_time, duration_minutes, active_days")
         .eq("id", d.courseId)
         .maybeSingle();
       if (!crs || crs.teacher_id !== session.userId) {
@@ -155,6 +157,24 @@ export async function POST(req: Request) {
           { error: "You can only launch live classes for courses assigned to you." },
           { status: 403 }
         );
+      }
+      if (d.startImmediately) {
+        const win = getCourseLaunchWindow({
+          startDate: crs.start_date ? String(crs.start_date) : null,
+          dailyAutoStartEnabled: Boolean(crs.daily_auto_start_enabled),
+          dailyStartTime: crs.daily_start_time ? String(crs.daily_start_time) : null,
+          durationMinutes: Number(crs.duration_minutes ?? 60),
+          activeDays: Array.isArray(crs.active_days) ? (crs.active_days as number[]) : [],
+          activeLiveClassStatus: null,
+        });
+        if (!win.canLaunch) {
+          return NextResponse.json({ error: win.reason }, { status: 403 });
+        }
+      }
+    } else if (session.role !== "admin" && d.startImmediately && rawSched) {
+      const win = getSessionJoinWindow(safeScheduledIso, "SCHEDULED");
+      if (!win.canLaunch) {
+        return NextResponse.json({ error: win.reason }, { status: 403 });
       }
     }
     const insertPayload: Record<string, unknown> = {

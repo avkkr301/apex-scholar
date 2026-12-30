@@ -1880,5 +1880,37 @@ CREATE POLICY "live_class_chat_admin_all"
 GRANT ALL ON TABLE public.live_class_chat TO service_role;
 
 -- ============================================================================
+-- TEACHER COURSE SCHEDULE CHANGE REQUESTS (REQUIRES ADMIN APPROVAL)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.course_schedule_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  course_id UUID NOT NULL REFERENCES public.courses(id) ON DELETE CASCADE,
+  teacher_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  requested_daily_auto_start BOOLEAN NOT NULL DEFAULT TRUE,
+  requested_start_time TEXT NOT NULL DEFAULT '19:00',
+  requested_duration_minutes INTEGER NOT NULL DEFAULT 60 CHECK (requested_duration_minutes BETWEEN 10 AND 360),
+  requested_active_days INTEGER[] NOT NULL DEFAULT ARRAY[1,2,3,4,5,6],
+  requested_start_date TIMESTAMPTZ,
+  reason TEXT,
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+  admin_note TEXT,
+  reviewed_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  reviewed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_course_schedule_requests_status
+  ON public.course_schedule_requests (status, created_at DESC);
+
+ALTER TABLE public.course_schedule_requests ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "course_schedule_requests_admin_all" ON public.course_schedule_requests;
+CREATE POLICY "course_schedule_requests_admin_all"
+  ON public.course_schedule_requests FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+GRANT ALL ON TABLE public.course_schedule_requests TO service_role;
+
+-- ============================================================================
 -- DONE!
 -- ============================================================================

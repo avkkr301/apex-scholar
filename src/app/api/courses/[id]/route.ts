@@ -95,16 +95,33 @@ export async function PATCH(
       updated_at: new Date().toISOString(),
     };
 
-    // Assigned teacher can update announcement/description; Admin has full classroom control
+    // Assigned teacher can update announcement/description directly;
+    // Schedule timing changes require Admin approval via /api/courses/[id]/schedule-request
     if (d.announcement !== undefined) patch.announcement = d.announcement || null;
     if (d.description !== undefined) patch.description = d.description || null;
-    if (d.dailyAutoStartEnabled !== undefined)
-      patch.daily_auto_start_enabled = d.dailyAutoStartEnabled;
-    if (d.dailyStartTime !== undefined) patch.daily_start_time = normalizeDailyTime(d.dailyStartTime);
-    if (d.durationMinutes !== undefined) patch.duration_minutes = d.durationMinutes;
-    if (d.activeDays !== undefined) patch.active_days = d.activeDays;
+
+    if (
+      !isAdmin &&
+      (d.dailyAutoStartEnabled !== undefined ||
+        d.dailyStartTime !== undefined ||
+        d.durationMinutes !== undefined ||
+        d.activeDays !== undefined)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Schedule timing changes require Admin approval. Please submit a Schedule Change Request.",
+        },
+        { status: 403 }
+      );
+    }
 
     if (isAdmin) {
+      if (d.dailyAutoStartEnabled !== undefined)
+        patch.daily_auto_start_enabled = d.dailyAutoStartEnabled;
+      if (d.dailyStartTime !== undefined) patch.daily_start_time = normalizeDailyTime(d.dailyStartTime);
+      if (d.durationMinutes !== undefined) patch.duration_minutes = d.durationMinutes;
+      if (d.activeDays !== undefined) patch.active_days = d.activeDays;
       if (d.title !== undefined) patch.title = d.title;
       if (d.subject !== undefined) patch.subject = d.subject;
       if (d.teacherId !== undefined) patch.teacher_id = d.teacherId || null;

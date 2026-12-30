@@ -31,7 +31,7 @@ import {
 } from "lucide-react";
 import { formatDateTime, formatINR } from "@/lib/format";
 import { compressScreenshot } from "@/lib/image-compress";
-import { DAY_SHORT_LABELS, formatTime12h } from "@/lib/live-class-format";
+import { DAY_SHORT_LABELS, formatTime12h, getSessionJoinWindow } from "@/lib/live-class-format";
 import { buildGoogleCalendarUrl, downloadCourseIcs } from "@/lib/calendar";
 import { CourseCountdownBanner } from "@/components/CourseCountdownBanner";
 import { CourseResourcesModal } from "@/components/live/CourseResourcesModal";
@@ -899,14 +899,28 @@ export function LiveClassesTab() {
                         >
                           <Lock className="h-3.5 w-3.5" /> Enroll to Unlock Session
                         </button>
-                      ) : (
-                        <Link
-                          href={`/live/${cls.id}`}
-                          className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#2B4EFF]/30 bg-indigo-50 px-4 py-2.5 text-xs font-extrabold text-[#2B4EFF]"
-                        >
-                          <Camera className="h-3.5 w-3.5" /> Enter Waiting Lobby
-                        </Link>
-                      )}
+                      ) : (() => {
+                        const joinWin = getSessionJoinWindow(cls.scheduledAt, cls.status);
+                        return joinWin.canLaunch ? (
+                          <Link
+                            href={`/live/${cls.id}`}
+                            className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#2B4EFF]/30 bg-indigo-50 px-4 py-2.5 text-xs font-extrabold text-[#2B4EFF] hover:bg-indigo-100"
+                          >
+                            <Camera className="h-3.5 w-3.5" /> Enter Waiting Lobby
+                          </Link>
+                        ) : (
+                          <div
+                            title={joinWin.reason}
+                            className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 px-3 py-2.5 text-[11px] font-bold text-slate-500"
+                          >
+                            <Clock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                            <span>
+                              Opens 30 min before class
+                              {joinWin.opensAtLabel ? ` (${joinWin.opensAtLabel})` : ""}
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })}

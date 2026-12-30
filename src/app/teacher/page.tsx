@@ -42,7 +42,12 @@ import { CourseCurriculumModal } from "@/components/live/CourseCurriculumModal";
 import { AttendanceMatrixCard } from "@/components/teacher/AttendanceMatrixCard";
 import type { TeacherStudentRow } from "@/app/api/teacher/students/route";
 import { formatDateOnly, formatDateTime } from "@/lib/format";
-import { DAY_SHORT_LABELS, formatTime12h } from "@/lib/live-class-format";
+import {
+  DAY_SHORT_LABELS,
+  formatTime12h,
+  getCourseLaunchWindow,
+  getSessionJoinWindow,
+} from "@/lib/live-class-format";
 import type {
   Course,
   LiveClass,
@@ -99,6 +104,7 @@ export default function TeacherPortalPage() {
     activeDays: [1, 2, 3, 4, 5, 6] as number[],
     announcement: "",
     description: "",
+    reason: "",
   });
   const [savingCourseEdit, setSavingCourseEdit] = useState(false);
   const [resourcesCourse, setResourcesCourse] = useState<Course | null>(null);
@@ -471,6 +477,7 @@ export default function TeacherPortalPage() {
       activeDays: c.activeDays.length > 0 ? c.activeDays : [1, 2, 3, 4, 5, 6],
       announcement: c.announcement ?? "",
       description: c.description ?? "",
+      reason: "",
     });
   };
 
@@ -479,25 +486,27 @@ export default function TeacherPortalPage() {
     if (!editCourse) return;
     setSavingCourseEdit(true);
     try {
-      const res = await fetch(`/api/courses/${editCourse.id}`, {
-        method: "PATCH",
+      const res = await fetch(`/api/courses/${editCourse.id}/schedule-request`, {
+        method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           dailyAutoStartEnabled: editForm.dailyAutoStartEnabled,
           dailyStartTime: editForm.dailyStartTime.slice(0, 5),
           durationMinutes: Number(editForm.durationMinutes) || 60,
           activeDays: editForm.activeDays,
-          announcement: editForm.announcement.trim() || null,
-          description: editForm.description.trim() || null,
+          reason: editForm.reason.trim(),
         }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setToast({ type: "err", text: json.error ?? "Failed to update course timing." });
+        setToast({ type: "err", text: json.error ?? "Failed to submit schedule change request." });
         return;
       }
       setEditCourse(null);
-      setToast({ type: "ok", text: `Updated schedule & notice for "${editCourse.title}".` });
+      setToast({
+        type: "ok",
+        text: `Schedule change request sent for "${editCourse.title}"! Once Admin approves, it applies automatically to all enrolled students.`,
+      });
       await loadAll(true);
     } finally {
       setSavingCourseEdit(false);
@@ -792,26 +801,55 @@ export default function TeacherPortalPage() {
 
               <div className="mt-4 flex flex-wrap gap-2.5">
                 {nextUp?.liveClassId ? (
-                  <Link
-                    href={`/live/${nextUp.liveClassId}`}
-                    className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-extrabold text-white shadow-md ${
-                      nextUp.isLive
-                        ? "bg-red-600 hover:bg-red-700"
-                        : "bg-[#2B4EFF] hover:bg-[#1E38CC]"
-                    }`}
-                  >
-                    <Video className="h-4 w-4" />
-                    {nextUp.isLive ? "Enter Live Classroom Now" : "Open Scheduled Room"}
-                  </Link>
+                  (() => {
+                    const clsMatch = classes.find((x) => x.id === nextUp.liveClassId);
+                    const win = clsMatch
+                      ? getSessionJoinWindow(clsMatch.scheduledAt, clsMatch.status)
+                      : { canLaunch: nextUp.isLive, reason: "" };
+                    return win.canLaunch ? (
+                      <Link
+                        href={`/live/${nextUp.liveClassId}`}
+                        className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-extrabold text-white shadow-md ${
+                          nextUp.isLive
+                            ? "bg-red-600 hover:bg-red-700"
+                            : "bg-[#2B4EFF] hover:bg-[#1E38CC]"
+                        }`}
+                      >
+                        <Video className="h-4 w-4" />
+                        {nextUp.isLive ? "Enter Live Classroom Now" : "Open Scheduled Room"}
+                      </Link>
+                    ) : (
+                      <span
+                        title={win.reason}
+                        className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 py-2.5 text-xs font-bold text-slate-300"
+                      >
+                        <Clock className="h-4 w-4 text-amber-300" />
+                        {win.opensAtLabel ? `Opens ${win.opensAtLabel}` : "Opens 30m before class"}
+                      </span>
+                    );
+                  })()
                 ) : nextUp?.course ? (
-                  <button
-                    type="button"
-                    disabled={busyId === nextUp.course.id}
-                    onClick={() => launchCourseNow(nextUp.course!)}
-                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700"
-                  >
-                    <Video className="h-4 w-4" /> Launch {nextUp.course.code} Now
-                  </button>
+                  (() => {
+                    const win = getCourseLaunchWindow(nextUp.course);
+                    return win.canLaunch ? (
+                      <button
+                        type="button"
+                        disabled={busyId === nextUp.course.id}
+                        onClick={() => launchCourseNow(nextUp.course!)}
+                        className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700"
+                      >
+                        <Video className="h-4 w-4" /> Launch {nextUp.course.code} Now
+                      </button>
+                    ) : (
+                      <span
+                        title={win.reason}
+                        className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 py-2.5 text-xs font-bold text-slate-300"
+                      >
+                        <Clock className="h-4 w-4 text-amber-300" />
+                        {win.opensAtLabel ? `Opens ${win.opensAtLabel}` : "Opens 30m before class"}
+                      </span>
+                    );
+                  })()
                 ) : (
                   <button
                     type="button"
@@ -1096,78 +1134,100 @@ export default function TeacherPortalPage() {
                         </div>
 
                         {/* Actions */}
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            disabled={busyId === c.id}
-                            onClick={() => launchCourseNow(c)}
-                            className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-extrabold text-white ${
-                              isLive
-                                ? "bg-[#2B4EFF] hover:bg-[#1E38CC]"
-                                : "bg-emerald-600 hover:bg-emerald-700"
-                            }`}
-                          >
-                            <Video className="h-3.5 w-3.5" />
-                            {isLive ? "Open Live Cam Grid" : "Launch Live Class"}
-                          </button>
-                          {isLive && (
-                            <button
-                              type="button"
-                              disabled={busyId === c.id}
-                              onClick={() =>
-                                setEndTarget({
-                                  title: c.title,
-                                  roomCode: c.code,
-                                  onConfirm: async () => {
-                                    setEndingClass(true);
-                                    try {
-                                      await stopCourseLiveClass(c);
-                                    } finally {
-                                      setEndingClass(false);
-                                      setEndTarget(null);
+                        {(() => {
+                          const launchWin = getCourseLaunchWindow(c);
+                          return (
+                            <div className="space-y-2">
+                              {!isLive && !launchWin.canLaunch && (
+                                <p className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-900">
+                                  <Clock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                                  {launchWin.reason}
+                                </p>
+                              )}
+                              <div className="flex flex-wrap gap-2">
+                                <button
+                                  type="button"
+                                  disabled={busyId === c.id || (!isLive && !launchWin.canLaunch)}
+                                  onClick={() => launchCourseNow(c)}
+                                  title={isLive ? "Open active classroom" : launchWin.reason}
+                                  className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-extrabold transition ${
+                                    isLive
+                                      ? "bg-[#2B4EFF] text-white hover:bg-[#1E38CC]"
+                                      : launchWin.canLaunch
+                                        ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                                        : "cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400"
+                                  }`}
+                                >
+                                  <Video className="h-3.5 w-3.5" />
+                                  {isLive
+                                    ? "Open Live Cam Grid"
+                                    : launchWin.canLaunch
+                                      ? "Launch Live Class"
+                                      : launchWin.opensAtLabel
+                                        ? `Opens ${launchWin.opensAtLabel}`
+                                        : "Locked (30m before class)"}
+                                </button>
+                                {isLive && (
+                                  <button
+                                    type="button"
+                                    disabled={busyId === c.id}
+                                    onClick={() =>
+                                      setEndTarget({
+                                        title: c.title,
+                                        roomCode: c.code,
+                                        onConfirm: async () => {
+                                          setEndingClass(true);
+                                          try {
+                                            await stopCourseLiveClass(c);
+                                          } finally {
+                                            setEndingClass(false);
+                                            setEndTarget(null);
+                                          }
+                                        },
+                                      })
                                     }
-                                  },
-                                })
-                              }
-                              className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-3.5 py-2.5 text-xs font-extrabold text-white hover:bg-red-700"
-                            >
-                              <Square className="h-3 w-3" /> Stop / End
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => setWorkspaceCourse(c)}
-                            className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
-                            title="Syllabus tracker, homework & doubt Q&A"
-                          >
-                            <BookOpen className="h-3.5 w-3.5" /> LMS Workspace
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setResourcesCourse(c)}
-                            className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5 text-xs font-bold text-[#2B4EFF] hover:bg-indigo-100"
-                            title="Manage recorded replays & PDF notes"
-                          >
-                            <FileText className="h-3.5 w-3.5" /> Replays / Notes
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setAnnCourse(c);
-                              setAnnForm({ title: "", message: "", pinned: true });
-                            }}
-                            className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs font-bold text-amber-800 hover:bg-amber-100"
-                          >
-                            <Megaphone className="h-3.5 w-3.5" /> Announce
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openEditTiming(c)}
-                            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
-                          >
-                            Schedule
-                          </button>
-                        </div>
+                                    className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-3.5 py-2.5 text-xs font-extrabold text-white hover:bg-red-700"
+                                  >
+                                    <Square className="h-3 w-3" /> Stop / End
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setWorkspaceCourse(c)}
+                                  className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                                  title="Syllabus tracker, homework & doubt Q&A"
+                                >
+                                  <BookOpen className="h-3.5 w-3.5" /> LMS Workspace
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setResourcesCourse(c)}
+                                  className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5 text-xs font-bold text-[#2B4EFF] hover:bg-indigo-100"
+                                  title="Manage recorded replays & PDF notes"
+                                >
+                                  <FileText className="h-3.5 w-3.5" /> Replays / Notes
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAnnCourse(c);
+                                    setAnnForm({ title: "", message: "", pinned: true });
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs font-bold text-amber-800 hover:bg-amber-100"
+                                >
+                                  <Megaphone className="h-3.5 w-3.5" /> Announce
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditTiming(c)}
+                                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                                >
+                                  Request Time Change
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
                     </article>
                   );
@@ -1663,12 +1723,16 @@ export default function TeacherPortalPage() {
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-extrabold text-[#0B1221]">
-                Update Schedule — {editCourse.code}
+                Request Schedule Change — {editCourse.code}
               </h3>
               <button type="button" onClick={() => setEditCourse(null)}>
                 <X className="h-5 w-5 text-slate-400" />
               </button>
             </div>
+
+            <p className="rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-[11px] font-semibold text-[#2B4EFF]">
+              Schedule changes require <strong>Admin approval</strong>. Once approved, the updated timing applies automatically to all enrolled students and notifies them.
+            </p>
 
             <label className="flex cursor-pointer items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
               <span>Daily Auto-Start (IST)</span>
@@ -1745,15 +1809,16 @@ export default function TeacherPortalPage() {
 
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-700">
-                Pinned Notice
+                Reason for Time Change <span className="font-normal text-slate-400">(Optional)</span>
               </label>
               <textarea
                 rows={2}
-                value={editForm.announcement}
+                value={editForm.reason}
                 onChange={(e) =>
-                  setEditForm((f) => ({ ...f, announcement: e.target.value }))
+                  setEditForm((f) => ({ ...f, reason: e.target.value }))
                 }
-                className="w-full rounded-xl border border-slate-300 p-2.5 text-xs outline-none"
+                placeholder="e.g., Moving to 8:00 PM IST for better student attendance..."
+                className="w-full rounded-xl border border-slate-300 p-2.5 text-xs outline-none focus:border-[#2B4EFF]"
               />
             </div>
 
@@ -1770,7 +1835,7 @@ export default function TeacherPortalPage() {
                 disabled={savingCourseEdit}
                 className="rounded-xl bg-[#2B4EFF] px-5 py-2 text-xs font-extrabold text-white"
               >
-                {savingCourseEdit ? "Saving..." : "Save Schedule"}
+                {savingCourseEdit ? "Submitting..." : "Submit for Admin Approval"}
               </button>
             </div>
           </form>

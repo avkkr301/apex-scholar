@@ -8,25 +8,34 @@ import {
   BookOpenCheck,
   Calendar,
   CheckCircle2,
+  ChevronDown,
   Clock,
   EyeOff,
   FileCheck2,
   Flame,
   GraduationCap,
+  HelpCircle,
   Lock,
+  MapPin,
   Medal,
   Megaphone,
+  MessageSquare,
+  MonitorUp,
+  PenTool,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Target,
   Upload,
+  Users,
   Video,
   Zap,
 } from "lucide-react";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { mapCourse } from "@/lib/live-classes";
 import { DAY_SHORT_LABELS, formatTime12h } from "@/lib/live-class-format";
+import { EXAM_TOPICS } from "@/lib/exam-topics";
+import { INDIA_STATES_AND_UTS } from "@/lib/india-locations";
 import type { Course, LiveClassStatus } from "@/lib/types";
 import {
   getSettings,
@@ -266,6 +275,29 @@ async function LandingContent() {
     Boolean(settings.heroTitle?.trim()) && !PROMO_FILTER_RE.test(settings.heroTitle);
 
   const siteUrl = getConfiguredSiteUrl();
+  const landingFaqs = [
+    {
+      q: "How does the free Daily 50-Question SSC CGL Challenge work?",
+      a: "Every midnight (00:00 IST), 50 fresh SSC CGL-level questions covering Reasoning, Quantitative Aptitude, General Awareness, and Current Affairs rotate automatically. Students get a timed practice session, instant accuracy breakdown, solutions, and daily streak tracking.",
+    },
+    {
+      q: "How do Live Online Classes work on mobile and laptop?",
+      a: "Teachers can share their computer screen full-screen while keeping their live camera pinned in the corner. Students join from any mobile or laptop browser with privacy-first classmate name rosters, live polls, interactive whiteboard, numbered hand-raise queues, persistent session chat, recorded replays, and downloadable PDF notes.",
+    },
+    {
+      q: "Are mock tests available in both English and Hindi?",
+      a: "Yes. Supported competitive exams include a live EN / हिंदी bilingual toggle directly inside the timed CBT screen along with question palettes, review bookmarks, negative-marking calculations, and permanent answer keys.",
+    },
+    {
+      q: "How are exam rankings and certificates kept fair?",
+      a: "All competitive assessments run inside a strictly proctored fullscreen CBT interface with tab-switch strike monitoring, server-synced countdown timers, and copy/shortcut protection so every All-India rank and verified merit certificate stays credible.",
+    },
+    {
+      q: "Which cities and states in India are supported?",
+      a: "Apex Scholar Arena serves students across all 28 Indian states and 8 union territories — including Uttar Pradesh, Bihar, Delhi NCR, Rajasthan, Madhya Pradesh, Maharashtra, West Bengal, Tamil Nadu, Karnataka, and more — directly online with zero coaching commute.",
+    },
+  ];
+
   const jsonLd = {
     "@context": "https://schema.org",
     "@graph": [
@@ -273,13 +305,18 @@ async function LandingContent() {
         "@type": "EducationalOrganization",
         name: settings.siteName,
         description: SEO_CONFIG.description,
-        ...(siteUrl ? { url: siteUrl } : {}),
+        areaServed: {
+          "@type": "Country",
+          name: "India",
+        },
+        ...(siteUrl ? { url: siteUrl, logo: `${siteUrl}/apple-icon` } : {}),
         ...(settings.contactPhone
           ? {
               contactPoint: {
                 "@type": "ContactPoint",
                 contactType: "customer support",
                 telephone: settings.contactPhone,
+                availableLanguage: ["English", "Hindi"],
                 ...(siteUrl ? { url: `${siteUrl}/contact` } : {}),
               },
             }
@@ -288,6 +325,7 @@ async function LandingContent() {
                 contactPoint: {
                   "@type": "ContactPoint",
                   contactType: "customer support",
+                  availableLanguage: ["English", "Hindi"],
                   url: `${siteUrl}/contact`,
                 },
               }
@@ -298,8 +336,48 @@ async function LandingContent() {
         name: settings.siteName,
         description: SEO_CONFIG.description,
         inLanguage: "en-IN",
-        ...(siteUrl ? { url: siteUrl } : {}),
+        ...(siteUrl
+          ? {
+              url: siteUrl,
+              potentialAction: {
+                "@type": "SearchAction",
+                target: `${siteUrl}/locations?q={search_term_string}`,
+                "query-input": "required name=search_term_string",
+              },
+            }
+          : {}),
       },
+      {
+        "@type": "FAQPage",
+        mainEntity: landingFaqs.map((item) => ({
+          "@type": "Question",
+          name: item.q,
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: item.a,
+          },
+        })),
+      },
+      ...publicCourses.slice(0, 6).map((course) => ({
+        "@type": "Course",
+        name: sanitizeLandingText(course.title, course.title),
+        description: sanitizeLandingText(
+          course.description ?? undefined,
+          `Live interactive online batch for ${course.subject} on ${settings.siteName}.`
+        ),
+        courseCode: course.code,
+        inLanguage: ["en", "hi"],
+        provider: {
+          "@type": "EducationalOrganization",
+          name: settings.siteName,
+          ...(siteUrl ? { url: siteUrl } : {}),
+        },
+        hasCourseInstance: {
+          "@type": "CourseInstance",
+          courseMode: "online",
+          ...(course.startDate ? { startDate: course.startDate } : {}),
+        },
+      })),
     ],
   };
 
@@ -367,7 +445,7 @@ async function LandingContent() {
                 {safeHeroSubtitle}
               </p>
 
-              <div className="mt-8 flex flex-wrap items-center gap-3.5">
+              <div className="mt-8 flex flex-wrap items-center gap-3">
                 <Link
                   href="/signup"
                   className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-[#2B4EFF] to-[#4F46E5] px-7 py-4 text-sm font-extrabold text-white shadow-xl shadow-[#2B4EFF]/35 transition hover:-translate-y-0.5 hover:from-[#1E38CC] hover:to-[#4338CA]"
@@ -376,11 +454,18 @@ async function LandingContent() {
                   Create Free Account
                   <ArrowRight className="h-4 w-4" />
                 </Link>
-                <a
-                  href="#exams"
-                  className="inline-flex items-center gap-2 rounded-2xl border border-white/20 bg-white/5 px-6 py-4 text-sm font-bold text-white transition hover:bg-white/10"
+                <Link
+                  href="/daily-quiz"
+                  className="inline-flex items-center gap-2 rounded-2xl border border-amber-400/40 bg-amber-400/10 px-6 py-4 text-sm font-extrabold text-amber-200 transition hover:bg-amber-400/20"
                 >
-                  Explore Upcoming Exams
+                  <Flame className="h-4 w-4 text-amber-300" />
+                  Daily 50-Q Quiz
+                </Link>
+                <a
+                  href={publicCourses.length > 0 ? "#courses" : "#exams"}
+                  className="inline-flex items-center gap-2 rounded-2xl border border-white/20 bg-white/5 px-5 py-4 text-sm font-bold text-white transition hover:bg-white/10"
+                >
+                  {publicCourses.length > 0 ? "Explore Live Courses" : "Explore Upcoming Exams"}
                 </a>
               </div>
 
@@ -477,6 +562,47 @@ async function LandingContent() {
                   <ArrowRight className="h-4 w-4" />
                 </Link>
               </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* DAILY FREE 50-QUESTION SSC CGL CHALLENGE SPOTLIGHT */}
+      <section className="mx-auto w-full max-w-7xl px-4 pt-12 sm:px-6 lg:px-8">
+        <div className="relative overflow-hidden rounded-3xl border border-indigo-200 bg-gradient-to-r from-[#0B1221] via-[#132146] to-[#2B4EFF] p-6 text-white shadow-lg sm:p-8">
+          <div className="pointer-events-none absolute -right-12 -top-12 h-52 w-52 rounded-full bg-cyan-400/20 blur-3xl" />
+          <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+            <div className="max-w-2xl">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-400/15 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+                  <Flame className="h-3.5 w-3.5" /> Free Daily Practice • Refreshes 00:00 IST
+                </span>
+                <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold text-cyan-200">
+                  20,000+ Question Pool
+                </span>
+              </div>
+              <h2 className="mt-3 text-2xl font-extrabold tracking-tight sm:text-3xl">
+                Daily 50-Question SSC CGL &amp; Aptitude Challenge
+              </h2>
+              <p className="mt-2 text-sm leading-relaxed text-slate-200">
+                Stay exam-sharp every single day with a fresh mix of Reasoning, General Awareness,
+                Quantitative Aptitude, and Current Affairs — complete with instant accuracy reports,
+                streak tracking, and full step-by-step explanations.
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-3">
+              <Link
+                href="/daily-quiz"
+                className="inline-flex items-center gap-2 rounded-2xl bg-amber-400 px-6 py-3.5 text-sm font-extrabold text-[#0B1221] shadow-md transition hover:bg-amber-300"
+              >
+                <Zap className="h-4 w-4" /> Start Today&apos;s Quiz
+              </Link>
+              <Link
+                href="/practice"
+                className="inline-flex items-center gap-1.5 rounded-2xl border border-white/25 bg-white/10 px-5 py-3.5 text-xs font-extrabold text-white transition hover:bg-white/20"
+              >
+                Sample Mock <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
             </div>
           </div>
         </div>
@@ -673,6 +799,45 @@ async function LandingContent() {
                 </article>
               );
             })}
+          </div>
+
+          {/* Live Classroom Experience Feature Strip */}
+          <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              {
+                icon: MonitorUp,
+                title: "Screen Share + Teacher Cam",
+                desc: "Full-screen teaching slide view with movable live faculty corner camera.",
+              },
+              {
+                icon: Users,
+                title: "Privacy-First Roster",
+                desc: "Student cameras stay private from peers; active mics glow red clearly.",
+              },
+              {
+                icon: PenTool,
+                title: "Whiteboard & Live Polls",
+                desc: "Real-time A/B/C/D quick polls, collaborative board & hand-raise queue.",
+              },
+              {
+                icon: MessageSquare,
+                title: "Saved Chat, Replays & Notes",
+                desc: "Persistent class chat, bookmarked PDFs, replays & calendar reminders.",
+              },
+            ].map((feat) => (
+              <div
+                key={feat.title}
+                className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+              >
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-[#2B4EFF]">
+                  <feat.icon className="h-4.5 w-4.5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-xs font-extrabold text-[#0B1221]">{feat.title}</h3>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600">{feat.desc}</p>
+                </div>
+              </div>
+            ))}
           </div>
         </section>
       )}
@@ -1077,6 +1242,99 @@ async function LandingContent() {
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* PAN-INDIA MOCK TEST & LIVE CLASSES SEO HUB */}
+      <section className="mx-auto w-full max-w-7xl px-4 pb-16 sm:px-6 lg:px-8">
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#2B4EFF]">
+                  <Target className="h-3.5 w-3.5" /> Subject-Wise Test Series
+                </p>
+                <h2 className="mt-1 text-xl font-extrabold text-[#0B1221]">
+                  Popular Mock Test Hubs
+                </h2>
+              </div>
+              <Link
+                href="/mock-test"
+                className="shrink-0 text-xs font-extrabold text-[#2B4EFF] hover:underline"
+              >
+                All Hubs →
+              </Link>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {EXAM_TOPICS.slice(0, 10).map((topic) => (
+                <Link
+                  key={topic.slug}
+                  href={`/mock-test/${encodeURIComponent(topic.slug)}`}
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 transition hover:border-[#2B4EFF]/50 hover:bg-indigo-50 hover:text-[#2B4EFF]"
+                >
+                  {topic.shortName} Mock Test
+                </Link>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">
+                  <MapPin className="h-3.5 w-3.5" /> Pan-India Learning Network
+                </p>
+                <h2 className="mt-1 text-xl font-extrabold text-[#0B1221]">
+                  Online Classes &amp; Tests Across India
+                </h2>
+              </div>
+              <Link
+                href="/locations"
+                className="shrink-0 text-xs font-extrabold text-[#2B4EFF] hover:underline"
+              >
+                200+ Cities →
+              </Link>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {INDIA_STATES_AND_UTS.slice(0, 12).map((st) => (
+                <Link
+                  key={st.slug}
+                  href={`/online-classes/${encodeURIComponent(st.slug)}`}
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800"
+                >
+                  {st.name}
+                </Link>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* FREQUENTLY ASKED QUESTIONS (Matches FAQPage JSON-LD 1:1) */}
+      <section id="faq" className="mx-auto w-full max-w-4xl px-4 pb-16 sm:px-6 lg:px-8">
+        <div className="text-center">
+          <p className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#2B4EFF]">
+            <HelpCircle className="h-3.5 w-3.5" /> Quick Answers
+          </p>
+          <h2 className="mt-1 text-2xl font-extrabold tracking-tight text-[#0B1221] sm:text-3xl">
+            Frequently Asked Questions
+          </h2>
+        </div>
+        <div className="mt-7 space-y-3">
+          {landingFaqs.map((item) => (
+            <details
+              key={item.q}
+              className="group rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm open:border-[#2B4EFF]/40"
+            >
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-extrabold text-[#0B1221]">
+                <span>{item.q}</span>
+                <ChevronDown className="h-4 w-4 shrink-0 text-slate-400 transition group-open:rotate-180 group-open:text-[#2B4EFF]" />
+              </summary>
+              <p className="mt-2.5 text-xs leading-relaxed text-slate-600 sm:text-sm">
+                {item.a}
+              </p>
+            </details>
+          ))}
         </div>
       </section>
 
