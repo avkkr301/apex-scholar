@@ -84,8 +84,12 @@ export interface LaunchWindowResult {
 
 /**
  * Checks whether a course live class can be launched/joined right now.
- * Strictly allows launching only on/after `startDate` AND starting 30 minutes
- * before the scheduled IST class time (or anytime while a session is already LIVE).
+ * Strictly allows launching ONLY:
+ *   1. On or after `course.startDate` (IST date), AND
+ *   2. On an active day (for auto-start batches, or selected activeDays), AND
+ *   3. Inside `[setTime - 30 min, setTime + durationMinutes)` IST for that day —
+ *      NOT more than 30 minutes early and NOT after the class slot ends.
+ * (Already LIVE sessions stay open anytime.)
  */
 export function getCourseLaunchWindow(
   course: {
@@ -108,29 +112,27 @@ export function getCourseLaunchWindow(
   const nowIst = getIstParts(nowMs);
   const startIst = hasStartDate ? getIstParts(startDateMs) : null;
 
-  // Manual launch batch (no daily auto-start)
-  if (!course.dailyAutoStartEnabled) {
-    if (hasStartDate) {
-      const opensAtMs = startDateMs - PRE_CLASS_OPEN_MS;
-      if (nowMs < opensAtMs) {
-        const label = formatIstShortDateTime(opensAtMs);
-        return {
-          canLaunch: false,
-          reason: `Launch opens 30 min before the course starts (${label}).`,
-          opensAtMs,
-          opensAtLabel: label,
-        };
-      }
-    }
+  // Determine the set daily IST time (HH:MM) — prefer explicit dailyStartTime, else startDate's IST time
+  const hasExplicitDailyTime = Boolean(
+    course.dailyStartTime && /^\d{1,2}:\d{2}/.test(course.dailyStartTime.trim())
+  );
+  const startMins = hasExplicitDailyTime
+    ? parseHhmmToMinutes(course.dailyStartTime)
+    : startIst
+      ? startIst.minutesOfDay
+      : 19 * 60;
+
+  // Manual launch batch with NO daily time & NO start date
+  if (!course.dailyAutoStartEnabled && !hasStartDate && !hasExplicitDailyTime) {
     return { canLaunch: true, reason: "Ready to launch.", opensAtMs: null, opensAtLabel: null };
   }
 
-  // Daily auto-start batch: enforce both course startDate AND dailyStartTime - 30 min
   const activeDays =
     Array.isArray(course.activeDays) && course.activeDays.length > 0
       ? course.activeDays
-      : [1, 2, 3, 4, 5, 6];
-  const startMins = parseHhmmToMinutes(course.dailyStartTime);
+      : course.dailyAutoStartEnabled
+        ? [1, 2, 3, 4, 5, 6]
+        : [0, 1, 2, 3, 4, 5, 6];
 
   // Anchor search at max(today IST, course.startDate IST)
   const searchStartMs =
@@ -143,17 +145,22 @@ export function getCourseLaunchWindow(
     if (!activeDays.includes(dayIst.dayOfWeek)) continue;
 
     const classStartMs = buildIstTimestamp(dayIst.dateKey, startMins);
-    const windowOpenMs = classStartMs - PRE_CLASS_OPEN_MS;
-    const windowCloseMs = classStartMs + (duration + 30) * 60_000;
+    const windowOpenMs = classStartMs - PRE_CLASS_OPEN_MS; // Exactly 30 min before set time
+    const windowCloseMs = classStartMs + duration * 60_000; // Closes when scheduled class ends
 
-    if (nowMs >= windowOpenMs && nowMs <= windowCloseMs) {
-      return { canLaunch: true, reason: "Within 30-min launch window.", opensAtMs: windowOpenMs, opensAtLabel: null };
+    if (nowMs >= windowOpenMs && nowMs < windowCloseMs) {
+      return {
+        canLaunch: true,
+        reason: "Within allowed launch window (30 min before start until class end).",
+        opensAtMs: windowOpenMs,
+        opensAtLabel: null,
+      };
     }
     if (nowMs < windowOpenMs) {
       const label = formatIstShortDateTime(windowOpenMs);
       return {
         canLaunch: false,
-        reason: `Opens 30 min before class (${label}).`,
+        reason: `Locked — opens 30 min before set time (${label}).`,
         opensAtMs: windowOpenMs,
         opensAtLabel: label,
       };
@@ -162,7 +169,7 @@ export function getCourseLaunchWindow(
 
   return {
     canLaunch: false,
-    reason: "Outside scheduled class window (opens 30 min before start time).",
+    reason: "Outside today's class window (opens 30 min before set time).",
     opensAtMs: null,
     opensAtLabel: null,
   };
@@ -170,12 +177,14 @@ export function getCourseLaunchWindow(
 
 /**
  * Checks whether a scheduled live_class room can be entered/started right now.
- * Allows entry/start anytime while LIVE, or starting 30 minutes before `scheduledAt`.
+ * Allows entry/start anytime while LIVE, or strictly from 30 min before `scheduledAt`
+ * until `scheduledAt + durationMinutes`.
  */
 export function getSessionJoinWindow(
   scheduledAtIso: string,
   status: string,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  durationMinutes: number = 60
 ): LaunchWindowResult {
   if (status === "LIVE") {
     return { canLaunch: true, reason: "Session is live now.", opensAtMs: null, opensAtLabel: null };
@@ -185,16 +194,25 @@ export function getSessionJoinWindow(
   }
   const schedMs = new Date(scheduledAtIso).getTime();
   if (!Number.isFinite(schedMs)) {
-    return { canLaunch: true, reason: "Ready.", opensAtMs: null, opensAtLabel: null };
+    return { canLaunch: false, reason: "Set a valid scheduled date & time first.", opensAtMs: null, opensAtLabel: null };
   }
   const opensAtMs = schedMs - PRE_CLASS_OPEN_MS;
+  const closesAtMs = schedMs + Math.max(10, Number(durationMinutes) || 60) * 60_000;
   if (nowMs < opensAtMs) {
     const label = formatIstShortDateTime(opensAtMs);
     return {
       canLaunch: false,
-      reason: `Room opens 30 min before scheduled start (${label}).`,
+      reason: `Room opens strictly 30 min before start (${label}).`,
       opensAtMs,
       opensAtLabel: label,
+    };
+  }
+  if (nowMs >= closesAtMs) {
+    return {
+      canLaunch: false,
+      reason: "This scheduled session window has passed.",
+      opensAtMs: null,
+      opensAtLabel: null,
     };
   }
   return { canLaunch: true, reason: "Within 30-min launch window.", opensAtMs, opensAtLabel: null };

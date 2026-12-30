@@ -585,19 +585,47 @@ export function AdminLiveClassesTab() {
   };
 
   const updateClassStatus = async (cls: LiveClass, status: "LIVE" | "ENDED") => {
-    setBusyId(cls.id);
+    const prevStatus = cls.status;
+    // Instant optimistic update — zero blocking wait on 5 dashboard fetches!
+    setClasses((prev) => prev.map((c) => (c.id === cls.id ? { ...c, status } : c)));
+    if (cls.courseId) {
+      setCourses((prev) =>
+        prev.map((c) =>
+          c.id === cls.courseId
+            ? {
+                ...c,
+                activeLiveClassId: status === "LIVE" ? cls.id : null,
+                activeLiveClassStatus: status === "LIVE" ? "LIVE" : null,
+              }
+            : c
+        )
+      );
+    }
+    setToast({
+      type: "ok",
+      text: status === "LIVE" ? `"${cls.title}" is now LIVE!` : `"${cls.title}" ended.`,
+    });
     try {
       const res = await fetch(`/api/live-classes/${cls.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status }),
       });
-      if (res.ok) {
-        setClasses((prev) => prev.map((c) => (c.id === cls.id ? { ...c, status } : c)));
-        await loadData(true);
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        setClasses((prev) =>
+          prev.map((c) => (c.id === cls.id ? { ...c, status: prevStatus } : c))
+        );
+        setToast({ type: "err", text: j.error ?? "Failed to update class status." });
+        void loadData(true);
+        return;
       }
-    } finally {
-      setBusyId(null);
+      void loadData(true); // background sync
+    } catch {
+      setClasses((prev) =>
+        prev.map((c) => (c.id === cls.id ? { ...c, status: prevStatus } : c))
+      );
+      setToast({ type: "err", text: "Network error while updating class status." });
     }
   };
 

@@ -1998,8 +1998,17 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
   };
 
   const updateClassStatus = async (status: LiveClassStatus) => {
+    const prevStatus = liveClass.status;
     setUpdatingStatus(true);
     setEndClassError(null);
+
+    // Instant optimistic transition — notifies every connected student immediately!
+    setLiveClass((prev) => ({ ...prev, status }));
+    broadcast("class-status", { status });
+    if (status === "ENDED") {
+      setEndClassModalOpen(false);
+    }
+
     try {
       const res = await fetch(`/api/live-classes/${liveClass.id}`, {
         method: "PATCH",
@@ -2008,14 +2017,18 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setEndClassError(json.error ?? "Failed to update live class status. Please try again.");
+        // Roll back if server rejected (e.g. outside 30-min window)
+        setLiveClass((prev) => ({ ...prev, status: prevStatus }));
+        broadcast("class-status", { status: prevStatus });
+        const msg = json.error ?? "Failed to update live class status. Please try again.";
+        setEndClassError(msg);
+        if (status === "ENDED") setEndClassModalOpen(true);
+        else setMediaError(msg);
         return false;
       }
       if (json.liveClass) {
         setLiveClass((prev) => ({ ...prev, status: json.liveClass.status }));
-        broadcast("class-status", { status: json.liveClass.status });
       }
-      setEndClassModalOpen(false);
       if (status === "ENDED" && isHost) {
         setSummaryOpen(true);
         setSummaryLoading(true);
@@ -2031,7 +2044,12 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
       }
       return true;
     } catch {
-      setEndClassError("Network error while updating class status. Please try again.");
+      setLiveClass((prev) => ({ ...prev, status: prevStatus }));
+      broadcast("class-status", { status: prevStatus });
+      const msg = "Network error while updating class status. Please try again.";
+      setEndClassError(msg);
+      if (status === "ENDED") setEndClassModalOpen(true);
+      else setMediaError(msg);
       return false;
     } finally {
       setUpdatingStatus(false);

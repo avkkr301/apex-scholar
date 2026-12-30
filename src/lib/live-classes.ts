@@ -274,7 +274,7 @@ export async function syncDailyCourseClasses(
     try {
       const { data: courses, error: cErr } = await sb
         .from("courses")
-        .select("id, title, subject, description, announcement, teacher_id, active_days, daily_start_time, duration_minutes, max_students, created_by")
+        .select("id, title, subject, description, announcement, teacher_id, active_days, daily_start_time, start_date, duration_minutes, max_students, created_by")
         .eq("status", "ACTIVE")
         .eq("daily_auto_start_enabled", true);
 
@@ -308,6 +308,15 @@ export async function syncDailyCourseClasses(
         const courseId = String(c.id);
         const teacherId = c.teacher_id ? String(c.teacher_id) : null;
         if (!teacherId) continue;
+
+        // Never auto-start a course before its scheduled start_date (IST)
+        if (c.start_date) {
+          const startDateObj = new Date(String(c.start_date));
+          if (!Number.isNaN(startDateObj.getTime())) {
+            const startDateKey = getIstClock(startDateObj).dateKey;
+            if (dateKey < startDateKey) continue;
+          }
+        }
 
         const activeDays: number[] = Array.isArray(c.active_days)
           ? c.active_days.map((d: unknown) => Number(d))

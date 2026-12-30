@@ -126,7 +126,7 @@ export default function TeacherPortalPage() {
     description: "",
     scheduledAt: "",
     durationMinutes: 60,
-    startImmediately: true,
+    startImmediately: false,
   });
 
   // Attendance modal
@@ -408,27 +408,36 @@ export default function TeacherPortalPage() {
   };
 
   const stopCourseLiveClass = async (course: Course) => {
-    if (!course.activeLiveClassId) return;
-    if (
-      !window.confirm(
-        `Stop and end today's live class for "${course.title}"? Daily auto-start will NOT reopen it today.`
+    const classId = course.activeLiveClassId;
+    if (!classId) return;
+    // Instant optimistic UI update — don't wait for 4 background API calls!
+    setCourses((prev) =>
+      prev.map((x) =>
+        x.id === course.id
+          ? { ...x, activeLiveClassId: null, activeLiveClassStatus: null }
+          : x
       )
-    ) {
-      return;
-    }
-    setBusyId(course.id);
+    );
+    setClasses((prev) =>
+      prev.map((x) => (x.id === classId ? { ...x, status: "ENDED" as const } : x))
+    );
+    setToast({ type: "ok", text: `Ended live class for "${course.title}".` });
     try {
-      const res = await fetch(`/api/live-classes/${course.activeLiveClassId}`, {
+      const res = await fetch(`/api/live-classes/${classId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: "ENDED" }),
       });
-      if (res.ok) {
-        setToast({ type: "ok", text: `Ended live class for "${course.title}".` });
-        await loadAll(true);
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        setToast({ type: "err", text: j.error ?? "Failed to end class. Please retry." });
+        void loadAll(true);
+        return;
       }
-    } finally {
-      setBusyId(null);
+      void loadAll(true); // background sync (non-blocking)
+    } catch {
+      setToast({ type: "err", text: "Network error while ending class." });
+      void loadAll(true);
     }
   };
 
@@ -544,31 +553,48 @@ export default function TeacherPortalPage() {
   };
 
   const setStatus = async (cls: LiveClass, status: "LIVE" | "ENDED") => {
-    if (
-      status === "ENDED" &&
-      !window.confirm(`Stop and end "${cls.title}" for all students?`)
-    ) {
-      return;
+    const prevStatus = cls.status;
+    // Instant optimistic update — zero blocking wait on full dashboard refresh!
+    setClasses((prev) => prev.map((x) => (x.id === cls.id ? { ...x, status } : x)));
+    if (cls.courseId) {
+      setCourses((prev) =>
+        prev.map((c) =>
+          c.id === cls.courseId
+            ? {
+                ...c,
+                activeLiveClassId: status === "LIVE" ? cls.id : null,
+                activeLiveClassStatus: status === "LIVE" ? "LIVE" : null,
+              }
+            : c
+        )
+      );
     }
-    setBusyId(cls.id);
+    setToast({
+      type: "ok",
+      text: status === "LIVE" ? `"${cls.title}" is now LIVE!` : `"${cls.title}" stopped & ended.`,
+    });
     try {
       const res = await fetch(`/api/live-classes/${cls.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status }),
       });
-      if (res.ok) {
-        setToast({
-          type: "ok",
-          text:
-            status === "LIVE"
-              ? `"${cls.title}" is now LIVE!`
-              : `"${cls.title}" stopped & ended.`,
-        });
-        await loadAll(true);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        // Roll back on server rejection
+        setClasses((prev) =>
+          prev.map((x) => (x.id === cls.id ? { ...x, status: prevStatus } : x))
+        );
+        setToast({ type: "err", text: json.error ?? "Failed to update class status." });
+        void loadAll(true);
+        return;
       }
-    } finally {
-      setBusyId(null);
+      void loadAll(true);
+    } catch {
+      setClasses((prev) =>
+        prev.map((x) => (x.id === cls.id ? { ...x, status: prevStatus } : x))
+      );
+      setToast({ type: "err", text: "Network error while updating class status." });
     }
   };
 
@@ -1454,24 +1480,48 @@ export default function TeacherPortalPage() {
                       </div>
 
                       <div className="mt-5 space-y-2 border-t border-slate-100 pt-4">
-                        <Link
-                          href={`/live/${cls.id}`}
-                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#2B4EFF] px-4 py-2.5 text-xs font-extrabold text-white hover:bg-[#1E38CC]"
-                        >
-                          <Video className="h-3.5 w-3.5" />
-                          {cls.status === "LIVE" ? "Enter Live Class" : "Open Classroom"}
-                        </Link>
-                        <div className="flex flex-wrap gap-1.5">
-                          {cls.status !== "LIVE" ? (
-                            <button
-                              type="button"
-                              disabled={busyId === cls.id}
-                              onClick={() => setStatus(cls, "LIVE")}
-                              className="flex-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-700"
-                            >
-                              Go Live
-                            </button>
-                          ) : (
+                        {(() => {
+                          const clsWin = getSessionJoinWindow(
+                            cls.scheduledAt,
+                            cls.status,
+                            Date.now(),
+                            cls.durationMinutes
+                          );
+                          return (
+                            <>
+                              {clsWin.canLaunch ? (
+                                <Link
+                                  href={`/live/${cls.id}`}
+                                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#2B4EFF] px-4 py-2.5 text-xs font-extrabold text-white hover:bg-[#1E38CC]"
+                                >
+                                  <Video className="h-3.5 w-3.5" />
+                                  {cls.status === "LIVE" ? "Enter Live Class" : "Open Classroom"}
+                                </Link>
+                              ) : (
+                                <div
+                                  title={clsWin.reason}
+                                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 px-3 py-2.5 text-[11px] font-bold text-slate-500"
+                                >
+                                  <Clock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                                  <span className="truncate">{clsWin.reason}</span>
+                                </div>
+                              )}
+                              <div className="flex flex-wrap gap-1.5">
+                                {cls.status !== "LIVE" ? (
+                                  <button
+                                    type="button"
+                                    disabled={busyId === cls.id || !clsWin.canLaunch}
+                                    onClick={() => setStatus(cls, "LIVE")}
+                                    title={clsWin.reason}
+                                    className={`flex-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold ${
+                                      clsWin.canLaunch
+                                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                        : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
+                                    }`}
+                                  >
+                                    Go Live
+                                  </button>
+                                ) : (
                             <button
                               type="button"
                               disabled={busyId === cls.id}
@@ -1523,6 +1573,9 @@ export default function TeacherPortalPage() {
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
+                              </>
+                          );
+                        })()}
                       </div>
                     </div>
                   );

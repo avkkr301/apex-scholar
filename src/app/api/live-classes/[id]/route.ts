@@ -126,7 +126,12 @@ export async function GET(
     // within 30 minutes of its scheduled start time (LIVE rooms stay open anytime).
     const roomStatus = String(row.status ?? "SCHEDULED");
     if (session.role !== "admin" && roomStatus === "SCHEDULED") {
-      const win = getSessionJoinWindow(String(row.scheduled_at ?? ""), roomStatus);
+      const win = getSessionJoinWindow(
+        String(row.scheduled_at ?? ""),
+        roomStatus,
+        Date.now(),
+        Number(row.duration_minutes ?? 60)
+      );
       if (!win.canLaunch) {
         return NextResponse.json(
           { error: win.reason, opensAtMs: win.opensAtMs, opensAtLabel: win.opensAtLabel },
@@ -174,7 +179,7 @@ export async function PATCH(
     const sb = getSupabaseAdmin();
     const { data: existing } = await sb
       .from("live_classes")
-      .select("id, teacher_id, status, scheduled_at")
+      .select("id, teacher_id, status, scheduled_at, duration_minutes, course_id")
       .eq("id", id)
       .maybeSingle();
 
@@ -215,7 +220,9 @@ export async function PATCH(
       ) {
         const win = getSessionJoinWindow(
           String(existing.scheduled_at ?? ""),
-          String(existing.status ?? "SCHEDULED")
+          String(existing.status ?? "SCHEDULED"),
+          Date.now(),
+          Number(existing.duration_minutes ?? 60)
         );
         if (!win.canLaunch) {
           return NextResponse.json({ error: win.reason }, { status: 403 });

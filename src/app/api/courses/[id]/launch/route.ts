@@ -29,11 +29,22 @@ export async function POST(
 
   try {
     const sb = getSupabaseAdmin();
-    const { data: course, error: cErr } = await sb
-      .from("courses")
-      .select("*")
-      .eq("id", courseId)
-      .maybeSingle();
+    // Run course fetch & active LIVE check in PARALLEL (cuts 1 full DB round-trip!)
+    const [{ data: course, error: cErr }, { data: liveNow }] = await Promise.all([
+      sb
+        .from("courses")
+        .select("id, title, subject, description, announcement, teacher_id, start_date, daily_auto_start_enabled, daily_start_time, duration_minutes, active_days, max_students")
+        .eq("id", courseId)
+        .maybeSingle(),
+      sb
+        .from("live_classes")
+        .select("*")
+        .eq("course_id", courseId)
+        .eq("status", "LIVE")
+        .order("started_at", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
 
     if (isMissingCoursesTable(cErr)) {
       return NextResponse.json({ error: "Courses table not initialized." }, { status: 503 });
@@ -48,16 +59,6 @@ export async function POST(
         { status: 403 }
       );
     }
-
-    // Check if there is already a LIVE class for this course
-    const { data: liveNow } = await sb
-      .from("live_classes")
-      .select("*")
-      .eq("course_id", courseId)
-      .eq("status", "LIVE")
-      .order("started_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
 
     if (liveNow) {
       return jsonNoStore({

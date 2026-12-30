@@ -25,24 +25,27 @@ export async function GET(
       return NextResponse.json({ error: "Forbidden." }, { status: 403 });
     }
 
-    const { data: attRows } = await sb
-      .from("live_class_attendance")
-      .select("user_id, joined_at, last_seen_at, left_at")
-      .eq("class_id", id);
-
     const courseId = cls.course_id ? String(cls.course_id) : null;
+    // Fetch attendance & enrolled roster in PARALLEL (cuts 1 full DB round-trip!)
+    const [{ data: attRows }, enrRes] = await Promise.all([
+      sb
+        .from("live_class_attendance")
+        .select("user_id, joined_at, last_seen_at, left_at")
+        .eq("class_id", id),
+      courseId
+        ? sb
+            .from("course_enrollments")
+            .select("user_id, enrollment_no, status")
+            .eq("course_id", courseId)
+            .eq("status", "APPROVED")
+        : Promise.resolve({ data: [] as Record<string, unknown>[] }),
+    ]);
+
     const enrolledMap = new Map<string, { enrollmentNo: string }>();
-    if (courseId) {
-      const { data: enrRows } = await sb
-        .from("course_enrollments")
-        .select("user_id, enrollment_no, status")
-        .eq("course_id", courseId)
-        .eq("status", "APPROVED");
-      for (const e of enrRows ?? []) {
-        enrolledMap.set(String(e.user_id), {
-          enrollmentNo: String(e.enrollment_no ?? ""),
-        });
-      }
+    for (const e of enrRes.data ?? []) {
+      enrolledMap.set(String(e.user_id), {
+        enrollmentNo: String(e.enrollment_no ?? ""),
+      });
     }
 
     const allUserIds = Array.from(

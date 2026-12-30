@@ -171,8 +171,17 @@ export async function POST(req: Request) {
           return NextResponse.json({ error: win.reason }, { status: 403 });
         }
       }
-    } else if (session.role !== "admin" && d.startImmediately && rawSched) {
-      const win = getSessionJoinWindow(safeScheduledIso, "SCHEDULED");
+    } else if (session.role !== "admin" && d.startImmediately) {
+      if (!rawSched) {
+        return NextResponse.json(
+          {
+            error:
+              "Please choose a scheduled date & time. Teachers can only go LIVE within 30 minutes before the set start time.",
+          },
+          { status: 403 }
+        );
+      }
+      const win = getSessionJoinWindow(safeScheduledIso, "SCHEDULED", Date.now(), d.durationMinutes);
       if (!win.canLaunch) {
         return NextResponse.json({ error: win.reason }, { status: 403 });
       }
