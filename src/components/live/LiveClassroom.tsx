@@ -359,6 +359,23 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
   selectedVideoIdRef.current = selectedVideoId;
   selectedAudioIdRef.current = selectedAudioId;
   const acquireLockRef = useRef(false);
+  const iceLoadedRef = useRef(false);
+
+  // Pre-fetch TURN/ICE credentials in the background while user is still in the lobby!
+  useEffect(() => {
+    if (iceLoadedRef.current) return;
+    iceLoadedRef.current = true;
+    fetch("/api/live-classes/ice-servers", { cache: "no-store" })
+      .then(async (r) => {
+        if (!r.ok) return;
+        const j = await r.json().catch(() => ({}));
+        if (Array.isArray(j.iceServers) && j.iceServers.length > 0) {
+          iceServersRef.current = j.iceServers as RTCIceServer[];
+          setTurnActive(Boolean(j.turnConfigured));
+        }
+      })
+      .catch(() => null);
+  }, []);
 
   // Local media state
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
@@ -1109,23 +1126,35 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
     }
   }, []);
 
-  // Join the Live Realtime Signaling Channel & Room
+  // Join the Live Realtime Signaling Channel & Room (INSTANT — never blocks on camera or TURN!)
   const enterRoom = async () => {
     setJoining(true);
     setConnStatus("connecting");
     try {
-      let stream = localStreamRef.current;
-      if (!stream) {
-        stream = await acquireMedia(facingMode, camOn, micOn);
-        if (stream) {
-          localStreamRef.current = stream;
-          setLocalStream(stream);
-        }
-      }
-      // Apply lobby toggle states
-      if (stream) {
-        stream.getAudioTracks().forEach((t) => (t.enabled = micOn));
-        stream.getVideoTracks().forEach((t) => (t.enabled = camOn));
+      const existingStream = localStreamRef.current;
+      // Apply lobby toggle states immediately if stream is already ready
+      if (existingStream) {
+        existingStream.getAudioTracks().forEach((t) => (t.enabled = micOn));
+        existingStream.getVideoTracks().forEach((t) => (t.enabled = camOn));
+      } else if (!acquireLockRef.current && (camOn || micOn)) {
+        // Acquire camera/mic in the background so user enters the room at 0ms!
+        acquireMedia(facingMode, camOn, micOn)
+          .then((stream) => {
+            if (!stream) return;
+            stream.getAudioTracks().forEach((t) => (t.enabled = micOnRef.current));
+            stream.getVideoTracks().forEach((t) => (t.enabled = camOnRef.current));
+            localStreamRef.current = stream;
+            setLocalStream(stream);
+            stream.getVideoTracks().forEach((vt) => applyLocalTrack(vt, "video"));
+            stream.getAudioTracks().forEach((at) => applyLocalTrack(at, "audio"));
+            broadcast("state", {
+              micOn: micOnRef.current,
+              camOn: camOnRef.current,
+              speaking: false,
+              handRaised: handRef.current,
+            });
+          })
+          .catch(() => null);
       }
 
       const sb = getSupabaseBrowserClient();
@@ -1440,18 +1469,19 @@ export function LiveClassroom({ initialClass, viewer }: LiveClassroomProps) {
         if (!chatOpenRef.current) setUnreadChat((c) => c + 1);
       });
 
-      // Load server-side TURN relay credentials if configured (fixes Indian 4G/5G CGNAT!)
-      try {
-        const iceRes = await fetch("/api/live-classes/ice-servers", { cache: "no-store" });
-        if (iceRes.ok) {
-          const iceJson = await iceRes.json();
-          if (Array.isArray(iceJson.iceServers) && iceJson.iceServers.length > 0) {
-            iceServersRef.current = iceJson.iceServers as RTCIceServer[];
-            setTurnActive(Boolean(iceJson.turnConfigured));
-          }
-        }
-      } catch {
-        // Keep default STUN servers
+      // TURN credentials are pre-fetched on lobby mount (never block joining!)
+      if (!iceLoadedRef.current) {
+        iceLoadedRef.current = true;
+        fetch("/api/live-classes/ice-servers", { cache: "no-store" })
+          .then(async (iceRes) => {
+            if (!iceRes.ok) return;
+            const iceJson = await iceRes.json().catch(() => ({}));
+            if (Array.isArray(iceJson.iceServers) && iceJson.iceServers.length > 0) {
+              iceServersRef.current = iceJson.iceServers as RTCIceServer[];
+              setTurnActive(Boolean(iceJson.turnConfigured));
+            }
+          })
+          .catch(() => null);
       }
 
       // Peer leave notification

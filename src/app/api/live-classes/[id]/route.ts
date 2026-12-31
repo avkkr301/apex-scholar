@@ -46,12 +46,41 @@ export async function GET(
 
     const row = data as Record<string, unknown>;
     const teacherId = String(row.teacher_id);
+    const courseId = row.course_id ? String(row.course_id) : null;
 
-    const { data: teacherRow } = await sb
-      .from("profiles")
-      .select("id, name, subject_specialty, qualification")
-      .eq("id", teacherId)
-      .maybeSingle();
+    // Fetch teacher profile, viewer profile, course & enrollment ALL IN PARALLEL (cuts 3 DB round-trips!)
+    const [
+      { data: teacherRow },
+      { data: meRow },
+      cRes,
+      enrRes,
+    ] = await Promise.all([
+      sb
+        .from("profiles")
+        .select("id, name, subject_specialty, qualification")
+        .eq("id", teacherId)
+        .maybeSingle(),
+      sb
+        .from("profiles")
+        .select("id, name, college, role")
+        .eq("id", session.userId)
+        .maybeSingle(),
+      courseId
+        ? sb
+            .from("courses")
+            .select("id, title, code, announcement, fee")
+            .eq("id", courseId)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+      courseId && session.role === "student"
+        ? sb
+            .from("course_enrollments")
+            .select("status")
+            .eq("course_id", courseId)
+            .eq("user_id", session.userId)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
 
     const teacherMap = new Map<
       string,
@@ -69,53 +98,33 @@ export async function GET(
       });
     }
 
-    const { data: meRow } = await sb
-      .from("profiles")
-      .select("id, name, college, role")
-      .eq("id", session.userId)
-      .maybeSingle();
-
-    const courseId = row.course_id ? String(row.course_id) : null;
     const courseMap = new Map<
       string,
       { title: string; code: string; announcement?: string | null }
     >();
-    if (courseId) {
-      const { data: cRow } = await sb
-        .from("courses")
-        .select("id, title, code, announcement, fee")
-        .eq("id", courseId)
-        .maybeSingle();
-      if (cRow) {
-        courseMap.set(courseId, {
-          title: String(cRow.title ?? "Course"),
-          code: String(cRow.code ?? ""),
-          announcement: cRow.announcement ? String(cRow.announcement) : null,
-        });
+    const cRow = cRes.data;
+    if (courseId && cRow) {
+      courseMap.set(courseId, {
+        title: String(cRow.title ?? "Course"),
+        code: String(cRow.code ?? ""),
+        announcement: cRow.announcement ? String(cRow.announcement) : null,
+      });
 
-        // Access control: PAID courses require an APPROVED enrollment for students!
-        const courseFee = Number(cRow.fee ?? 0);
-        if (
-          session.role === "student" &&
-          courseFee > 0
-        ) {
-          const { data: enr, error: enrErr } = await sb
-            .from("course_enrollments")
-            .select("status")
-            .eq("course_id", courseId)
-            .eq("user_id", session.userId)
-            .maybeSingle();
-          if (!enrErr && enr?.status !== "APPROVED") {
-            return NextResponse.json(
-              {
-                error:
-                  enr?.status === "PENDING_APPROVAL"
-                    ? "Your course payment is awaiting admin approval. Once approved, you can join live classes!"
-                    : "Please enroll and complete the course fee in Live Classes tab to join this session.",
-              },
-              { status: 403 }
-            );
-          }
+      // Access control: PAID courses require an APPROVED enrollment for students!
+      const courseFee = Number(cRow.fee ?? 0);
+      if (session.role === "student" && courseFee > 0) {
+        const enr = enrRes.data;
+        const enrErr = enrRes.error;
+        if (!enrErr && enr?.status !== "APPROVED") {
+          return NextResponse.json(
+            {
+              error:
+                enr?.status === "PENDING_APPROVAL"
+                  ? "Your course payment is awaiting admin approval. Once approved, you can join live classes!"
+                  : "Please enroll and complete the course fee in Live Classes tab to join this session.",
+            },
+            { status: 403 }
+          );
         }
       }
     }
